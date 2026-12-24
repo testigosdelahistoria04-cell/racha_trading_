@@ -9,7 +9,7 @@
 PWA mobile-first para gestionar y registrar operaciones reales en varias cuentas.
 Next.js (App Router) · TypeScript · Tailwind CSS · Recharts · Supabase.
 
-**La base de datos arranca con 0 operaciones: sin backtests, sin datos demo.**
+**La base de datos arranca con 0 operaciones reales: sin backtests ni datos demo cargados por defecto.** La cuenta demo de prueba solo se crea si pulsas el botón en `/cuentas` y puede eliminarse como cualquier otra cuenta.
 
 </div>
 
@@ -383,10 +383,11 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 ### 7.4 Gestión de cuentas
 
-- `/cuentas` es un componente cliente (`PortfoliosManager`) alimentado por Server Components. El diálogo permite nombre, capital base, **riesgo por operación en %** (se persiste como fracción: `valor / 100`), interés compuesto sí/no, moneda ISO de tres letras, límites opcionales de drawdown diario y total, tipo de drawdown total (estático/trailing) y checkboxes de activos del catálogo.
-- Al crear: `INSERT` en `portfolios … select().single()`, `INSERT` de los vínculos en `portfolio_assets` con `activo_en_simulacion: true` y la nueva cuenta pasa a ser la activa (cookie + `router.refresh()`). Si fallan los vínculos se intenta revertir el alta para no dejar una cuenta a medias.
+- `/cuentas` es un componente cliente (`PortfoliosManager`) alimentado por `useWorkspace()`. El diálogo permite nombre, capital base, **riesgo por operación en %** (se persiste como fracción: `valor / 100`), interés compuesto sí/no, moneda ISO de tres letras, límites opcionales de drawdown diario y total, tipo de drawdown total (estático/trailing) y checkboxes de activos del catálogo.
+- Al crear: `INSERT` en `portfolios … select().single()`, `INSERT` de los vínculos en `portfolio_assets` con `activo_en_simulacion: true` y la nueva cuenta pasa a ser la activa (cookie + URL + estado en memoria). Si fallan los vínculos se intenta revertir el alta para no dejar una cuenta a medias.
 - Al editar: se actualizan los campos y se sincronizan los vínculos; los existentes conservan su flag de simulación y los nuevos entran activos. Al eliminar: confirmación explícita que avisa de que el `ON DELETE CASCADE` borrará también vínculos y operaciones; si era la activa, la cookie pasa al siguiente portafolio o se borra.
 - El nombre duplicado (`23505`), los checks (`23514`), permisos (`42501`) y otros errores se muestran en español. La validación de la UI redondea riesgo a 5 decimales de fracción y límites a 2 decimales.
+- **Cuenta demo de prueba:** botón «Crear cuenta demo con datos». Crea un portafolio **independiente** llamado `Demo Algorítmica (Prueba)` con capital 10.000 USD, riesgo 1 %, interés compuesto, límites 3 % diario / 8 % total y drawdown trailing; lo vincula a los cuatro activos base (XAUUSD, UK100, JP225, HK50) e inserta **60 operaciones en los últimos 30 días hábiles** (2 por día, 43 ganadoras y 17 perdedoras, 71,67 % de acierto). Incluye mayoritariamente +0,5R / −1R, deslizamientos de +0,42R / −1,05R, operaciones de noticia, días planos y una racha de cinco pérdidas cerca del cierre para ejercitar drawdown, salud, rachas y análisis de día siguiente. La cuenta queda activa y se elimina con el flujo normal de cuentas (cascada de vínculos y trades). Si falla cualquier paso, se borra el portafolio temporal. La lógica pura y determinista está en `src/lib/demo/demoPortfolio.ts`; no se puede duplicar mientras exista una demo con ese nombre.
 
 ### 7.5 Respaldo CSV
 
@@ -418,7 +419,8 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 │  └─ patch_assets_rls.sql      # Parche suelto Fase 2: INSERT/UPDATE de assets
 ├─ tests/
 │  ├─ tradingAnalytics.test.mjs # 23 pruebas del motor (node:test + tsx)
-│  └─ csvExport.test.mjs        # 4 pruebas de BOM, comillas, fórmulas y nombres
+│  ├─ csvExport.test.mjs        # 4 pruebas de BOM, comillas, fórmulas y nombres
+│  └─ demoPortfolio.test.mjs    # 8 pruebas del generador de la cuenta demo
 ├─ .env.example                 # Plantilla de variables públicas
 ├─ public/
 │  ├─ manifest.json
@@ -463,6 +465,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 │  │  ├─ auth/redirect.ts       # Sanitizado de next + traducción de errores
 │  │  ├─ csvExport.ts           # CSV puro: escape, BOM, nombres de archivo
 │  │  ├─ data/workspace.ts      # Lecturas server heredadas (ya no se usan en rutas privadas)
+│  │  ├─ demo/demoPortfolio.ts  # Generador determinista de la cuenta demo (60 trades / 30 días)
 │  │  ├─ portfolio/active.ts    # Cookie cliente y elección de cuenta activa
 │  │  ├─ portfolio/active.server.ts
 │  │  ├─ pwa/install.ts
@@ -484,7 +487,7 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 | `npm run build` | Build de producción de Next.js (Turbopack). |
 | `npm run start` | Sirve el build de producción. |
 | `npm run typecheck` | `tsc --noEmit`. |
-| `npm test` | Pruebas unitarias del motor y del CSV (`tsx --test tests/tradingAnalytics.test.mjs tests/csvExport.test.mjs`). |
+| `npm test` | Pruebas unitarias del motor, del CSV y de la demo (`tsx --test tests/tradingAnalytics.test.mjs tests/csvExport.test.mjs tests/demoPortfolio.test.mjs`). |
 | `npm run icons` | Regenera iconos y favicon desde `scripts/generate-icons.mjs`. |
 
 ---
@@ -493,8 +496,9 @@ Los límites nulos (`NULL`) significan «sin definir» y no bloquean; el drawdow
 
 - `npm run typecheck` ✅
 - `npm run build` ✅ (Next.js 16.5.3; incluye `/`, `/cuentas`, `/activos`, `/analitica`, `/historial`, `/ajustes` y `/login`)
-- `npm test` ✅ — **27 pruebas**: 23 del motor (fechas Bogotá/bisiesto, 0 trades, edge, interés compuesto, salud estática/trailing, límites y márgenes, desgloses con relleno de huecos, rachas reales vs. teóricas, día siguiente y salidas finitas) y 4 del CSV (BOM/CRLF/cabeceras, escape de comillas y `;`, neutralización de fórmulas, nombres de archivo).
+- `npm test` ✅ — **35 pruebas**: 23 del motor (fechas Bogotá/bisiesto, 0 trades, edge, interés compuesto, salud estática/trailing, límites y márgenes, desgloses con relleno de huecos, rachas reales vs. teóricas, día siguiente y salidas finitas), 4 del CSV (BOM/CRLF/cabeceras, escape de comillas y `;`, neutralización de fórmulas, nombres de archivo) y 8 del generador demo (configuración, 30 días hábiles, 60 trades, 43/17, etiquetas, racha de 5 y días planos).
 - **WorkspaceProvider y navegación cliente (Chrome headless + Supabase simulado con 120 ms por lectura y 700 ms por escritura):** las seis rutas privadas se generaron como `○ (Static)`. Tras la carga inicial, las navegaciones cliente no produjeron ninguna petición al servidor de Next ni lecturas/escrituras REST; el estado activo cambió al instante y las vistas tardaron entre ~30 y ~200 ms en pintar (incluido el motor de Analítica). Las peticiones de mutación optimista de trade, activo, cuenta y simulación se reflejaron en pantalla antes de los 700 ms del mock y persistieron tras la revalidación; una recarga completa reconstruyó el workspace desde la sesión/cookie. 0 errores y advertencias de runtime en la corrida final.
+- **Cuenta demo (Chrome headless + Supabase simulado):** el botón creó 1 portafolio + 4 vínculos + 60 trades, la dejó activa y el botón bloqueó un segundo alta con el mismo nombre. El panel mostró 60 operaciones y 71,7 % de acierto; `/analitica` renderizó 60 operaciones incluidas, curva, salud, rachas y día siguiente; el simulador recalculó 60 → 45 → 60 al pausar XAUUSD (15 trades). Al eliminarla con el flujo normal, Cuenta Principal volvió a quedar activa y el panel regresó a sus 2 operaciones reales. 0 errores de runtime.
 - SQL probado con **PostgreSQL en memoria (PGlite)** y stubs de `auth`/`storage`:
   - esquema Fase 1: seed, trigger, RLS entre dos usuarios, Storage por carpeta, idempotencia;
   - Fase 2: `authenticated` inserta/actualiza activos y usa la secuencia, `DELETE` bloqueado, constraints de símbolo/R:R/desplazamiento activas, aislamiento de portfolios/trades intacto;

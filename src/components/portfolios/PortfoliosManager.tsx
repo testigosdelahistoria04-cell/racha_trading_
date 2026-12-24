@@ -10,6 +10,7 @@ import {
   Percent,
   Plus,
   ShieldCheck,
+  Sparkles,
   Trash2,
   TriangleAlert,
   WalletCards,
@@ -19,6 +20,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useModalDialog } from "@/components/ui/useModalDialog";
+import { DEMO_PORTFOLIO_NAME } from "@/lib/demo/demoPortfolio";
 import {
   cn,
   formatCurrency,
@@ -135,6 +137,7 @@ export function PortfoliosManager() {
     links,
     activePortfolioId,
     createPortfolio,
+    createDemoPortfolio,
     updatePortfolio,
     deletePortfolio,
   } = useWorkspace();
@@ -144,7 +147,9 @@ export function PortfoliosManager() {
   const [form, setForm] = useState<PortfolioFormState>(() => emptyForm(assets));
   const [errors, setErrors] = useState<FormErrors>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [isSeedingDemo, setIsSeedingDemo] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [demoError, setDemoError] = useState<string | null>(null);
   const dialogRef = useModalDialog(modal !== null);
 
   useEffect(() => {
@@ -157,6 +162,7 @@ export function PortfoliosManager() {
     setForm(emptyForm(sortedAssets));
     setErrors({});
     setNotice(null);
+    setDemoError(null);
     setModal({ mode: "create" });
   }
 
@@ -164,6 +170,7 @@ export function PortfoliosManager() {
     setForm(formFromPortfolio(portfolio, links));
     setErrors({});
     setNotice(null);
+    setDemoError(null);
     setModal({ mode: "edit", portfolio });
   }
 
@@ -171,6 +178,7 @@ export function PortfoliosManager() {
     setForm(emptyForm(sortedAssets));
     setErrors({});
     setNotice(null);
+    setDemoError(null);
     setModal({ mode: "delete", portfolio });
   }
 
@@ -351,15 +359,63 @@ export function PortfoliosManager() {
     }
   }
 
+  async function handleCreateDemo() {
+    if (isSeedingDemo) return;
+
+    setNotice(null);
+    setDemoError(null);
+
+    if (portfolios.some((portfolio) => portfolio.nombre === DEMO_PORTFOLIO_NAME)) {
+      setDemoError(
+        `Ya existe la cuenta «${DEMO_PORTFOLIO_NAME}». Elimínala antes de crear otra demo.`,
+      );
+      return;
+    }
+
+    setIsSeedingDemo(true);
+    try {
+      const result = await createDemoPortfolio();
+      if (result.error) {
+        setDemoError(result.error.message);
+        return;
+      }
+
+      setNotice(
+        `Se creó «${DEMO_PORTFOLIO_NAME}» con 60 operaciones y quedó como cuenta activa. Es independiente de tus cuentas reales y puedes eliminarla como cualquier otra.`,
+      );
+    } catch (caught) {
+      console.error("[racha] Error inesperado creando la cuenta demo:", caught);
+      setDemoError("No se pudo crear la cuenta demo. Inténtalo de nuevo.");
+    } finally {
+      setIsSeedingDemo(false);
+    }
+  }
+
   const trigger = (
-    <button
-      type="button"
-      onClick={openCreate}
-      className="btn-primary w-full cursor-pointer px-5 sm:w-auto"
-    >
-      <Plus className="size-[17px]" strokeWidth={2.2} aria-hidden="true" />
-      Nueva cuenta
-    </button>
+    <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center">
+      <button
+        type="button"
+        onClick={openCreate}
+        className="btn-primary w-full cursor-pointer px-5 sm:w-auto"
+      >
+        <Plus className="size-[17px]" strokeWidth={2.2} aria-hidden="true" />
+        Nueva cuenta
+      </button>
+      <button
+        type="button"
+        onClick={handleCreateDemo}
+        disabled={isSeedingDemo}
+        title="Crea una cuenta independiente con 60 operaciones simuladas para probar gráficas y salud de cuenta"
+        className="btn-ghost w-full cursor-pointer px-5 sm:w-auto disabled:cursor-wait disabled:opacity-60"
+      >
+        {isSeedingDemo ? (
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+        ) : (
+          <Sparkles className="size-4" strokeWidth={2} aria-hidden="true" />
+        )}
+        {isSeedingDemo ? "Creando cuenta demo…" : "Crear cuenta demo con datos"}
+      </button>
+    </div>
   );
 
   return (
@@ -374,6 +430,16 @@ export function PortfoliosManager() {
         description="Cada cuenta conserva su capital base, su riesgo por operación y sus límites de drawdown. Nada se mezcla."
         action={trigger}
       />
+
+          {demoError ? (
+            <div
+              role="alert"
+              className="mt-5 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+            >
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
+              <p>{demoError}</p>
+            </div>
+          ) : null}
 
           {notice ? (
             <div

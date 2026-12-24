@@ -10,6 +10,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import {
+  DEMO_BASE_SYMBOLS,
+  DEMO_PORTFOLIO_CONFIG,
+  DEMO_PORTFOLIO_NAME,
+  buildDemoTrades,
+  resolveDemoBaseAssets,
+} from "@/lib/demo/demoPortfolio";
 import type { WorkspaceError } from "@/lib/data/workspace";
 import {
   ACTIVE_PORTFOLIO_COOKIE,
@@ -88,6 +95,7 @@ type WorkspaceContextValue = WorkspaceState & {
   updateTrade: (tradeId: string, input: TradeUpdateInput) => Promise<MutationResult>;
   deleteTrade: (tradeId: string) => Promise<MutationResult>;
   createPortfolio: (input: PortfolioWriteInput, assetIds: number[]) => Promise<MutationResult>;
+  createDemoPortfolio: () => Promise<MutationResult>;
   updatePortfolio: (
     portfolioId: string,
     input: PortfolioWriteInput,
@@ -1234,6 +1242,117 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [applyActivePortfolio, refreshWorkspace],
   );
 
+  /**
+   * Crea un portafolio demo independiente con sus propios vínculos y 60 trades.
+   * Las escrituras van al mismo cliente autenticado y RLS del usuario; nunca
+   * reutiliza ni modifica cuentas reales. Si algo falla, se borra el portafolio
+   * temporal y la cascada limpia vínculos/operaciones ya insertados.
+   */
+  const createDemoPortfolio = useCallback(async (): Promise<MutationResult> => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return { error: { message: notConfiguredError().message } };
+
+    if (stateRef.current.portfolios.some((portfolio) => portfolio.nombre === DEMO_PORTFOLIO_NAME)) {
+      return {
+        error: {
+          message:
+            "Ya existe la cuenta «Demo Algorítmica (Prueba)». Elimínala antes de crear otra demo.",
+        },
+      };
+    }
+
+    const baseAssets = resolveDemoBaseAssets(stateRef.current.assets);
+    if (baseAssets.length !== DEMO_BASE_SYMBOLS.length) {
+      const present = new Set(baseAssets.map((asset) => asset.simbolo));
+      const missing = DEMO_BASE_SYMBOLS.filter((symbol) => !present.has(symbol));
+      return {
+        error: {
+          message: `No se puede crear la demo: faltan los activos base ${missing.join(", ")} en el catálogo.`,
+        },
+      };
+    }
+
+    const portfolioId = crypto.randomUUID();
+    let demoRows;
+    try {
+      demoRows = buildDemoTrades({
+        portfolioId,
+        assets: baseAssets,
+        now: new Date(),
+      });
+    } catch (caught) {
+      console.error("[racha] No se pudieron construir los datos demo:", caught);
+      return {
+        error: { message: "No se pudieron construir las 60 operaciones de la cuenta demo." },
+      };
+    }
+
+    try {
+      const { error: createError } = await supabase
+        .from("portfolios")
+        .insert({
+          id: portfolioId,
+          nombre: DEMO_PORTFOLIO_NAME,
+          ...DEMO_PORTFOLIO_CONFIG,
+        })
+        .select("id")
+        .single();
+      if (createError) return { error: portfolioFailure(createError) };
+
+      const { error: linkError } = await supabase.from("portfolio_assets").insert(
+        baseAssets.map((asset) => ({
+          portfolio_id: portfolioId,
+          asset_id: asset.id,
+          activo_en_simulacion: true,
+        })),
+      );
+      if (linkError) {
+        const { error: cleanupError } = await supabase
+          .from("portfolios")
+          .delete()
+          .eq("id", portfolioId);
+        console.error("[racha] Error vinculando activos de la demo:", linkError.code, linkError.message);
+        if (cleanupError) void refreshWorkspace();
+        return {
+          error: {
+            message: cleanupError
+              ? "No se pudo completar la cuenta demo y la limpieza falló. Recarga y revisa si quedó una cuenta sin activos."
+              : "No se pudo crear la cuenta demo: fallaron los vínculos con los activos base. No se guardó ninguna operación.",
+          },
+        };
+      }
+
+      const { error: tradesError } = await supabase.from("trades").insert(demoRows);
+      if (tradesError) {
+        const { error: cleanupError } = await supabase
+          .from("portfolios")
+          .delete()
+          .eq("id", portfolioId);
+        console.error("[racha] Error insertando trades de la demo:", tradesError.code, tradesError.message);
+        if (cleanupError) void refreshWorkspace();
+        return {
+          error: {
+            message: cleanupError
+              ? "No se pudieron guardar las operaciones demo y la limpieza falló. Recarga y revisa la cuenta demo antes de intentarlo de nuevo."
+              : "No se pudieron guardar las 60 operaciones de la demo. La cuenta temporal se eliminó; inténtalo de nuevo.",
+          },
+        };
+      }
+
+      applyActivePortfolio(portfolioId);
+      await refreshWorkspace();
+      return { error: null };
+    } catch (caught) {
+      console.error("[racha] Error inesperado creando la cuenta demo:", caught);
+      try {
+        await supabase.from("portfolios").delete().eq("id", portfolioId);
+      } catch (cleanupCaught) {
+        console.error("[racha] Error limpiando la cuenta demo incompleta:", cleanupCaught);
+      }
+      return { error: { message: "No pudimos conectar con Supabase. No se guardó la cuenta demo." } };
+    }
+  }, [applyActivePortfolio, refreshWorkspace]);
+
   const activePortfolio = useMemo(
     () => state.portfolios.find((portfolio) => portfolio.id === state.activePortfolioId) ?? null,
     [state.portfolios, state.activePortfolioId],
@@ -1251,6 +1370,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       createPortfolio,
       updatePortfolio,
       deletePortfolio,
+      createDemoPortfolio,
       createAsset,
       updateAsset,
       setSimulation,
@@ -1266,6 +1386,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       createPortfolio,
       updatePortfolio,
       deletePortfolio,
+      createDemoPortfolio,
       createAsset,
       updateAsset,
       setSimulation,
