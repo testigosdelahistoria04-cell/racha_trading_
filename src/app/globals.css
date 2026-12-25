@@ -581,3 +581,92 @@ input:-webkit-autofill:focus {
     transform: none;
   }
 }
+
+/* ========================================================================== */
+/*  Reporte ejecutivo mensual: portal oculto en pantalla, hoja A4 al imprimir  */
+/* ========================================================================== */
+
+.monthly-report-portal {
+  display: none;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+@media print {
+  html:has(body.racha-print-report) {
+    background: #ffffff !important;
+  }
+
+  body.racha-print-report {
+    min-height: 0 !important;
+    background: #ffffff !important;
+    color: #0b1711 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Solo se imprime la hoja del reporte; el resto de la app queda fuera. */
+  body.racha-print-report > *:not(.monthly-report-portal) {
+    display: none !important;
+  }
+
+  body.racha-print-report .monthly-report-portal {
+    display: block !important;
+
+    /*
+     * Paleta clara forzada: el papel siempre es blanco aunque la app esté en
+     * modo Noche. Son los mismos tokens semánticos --racha-* del tema Día,
+     * con grises algo más oscuros para lectura impresa.
+     */
+    color-scheme: light;
+    --racha-bg: #ffffff;
+    --racha-chrome: #ffffff;
+    --racha-surface: #ffffff;
+    --racha-raised: #ffffff;
+    --racha-inset: #f3f7f3;
+    --racha-ink: #0b1711;
+    --racha-mist: #33463b;
+    --racha-dim: #405247;
+    --racha-faint: #52645a;
+    --racha-line: #d5e0d8;
+    --racha-line-strong: #b9c9bd;
+    --racha-line-hover: #9fb4a6;
+    --racha-mint: #066a40;
+    --racha-mint-bright: #044f30;
+    --racha-mint-deep: #d9f2e3;
+    --racha-on-mint: #ffffff;
+    --racha-gold: #7d5a0e;
+    --racha-coral: #b42318;
+    --racha-sky: #175f8c;
+    --racha-veil-soft: rgb(11 23 17 / 0.022);
+    --racha-veil: rgb(11 23 17 / 0.04);
+    --racha-veil-strong: rgb(11 23 17 / 0.065);
+    --racha-highlight: rgb(255 255 255 / 0.9);
+    --racha-focus-halo: rgb(6 106 64 / 0.13);
+    --racha-chart-grid: #e3ebe4;
+    --racha-chart-zero: #bfcfc5;
+  }
+
+  body.racha-print-report .monthly-report-document {
+    box-sizing: border-box;
+    width: 210mm;
+    min-height: 297mm;
+    margin: 0 auto;
+    padding: 10mm 11mm 9mm;
+    overflow-wrap: break-word;
+    background: #ffffff;
+    color: var(--racha-ink);
+    font-family: var(--font-sans);
+    font-size: 10px;
+    line-height: 1.35;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body.racha-print-report .monthly-report-document table {
+    border-collapse: collapse;
+  }
+}

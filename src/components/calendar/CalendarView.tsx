@@ -3,6 +3,7 @@
 import { CalendarDays, ChevronLeft, ChevronRight, Info, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { MonthlyReportExportButton } from "@/components/report/MonthlyReportExportButton";
 import {
   WEEKDAY_NAMES_ES,
   WEEKDAY_SHORT_ES,
@@ -27,6 +28,7 @@ import {
   getBogotaDateTime,
   type DailyEquityPoint,
 } from "@/lib/tradingAnalytics";
+import { buildMonthlyReport } from "@/lib/monthlyReport";
 
 const SIGN_TEXT: Record<CalendarDaySign, string> = {
   positive: "text-mint",
@@ -233,6 +235,19 @@ export function CalendarView() {
                 Siguiente
                 <ChevronRight className="size-4" strokeWidth={2} aria-hidden="true" />
               </button>
+
+              <MonthlyReportExportButton
+                className="w-full sm:w-auto"
+                buildReport={() =>
+                  buildMonthlyReport({
+                    analytics,
+                    trades: portfolioTrades,
+                    portfolio: activePortfolio,
+                    monthKey,
+                    now: new Date(),
+                  })
+                }
+              />
             </div>
           </div>
 

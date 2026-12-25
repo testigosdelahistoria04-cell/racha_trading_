@@ -6,6 +6,7 @@ import { ExportCsvCard } from "@/components/export/ExportCsvCard";
 import { UserAvatar } from "@/components/layout/UserAvatar";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { InstallAppCard } from "@/components/pwa/InstallAppCard";
+import { MonthlyReportCard } from "@/components/report/MonthlyReportCard";
 import { AppearanceCard } from "@/components/settings/AppearanceCard";
 import { DemoDataCard } from "@/components/settings/DemoDataCard";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -207,6 +208,8 @@ export function SettingsView() {
         </section>
 
           <DemoDataCard />
+
+          <MonthlyReportCard />
 
           <div className="rise-later">
             <ExportCsvCard

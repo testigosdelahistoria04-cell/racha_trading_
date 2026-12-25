@@ -2269,3 +2269,479 @@ export const calcularAnaliticaTrading = calculateTradingAnalytics;
 
 /** Compatibilidad con el nombre en español de la fecha operativa. */
 export const calcularFechaOperativa = getOperationalDate;
+
+/* ========================================================================== */
+/*  Simulador de Montecarlo: meta, ruina y abanico de proyección              */
+/* ========================================================================== */
+
+/**
+ * RACHA · MONTECARLO
+ * ============================================================================
+ * Función pura que proyecta la cuenta activa N operaciones hacia el futuro.
+ * No consulta Supabase ni modifica el esquema: usa las mismas operaciones que
+ * el resto de /analitica y las reglas del portafolio seleccionado.
+ *
+ * Decisiones:
+ *
+ *  · Fuente de los R:
+ *      - "historical": bootstrap con reemplazo sobre los resultado_r reales
+ *        incluidos (pares activos de la simulación y fechas/resultados válidos).
+ *        Conserva colas, ceros y distribución empírica; no supone normalidad.
+ *      - "manual": Bernoulli con % de acierto y payoff personalizados. Las
+ *        ganadoras suman +payoff R y las perdedoras −1R. Útil con pocas
+ *        operaciones o para estresar hipótesis.
+ *
+ *  · Dinero: 1R = equity × riesgo_por_operacion con interés compuesto;
+ *    sin interés compuesto, 1R = capital_base × riesgo_por_operacion. Es la
+ *    misma convención que `calculateTradingAnalytics`.
+ *
+ *  · Límite de drawdown total: se respeta max_total_dd_pct con la definición
+ *    de la cuenta. "estatico" mide la caída contra capital_base; "trailing",
+ *    contra el máximo equity alcanzado. El drawdown máximo que se reporta usa
+ *    esa misma definición. Si la cuenta no tiene límite total, la "ruina" se
+ *    mide como equity <= 0 (cuenta quemada). El límite diario no se simula:
+ *    el horizonte son operaciones, no jornadas.
+ *
+ *  · Eventos excluyentes por trayectoria: "meta" si el equity alcanza
+ *    capital_base × (1 + meta%) antes de tocar el límite; "ruina" si toca el
+ *    límite primero; "sin resolver" si termina el horizonte sin ninguno.
+ *    Las tres probabilidades suman 100. La trayectoria sigue simulándose hasta
+ *    N para describir el capital final y el abanico; el desenlace (meta/ruina)
+ *    se fija en el primer evento.
+ *
+ *  · Percentiles con interpolación lineal (PERCENTILE.INC) sobre las
+ *    simulaciones. El escenario conservador empareja el capital final P5 con
+ *    el drawdown máximo P95; el optimista, P95 con P5; el mediano, P50/P50.
+ *
+ *  · Determinista: la misma entrada y semilla producen exactamente el mismo
+ *    resultado. La UI cambia la semilla con "Recalcular" para remuestrear.
+ */
+
+export const MONTE_CARLO_SIMULATIONS = 1000 as const;
+export const MONTE_CARLO_DEFAULT_SEED = 20260101 as const;
+export const MONTE_CARLO_HORIZONS = [50, 100, 200] as const;
+export type MonteCarloHorizon = (typeof MONTE_CARLO_HORIZONS)[number];
+export type MonteCarloMode = "historical" | "manual";
+
+const MAX_MONTE_CARLO_SIMULATIONS = 20_000;
+const MAX_MONTE_CARLO_HORIZON = 5_000;
+
+export type MonteCarloManualParams = {
+  /** % de acierto entre 0 y 100. */
+  winRatePct: number;
+  /** R ganados por acierto. Cada fallo pierde exactamente 1R. */
+  payoff: number;
+};
+
+export type MonteCarloInput = {
+  /** Operaciones de la cuenta (se filtran igual que en el motor estadístico). */
+  trades: readonly AnalyticsTrade[];
+  portfolio: AnalyticsPortfolio;
+  assets: readonly SimulationAsset[];
+  /** Número de operaciones futuras a simular. Por defecto 100. */
+  horizon?: number;
+  /** Meta de ganancia en % sobre capital_base. Por defecto 10. */
+  targetReturnPct?: number;
+  /** "historical" (por defecto) o "manual". */
+  mode?: MonteCarloMode;
+  /** Obligatorio en modo manual. */
+  manual?: MonteCarloManualParams | null;
+  /** Número de simulaciones. Por defecto 1,000. */
+  simulations?: number;
+  /** Semilla del generador pseudoaleatorio (misma semilla = mismo resultado). */
+  seed?: number;
+};
+
+export type MonteCarloPercentiles = {
+  p5: number;
+  p50: number;
+  p95: number;
+};
+
+export type MonteCarloScenarioKey = "conservative" | "median" | "optimistic";
+
+export type MonteCarloScenario = {
+  key: MonteCarloScenarioKey;
+  label: string;
+  /** Percentil del capital final que representa. */
+  capitalPercentile: 5 | 50 | 95;
+  /** Percentil del drawdown máximo emparejado (invertido para ser coherente). */
+  drawdownPercentile: 95 | 50 | 5;
+  finalEquityUsd: number;
+  /** Variación del capital final frente a capital_base, en %. */
+  returnPct: number;
+  /** Drawdown máximo con la definición de la cuenta (estático o trailing), en %. */
+  maxDrawdownPct: number;
+};
+
+export type MonteCarloFanPoint = {
+  /** Número de operación simulada: 0 = capital base. */
+  trade: number;
+  p5: number;
+  p50: number;
+  p95: number;
+  /**
+   * Equity en el que se tocaría el límite total de drawdown en este paso.
+   * Estático: constante. Trailing: mediana del umbral de las trayectorias.
+   * null si la cuenta no tiene límite total configurado.
+   */
+  drawdownLimit: number | null;
+};
+
+export type MonteCarloResult = {
+  mode: MonteCarloMode;
+  simulations: number;
+  horizon: number;
+  seed: number;
+  /** Operaciones reales usadas como muestra (0 en modo manual). */
+  tradesUsed: number;
+  capitalBase: number;
+  currency: string;
+  riskPerOperation: number;
+  compounding: boolean;
+  drawdownType: DrawdownType;
+  /** Límite total configurado en %; null si la cuenta no tiene límite. */
+  drawdownLimitPct: number | null;
+  /** true cuando la ruina se define por max_total_dd_pct; false = equity <= 0. */
+  hasDrawdownLimit: boolean;
+  targetReturnPct: number;
+  targetEquityUsd: number;
+  /** % de acierto de la fuente (histórico o manual). */
+  winRatePct: number;
+  /** Payoff de la fuente: ganancia media / |pérdida media|. */
+  payoff: number | null;
+  expectancyR: number | null;
+  probabilityTargetPct: number;
+  probabilityRuinPct: number;
+  probabilityUnresolvedPct: number;
+  meanFinalEquityUsd: number;
+  medianFinalEquityUsd: number;
+  finalEquityPercentiles: MonteCarloPercentiles;
+  maxDrawdownPctPercentiles: MonteCarloPercentiles;
+  scenarios: {
+    conservative: MonteCarloScenario;
+    median: MonteCarloScenario;
+    optimistic: MonteCarloScenario;
+  };
+  /** Puntos del abanico, de la operación 0 a la N. */
+  fan: MonteCarloFanPoint[];
+  counts: { target: number; ruin: number; unresolved: number };
+};
+
+/** Generador pseudoaleatorio reproducible (Mulberry32). */
+function createSeededRandom(seed: number): () => number {
+  let state = Math.trunc(seed) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function quantilesFromUnsorted(values: readonly number[]): MonteCarloPercentiles {
+  const sorted = [...values].sort((a, b) => a - b);
+  return {
+    p5: quantileFromSorted(sorted, 0.05) ?? 0,
+    p50: quantileFromSorted(sorted, 0.5) ?? 0,
+    p95: quantileFromSorted(sorted, 0.95) ?? 0,
+  };
+}
+
+function describeMonteCarloSample(values: readonly number[]): {
+  winRatePct: number | null;
+  payoff: number | null;
+  expectancyR: number | null;
+} {
+  if (values.length === 0) return { winRatePct: null, payoff: null, expectancyR: null };
+
+  let wins = 0;
+  let grossProfit = 0;
+  let lossCount = 0;
+  let grossLoss = 0;
+  let total = 0;
+  for (const value of values) {
+    total += value;
+    if (value > 0) {
+      wins += 1;
+      grossProfit += value;
+    } else if (value < 0) {
+      lossCount += 1;
+      grossLoss += Math.abs(value);
+    }
+  }
+
+  const averageWin = wins > 0 ? grossProfit / wins : null;
+  const averageLoss = lossCount > 0 ? grossLoss / lossCount : null;
+  return {
+    winRatePct: (wins / values.length) * 100,
+    payoff:
+      averageWin !== null && averageLoss !== null && averageLoss > 0
+        ? averageWin / averageLoss
+        : null,
+    expectancyR: total / values.length,
+  };
+}
+
+export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult | null {
+  const capitalBase = Math.max(0, finiteNumber(input.portfolio.capital_base, 0));
+  if (capitalBase <= 0) return null;
+
+  const riskFraction = clamp(finiteNumber(input.portfolio.riesgo_por_operacion, 0), 0, 1);
+  const compounding = Boolean(input.portfolio.interes_compuesto);
+  const drawdownType: DrawdownType =
+    input.portfolio.tipo_dd_total === "trailing" ? "trailing" : "estatico";
+  const drawdownLimitPct = normalizeLimitPct(input.portfolio.max_total_dd_pct);
+  const hasDrawdownLimit = drawdownLimitPct !== null;
+
+  const rawTarget = finiteNumber(input.targetReturnPct, Number.NaN);
+  const targetReturnPct =
+    Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : 10;
+
+  const rawHorizon = finiteNumber(input.horizon, 100);
+  const horizon = clamp(Math.trunc(rawHorizon), 1, MAX_MONTE_CARLO_HORIZON);
+  const rawSimulations = finiteNumber(input.simulations, MONTE_CARLO_SIMULATIONS);
+  const simulations = clamp(Math.trunc(rawSimulations), 1, MAX_MONTE_CARLO_SIMULATIONS);
+  const seed = Math.trunc(finiteNumber(input.seed, MONTE_CARLO_DEFAULT_SEED)) >>> 0;
+  const mode: MonteCarloMode = input.mode === "manual" ? "manual" : "historical";
+
+  // 1) Fuente de resultados en R: muestra real filtrada o Bernoulli manual.
+  let historicalValues: number[] = [];
+  let winRatePct: number;
+  let payoff: number | null;
+  let expectancyR: number | null;
+
+  if (mode === "manual") {
+    const winRate = finiteNumber(input.manual?.winRatePct, Number.NaN);
+    const manualPayoff = finiteNumber(input.manual?.payoff, Number.NaN);
+    if (
+      !Number.isFinite(winRate) ||
+      winRate < 0 ||
+      winRate > 100 ||
+      !Number.isFinite(manualPayoff) ||
+      manualPayoff <= 0
+    ) {
+      return null;
+    }
+    winRatePct = winRate;
+    payoff = manualPayoff;
+    const p = winRate / 100;
+    expectancyR = p * manualPayoff - (1 - p);
+  } else {
+    // Mismo universo que calculateTradingAnalytics: pares activos y datos válidos.
+    const activeKeys = new Set<string>();
+    for (const rawAsset of input.assets) {
+      if (rawAsset.activo_en_simulacion === false) continue;
+      const assetId = Number(rawAsset.id);
+      if (!Number.isFinite(assetId)) continue;
+      const systemId =
+        rawAsset.system_id === null || rawAsset.system_id === undefined
+          ? null
+          : String(rawAsset.system_id);
+      activeKeys.add(simulationPairKey(systemId, assetId));
+    }
+
+    for (const rawTrade of input.trades) {
+      const result = Number(rawTrade.resultado_r);
+      const assetId = Number(rawTrade.asset_id);
+      const date = String(rawTrade.fecha_operativa ?? "");
+      const systemId =
+        rawTrade.system_id === null || rawTrade.system_id === undefined
+          ? null
+          : String(rawTrade.system_id);
+      if (!Number.isFinite(result) || !Number.isFinite(assetId) || !isValidIsoDate(date)) {
+        continue;
+      }
+      if (!activeKeys.has(simulationPairKey(systemId, assetId))) continue;
+      historicalValues.push(result);
+    }
+
+    if (historicalValues.length === 0) return null;
+
+    const sample = describeMonteCarloSample(historicalValues);
+    winRatePct = sample.winRatePct ?? 0;
+    payoff = sample.payoff;
+    expectancyR = sample.expectancyR;
+  }
+
+  const sampleSize = historicalValues.length;
+  const manualProbability = clamp(winRatePct / 100, 0, 1);
+  const manualPayoffValue = payoff ?? 1;
+  const random = createSeededRandom(seed);
+
+  const drawResultR = (): number => {
+    if (mode === "manual") {
+      return random() < manualProbability ? manualPayoffValue : -1;
+    }
+    const index = Math.floor(random() * sampleSize);
+    return historicalValues[Math.min(sampleSize - 1, Math.max(0, index))];
+  };
+
+  // 2) Simulación por trayectorias.
+  const targetEquityUsd = capitalBase * (1 + targetReturnPct / 100);
+  const limitFactor = hasDrawdownLimit ? 1 - (drawdownLimitPct as number) / 100 : null;
+
+  const equityPaths: number[][] = Array.from(
+    { length: horizon + 1 },
+    () => new Array<number>(simulations),
+  );
+  const limitPaths: number[][] | null = hasDrawdownLimit
+    ? Array.from({ length: horizon + 1 }, () => new Array<number>(simulations))
+    : null;
+  const finalEquities = new Array<number>(simulations);
+  const maxDrawdowns = new Array<number>(simulations);
+  const counts = { target: 0, ruin: 0, unresolved: 0 };
+
+  for (let sim = 0; sim < simulations; sim += 1) {
+    let equity = capitalBase;
+    let peak = capitalBase;
+    let maxDrawdownPct = 0;
+    let outcome: "target" | "ruin" | null = null;
+    let bankrupt = false;
+
+    equityPaths[0][sim] = capitalBase;
+    if (limitPaths) limitPaths[0][sim] = capitalBase * (limitFactor as number);
+
+    for (let step = 1; step <= horizon; step += 1) {
+      if (!bankrupt) {
+        const resultR = drawResultR();
+        const riskDollars = compounding
+          ? Math.max(0, equity) * riskFraction
+          : capitalBase * riskFraction;
+        equity += resultR * riskDollars;
+        if (equity <= 0) {
+          // Cuenta quemada: el equity no puede seguir cayendo por debajo de cero.
+          equity = 0;
+          bankrupt = true;
+        }
+        if (equity > peak) peak = equity;
+
+        const reference = drawdownType === "trailing" ? peak : capitalBase;
+        const drawdownPct =
+          reference > 0 ? Math.max(0, ((reference - equity) / reference) * 100) : 0;
+        if (drawdownPct > maxDrawdownPct) maxDrawdownPct = drawdownPct;
+
+        if (outcome === null) {
+          const breached = hasDrawdownLimit
+            ? drawdownPct + EPSILON >= (drawdownLimitPct as number)
+            : equity <= EPSILON;
+          if (breached) outcome = "ruin";
+          else if (equity + EPSILON >= targetEquityUsd) outcome = "target";
+        }
+      }
+
+      equityPaths[step][sim] = equity;
+      if (limitPaths) {
+        // Umbral de violación del límite: capital base (estático) o máximo
+        // alcanzado hasta ahora (trailing).
+        const boundaryReference = drawdownType === "trailing" ? peak : capitalBase;
+        limitPaths[step][sim] = boundaryReference * (limitFactor as number);
+      }
+    }
+
+    finalEquities[sim] = equity;
+    maxDrawdowns[sim] = maxDrawdownPct;
+    if (outcome === "target") counts.target += 1;
+    else if (outcome === "ruin") counts.ruin += 1;
+    else counts.unresolved += 1;
+  }
+
+  // 3) Agregados: percentiles, escenarios y abanico.
+  const finalEquityPercentiles = quantilesFromUnsorted(finalEquities);
+  const maxDrawdownPctPercentiles = quantilesFromUnsorted(maxDrawdowns);
+
+  const scenario = (
+    key: MonteCarloScenarioKey,
+    label: string,
+    capitalPercentile: 5 | 50 | 95,
+    drawdownPercentile: 95 | 50 | 5,
+    finalEquityUsd: number,
+    maxDrawdownPct: number,
+  ): MonteCarloScenario => ({
+    key,
+    label,
+    capitalPercentile,
+    drawdownPercentile,
+    finalEquityUsd,
+    returnPct: ((finalEquityUsd - capitalBase) / capitalBase) * 100,
+    maxDrawdownPct,
+  });
+
+  const scenarios = {
+    conservative: scenario(
+      "conservative",
+      "Conservador",
+      5,
+      95,
+      finalEquityPercentiles.p5,
+      maxDrawdownPctPercentiles.p95,
+    ),
+    median: scenario(
+      "median",
+      "Mediano",
+      50,
+      50,
+      finalEquityPercentiles.p50,
+      maxDrawdownPctPercentiles.p50,
+    ),
+    optimistic: scenario(
+      "optimistic",
+      "Optimista",
+      95,
+      5,
+      finalEquityPercentiles.p95,
+      maxDrawdownPctPercentiles.p5,
+    ),
+  };
+
+  const fan: MonteCarloFanPoint[] = [];
+  for (let step = 0; step <= horizon; step += 1) {
+    const equityQuantiles = quantilesFromUnsorted(equityPaths[step]);
+    let drawdownLimit: number | null = null;
+    if (limitPaths) {
+      const sortedLimits = [...limitPaths[step]].sort((a, b) => a - b);
+      drawdownLimit = quantileFromSorted(sortedLimits, 0.5) ?? sortedLimits[0] ?? null;
+    }
+    fan.push({
+      trade: step,
+      p5: equityQuantiles.p5,
+      p50: equityQuantiles.p50,
+      p95: equityQuantiles.p95,
+      drawdownLimit,
+    });
+  }
+
+  const meanFinalEquityUsd =
+    finalEquities.reduce((sum, value) => sum + value, 0) / simulations;
+
+  return {
+    mode,
+    simulations,
+    horizon,
+    seed,
+    tradesUsed: mode === "historical" ? sampleSize : 0,
+    capitalBase,
+    currency: String(input.portfolio.moneda || "USD"),
+    riskPerOperation: riskFraction,
+    compounding,
+    drawdownType,
+    drawdownLimitPct,
+    hasDrawdownLimit,
+    targetReturnPct,
+    targetEquityUsd,
+    winRatePct,
+    payoff,
+    expectancyR,
+    probabilityTargetPct: (counts.target / simulations) * 100,
+    probabilityRuinPct: (counts.ruin / simulations) * 100,
+    probabilityUnresolvedPct: (counts.unresolved / simulations) * 100,
+    meanFinalEquityUsd,
+    medianFinalEquityUsd: finalEquityPercentiles.p50,
+    finalEquityPercentiles,
+    maxDrawdownPctPercentiles,
+    scenarios,
+    fan,
+    counts,
+  };
+}
