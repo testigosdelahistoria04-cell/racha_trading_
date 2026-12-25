@@ -4,13 +4,18 @@ import { Layers, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { cn, formatRR } from "@/lib/format";
-import { pairKey } from "@/lib/portfolio/selection";
+import { rulePairKey, systemAssetMap } from "@/lib/portfolio/selection";
+import {
+  formatAssetSessionLabel,
+  shouldShowSessionLabel,
+} from "@/lib/portfolio/session";
 import type { PortfolioRule, System, SystemAsset } from "@/types/trading";
 
 type ChipItem = {
   rule: PortfolioRule;
   system: System;
   symbol: string;
+  label: string;
   order: number;
   offset: number;
 };
@@ -21,22 +26,25 @@ function buildItems(
   systemAssets: readonly SystemAsset[],
 ): ChipItem[] {
   const systemsById = new Map(systems.map((system) => [system.id, system]));
-  const configuredByPair = new Map(
-    systemAssets.map((configured) => [
-      pairKey(configured.system_id, configured.asset_id),
-      configured,
-    ]),
-  );
+  const configuredByPair = systemAssetMap(systemAssets);
 
   return rules
     .map((rule): ChipItem | null => {
       const system = systemsById.get(rule.system_id);
       if (!system) return null;
-      const configured = configuredByPair.get(pairKey(rule.system_id, rule.asset_id));
+      const configured = configuredByPair.get(rulePairKey(rule));
+      const symbol = configured?.asset.simbolo ?? "—";
       return {
         rule,
         system,
-        symbol: configured?.asset.simbolo ?? "—",
+        symbol,
+        label: configured
+          ? formatAssetSessionLabel(
+              symbol,
+              configured.sesion,
+              shouldShowSessionLabel(configured, systemAssets),
+            )
+          : symbol,
         order: configured?.orden_intradia ?? Number.MAX_SAFE_INTEGER,
         offset: configured?.desplazamiento_dia ?? 0,
       };
@@ -46,7 +54,7 @@ function buildItems(
       (a, b) =>
         Number(a.system.rr_objetivo) - Number(b.system.rr_objetivo) ||
         a.order - b.order ||
-        a.symbol.localeCompare(b.symbol) ||
+        a.label.localeCompare(b.label) ||
         a.rule.id - b.rule.id,
     );
 }
@@ -94,7 +102,7 @@ export function SimulationAssetChips({ className }: { className?: string }) {
 
   return (
     <section
-      aria-label="Pares activo + sistema en la simulación"
+          aria-label="Sesiones activo + sistema en la simulación"
       className={cn("surface-card rise-late mt-5 px-4 py-3.5 sm:px-5", className)}
       aria-busy={busy}
     >
@@ -106,15 +114,15 @@ export function SimulationAssetChips({ className }: { className?: string }) {
           <div className="min-w-0">
             <p className="eyebrow text-mint">Simulador en vivo</p>
             <p className="mt-1 text-[11.5px] leading-snug text-mist">
-              Toca un par Activo + Sistema R:R para incluirlo o sacarlo de los KPIs, la salud y
-              las gráficas de esta cuenta.
+              Toca una sesión Activo + Sistema R:R para incluirla o sacarla de los KPIs, la
+              simulación, la salud y las gráficas de esta cuenta.
             </p>
           </div>
         </div>
 
         <div
           role="group"
-          aria-label="Activar o desactivar pares activo + sistema en la simulación"
+          aria-label="Activar o desactivar sesiones activo + sistema en la simulación"
           className="flex flex-wrap gap-2 xl:justify-end"
         >
           {items.map((item) => {
@@ -128,10 +136,10 @@ export function SimulationAssetChips({ className }: { className?: string }) {
                 key={item.rule.id}
                 type="button"
                 aria-pressed={active}
-                aria-label={`${item.symbol} en ${item.system.nombre}: ${
+                aria-label={`${item.label} en ${item.system.nombre}: ${
                   active ? "incluido" : "excluido"
                 } de la simulación. Tocar para ${active ? "excluir" : "incluir"}.`}
-                title={`${item.symbol} · ${item.system.nombre}${
+                title={`${item.label} · ${item.system.nombre}${
                   systemActive ? "" : " · sistema pausado"
                 }`}
                 disabled={busy || !systemActive}
@@ -154,7 +162,7 @@ export function SimulationAssetChips({ className }: { className?: string }) {
                     aria-hidden="true"
                   />
                 )}
-                <span className="font-mono tracking-[0.02em]">{item.symbol}</span>
+                <span className="font-mono tracking-[0.02em]">{item.label}</span>
                 <span
                   className={cn(
                     "rounded-full border px-1.5 py-0.5 font-mono text-[8.5px] font-medium uppercase tracking-[0.05em]",

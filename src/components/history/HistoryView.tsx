@@ -13,6 +13,7 @@ import {
   formatR,
   formatRR,
 } from "@/lib/format";
+import { formatTradeSessionLabel } from "@/lib/portfolio/session";
 import { calculateTradingMetrics, toMetricTrades } from "@/lib/trading/metrics";
 
 function dateYear(value: string): string {
@@ -152,7 +153,10 @@ export function HistoryView() {
             <ul>
               {ordered.map((trade) => {
                 const result = Number(trade.resultado_r);
-                const symbol = trade.asset?.simbolo ?? "—";
+                const symbol = formatTradeSessionLabel(
+                  trade.asset?.simbolo ?? "—",
+                  trade.sesion,
+                );
                 const systemName = trade.system?.nombre ?? "Sistema";
                 const label = trade.etiqueta_ejecucion?.trim();
                 const notes = trade.notas?.trim();
@@ -227,7 +231,10 @@ export function HistoryView() {
           <div className="mt-4 grid gap-3 sm:grid-cols-2 md:hidden">
             {ordered.map((trade) => {
               const result = Number(trade.resultado_r);
-              const symbol = trade.asset?.simbolo ?? "—";
+              const symbol = formatTradeSessionLabel(
+                trade.asset?.simbolo ?? "—",
+                trade.sesion,
+              );
               const systemName = trade.system?.nombre ?? "Sistema";
               const label = trade.etiqueta_ejecucion?.trim();
               const notes = trade.notas?.trim();

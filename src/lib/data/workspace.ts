@@ -38,11 +38,11 @@ const PORTFOLIO_COLUMNS =
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
-  "id, system_id, asset_id, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
+  "id, system_id, asset_id, sesion, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
 const RULE_COLUMNS =
-  "id, portfolio_id, system_id, asset_id, incluido_en_simulacion, created_at";
+  "id, portfolio_id, system_id, asset_id, system_asset_id, incluido_en_simulacion, created_at";
 const TRADE_COLUMNS =
-  "id, system_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo)";
+  "id, system_id, asset_id, system_asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo), system_asset:system_assets(id, sesion, desplazamiento_dia, orden_intradia)";
 
 function toNumber(value: unknown, fallback = 0): number {
   const parsed = typeof value === "number" ? value : Number(value);
@@ -72,7 +72,7 @@ function mapDatabaseError(error: PostgrestErrorLike, context: string): Workspace
     return {
       kind: "schema_missing",
       message:
-        "Las tablas de la Bitácora Maestra aún no están disponibles. Ejecuta schema_supabase.sql (instalación nueva) o la migración de Bitácora Maestra en el SQL Editor de Supabase y recarga esta página.",
+        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql en el SQL Editor de Supabase y recarga esta página.",
     };
   }
 
@@ -155,6 +155,7 @@ function normalizeSystemAsset(row: Record<string, unknown>): SystemAsset | null 
     id: toNumber(row.id),
     system_id: String(row.system_id),
     asset_id: toNumber(row.asset_id),
+    sesion: String(row.sesion ?? "").trim() || "Única",
     desplazamiento_dia: toNumber(row.desplazamiento_dia) === 1 ? 1 : 0,
     orden_intradia: toNumber(row.orden_intradia),
     asset: normalizeAsset(assetRow),
@@ -166,6 +167,7 @@ function normalizeRule(row: PortfolioRule): PortfolioRule {
     ...row,
     id: toNumber(row.id),
     asset_id: toNumber(row.asset_id),
+    system_asset_id: toNumber(row.system_asset_id),
     incluido_en_simulacion: Boolean(row.incluido_en_simulacion),
   };
 }
@@ -192,6 +194,8 @@ function normalizeTrade(row: Record<string, unknown>): Trade {
     id: String(row.id),
     system_id: String(row.system_id),
     asset_id: toNumber(row.asset_id),
+    system_asset_id: toNumber(row.system_asset_id),
+    sesion: String(relationRecord(row.system_asset)?.sesion ?? "Única").trim() || "Única",
     fecha_operativa: String(row.fecha_operativa ?? ""),
     resultado_r: toNumber(row.resultado_r),
     rr_planificado: toNumber(row.rr_planificado),

@@ -4,6 +4,7 @@ import {
   Activity,
   CalendarDays,
   ChartNoAxesCombined,
+  Clock,
   Info,
   Scale,
   ShieldCheck,
@@ -22,13 +23,20 @@ import {
   formatNumber,
   formatPercent,
   formatR,
+  formatRR,
 } from "@/lib/format";
+import {
+  formatAssetSessionLabel,
+  sessionOffsetLabel,
+} from "@/lib/portfolio/session";
 import type {
+  AssetPerformanceBreakdown,
   DailyAnalytics,
   EdgeAnalytics,
   LosingStreakAnalysis,
   NextDayAnalysis,
   PerformanceBucket,
+  SessionPerformanceBreakdown,
   TradingAnalytics,
 } from "@/lib/tradingAnalytics";
 
@@ -258,6 +266,10 @@ function HealthCard({ kind, analytics }: { kind: "daily" | "total"; analytics: T
 
 export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
   const { accountHealth, meta } = analytics;
+  const symbolCounts = new Map<string, number>();
+  for (const row of meta.operationalDates) {
+    symbolCounts.set(row.simbolo, (symbolCounts.get(row.simbolo) ?? 0) + 1);
+  }
 
   return (
     <section className="mt-6" aria-labelledby="health-title">
@@ -284,18 +296,22 @@ export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
             <span className="mr-1 font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-faint">
               Fecha operativa hoy
             </span>
-            {meta.operationalDates.map((row, index) => (
-              <span
-                // El mismo activo puede repetirse en varios sistemas R:R.
-                key={`${row.assetId}-${row.simbolo}-${index}`}
-                title={`${row.simbolo}: desplazamiento ${row.desplazamientoDia} día(s) desde ${meta.bogotaToday}`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1 font-mono text-[10px] text-mist"
-              >
-                {row.simbolo}
-                <span className="text-faint">→</span>
-                <span className="text-ink">{formatDateShort(row.operationalDate)}</span>
-              </span>
-            ))}
+            {meta.operationalDates.map((row, index) => {
+              const showSession =
+                row.sesion !== "Única" || (symbolCounts.get(row.simbolo) ?? 0) > 1;
+              return (
+                <span
+                  // El mismo activo puede repetirse por sesión o por sistema R:R.
+                  key={`${row.systemAssetId ?? row.systemId ?? row.assetId}-${row.simbolo}-${index}`}
+                  title={`${row.simbolo} · ${row.sesion}: ${sessionOffsetLabel(row.desplazamientoDia)} desde ${meta.bogotaToday}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1 font-mono text-[10px] text-mist"
+                >
+                  {formatAssetSessionLabel(row.simbolo, row.sesion, showSession)}
+                  <span className="text-faint">→</span>
+                  <span className="text-ink">{formatDateShort(row.operationalDate)}</span>
+                </span>
+              );
+            })}
           </div>
         ) : null}
       </div>
@@ -799,6 +815,245 @@ function PeriodList({
   );
 }
 
+function AssetBreakdownPanel({ assets }: { assets: AssetPerformanceBreakdown[] }) {
+  return (
+    <section
+      className="surface-card overflow-hidden"
+      aria-labelledby="asset-breakdown-title"
+    >
+      <div className="border-b border-line px-5 py-5 sm:px-6">
+        <p className="eyebrow text-faint">Por activo</p>
+        <h3
+          id="asset-breakdown-title"
+          className="mt-1.5 text-[19px] font-semibold tracking-[-0.03em] text-ink"
+        >
+          Rendimiento por activo y sesión
+        </h3>
+        <p className="mt-1.5 max-w-3xl text-[12px] leading-relaxed text-mist">
+          Se conserva el detalle por activo y se separa cada sesión configurada. Si JP225 opera
+          en Noche y en Día, verás dos filas con su propia muestra, acierto, expectativa y R neto.
+        </p>
+      </div>
+
+      {assets.length === 0 ? (
+        <p className="px-5 py-6 text-[12px] text-dim sm:px-6">
+          Aún no hay operaciones en las sesiones activas de esta cuenta.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] border-collapse text-left">
+            <thead>
+              <tr className="border-b border-line bg-veil-soft font-mono text-[9px] uppercase tracking-[0.1em] text-faint">
+                <th scope="col" className="px-5 py-3 font-medium sm:px-6">Activo · sesión</th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">Ops</th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">Acierto</th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">Expectativa</th>
+                <th scope="col" className="px-3 py-3 text-right font-medium">Profit factor</th>
+                <th scope="col" className="px-5 py-3 text-right font-medium sm:px-6">Total R</th>
+              </tr>
+            </thead>
+            <tbody>
+              {assets.map((row) => (
+                <tr
+                  key={row.key}
+                  className="border-b border-line last:border-b-0"
+                >
+                  <td className="px-5 py-3.5 sm:px-6">
+                    <p className="font-mono text-[12.5px] font-semibold tracking-[0.005em] text-ink">
+                      {formatAssetSessionLabel(row.simbolo, row.sesion, true)}
+                    </p>
+                    <p className="mt-1 text-[10px] leading-snug text-dim">
+                      R:R {formatRR(row.rrObjetivo)} · {sessionOffsetLabel(row.desplazamientoDia)} ·
+                      orden {String(row.ordenIntradia).padStart(2, "0")}
+                    </p>
+                  </td>
+                  <td className="px-3 py-3.5 text-right font-mono text-[12px] text-mist tabular-nums">
+                    {row.trades}
+                  </td>
+                  <td className="px-3 py-3.5 text-right font-mono text-[12px] text-mist tabular-nums">
+                    {dashPercent(row.winRatePct, 1)}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-3 py-3.5 text-right font-mono text-[12px] tabular-nums",
+                      signTone(row.expectancyR),
+                    )}
+                  >
+                    {dashR(row.expectancyR)}
+                  </td>
+                  <td className="px-3 py-3.5 text-right font-mono text-[12px] text-mist tabular-nums">
+                    {row.profitFactor === null
+                      ? DASH
+                      : `${formatNumber(row.profitFactor, 2)}×`}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-5 py-3.5 text-right font-mono text-[12.5px] font-semibold tabular-nums sm:px-6",
+                      signTone(row.totalR),
+                    )}
+                  >
+                    {formatR(row.totalR)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <p className="border-t border-line bg-veil-soft px-5 py-3 text-[10.5px] leading-relaxed text-dim sm:px-6">
+        Solo aparecen sesiones activas en la simulación y con operaciones. Las pausadas quedan
+        fuera del cálculo hasta que vuelvas a activarlas.
+      </p>
+    </section>
+  );
+}
+
+function SessionBreakdownPanel({
+  sessions,
+}: {
+  sessions: SessionPerformanceBreakdown[];
+}) {
+  const maxAbsR = Math.max(
+    1e-9,
+    ...sessions.map((session) => Math.abs(session.totalR)),
+  );
+
+  return (
+    <section
+      className="surface-card overflow-hidden p-5 sm:p-6"
+      aria-labelledby="session-breakdown-title"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="eyebrow text-faint">Sesión / Horario</p>
+          <h3
+            id="session-breakdown-title"
+            className="mt-1.5 text-[19px] font-semibold tracking-[-0.03em] text-ink"
+          >
+            ¿Qué horario aporta tu R?
+          </h3>
+          <p className="mt-1.5 max-w-3xl text-[12px] leading-relaxed text-mist">
+            Compara el rendimiento de cada etiqueta de sesión y su desplazamiento operativo:
+            por ejemplo, Noche +1d frente a Día 0d. Se agrupan todas las sesiones activas que
+            comparten horario.
+          </p>
+        </div>
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint">
+          <Clock className="size-[17px]" strokeWidth={1.75} aria-hidden="true" />
+        </span>
+      </div>
+
+      {sessions.length === 0 ? (
+        <p className="mt-5 text-[12px] text-dim">
+          Aún no hay muestra para comparar sesiones.
+        </p>
+      ) : (
+        <div className="mt-5 grid gap-3 lg:grid-cols-2">
+          {sessions.map((session, index) => {
+            const barWidth = Math.max(
+              4,
+              (Math.abs(session.totalR) / maxAbsR) * 100,
+            );
+            return (
+              <article key={session.key} className="surface-inset flex flex-col p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h4 className="break-words text-[13px] font-semibold leading-snug tracking-[-0.01em] text-ink">
+                      {session.sesion}
+                    </h4>
+                    <p className="mt-1 font-mono text-[10px] text-mist">
+                      {sessionOffsetLabel(session.desplazamientoDia)}
+                    </p>
+                  </div>
+                  {sessions.length > 1 ? (
+                    <span className="shrink-0 rounded-full border border-line bg-veil px-2 py-0.5 font-mono text-[9px] text-dim">
+                      #{index + 1} por R
+                    </span>
+                  ) : null}
+                </div>
+
+                <p
+                  className="mt-2 line-clamp-2 text-[10.5px] leading-relaxed text-dim"
+                  title={session.assets.join(" · ")}
+                >
+                  {session.assets.join(" · ")}
+                </p>
+
+                <div className="mt-4 flex items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[9px] font-medium uppercase tracking-[0.11em] text-faint">
+                      Total R
+                    </p>
+                    <p
+                      className={cn(
+                        "mt-1 font-mono text-[1.65rem] font-medium leading-none tracking-[-0.05em] tabular-nums",
+                        signTone(session.totalR),
+                      )}
+                    >
+                      {formatR(session.totalR)}
+                    </p>
+                  </div>
+                  <p className="pb-0.5 text-right text-[10.5px] leading-relaxed text-dim">
+                    {session.trades} {plural(session.trades, "operación", "operaciones")}
+                    <br />
+                    {session.days} {plural(session.days, "día", "días")} con actividad
+                  </p>
+                </div>
+
+                <div className="mt-3 h-2 overflow-hidden rounded-full bg-veil-strong" aria-hidden="true">
+                  <div
+                    className={cn(
+                      "h-full rounded-full",
+                      session.totalR >= 0 ? "bg-mint/75" : "bg-coral/75",
+                    )}
+                    style={{ width: `${barWidth}%` }}
+                  />
+                </div>
+
+                <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line pt-3.5 sm:grid-cols-4">
+                  <div>
+                    <dt className="text-[9.5px] text-dim">Acierto</dt>
+                    <dd className="mt-1 font-mono text-[12px] font-medium text-ink tabular-nums">
+                      {dashPercent(session.winRatePct, 1)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[9.5px] text-dim">Expectativa</dt>
+                    <dd className="mt-1 font-mono text-[12px] font-medium text-ink tabular-nums">
+                      {dashR(session.expectancyR)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[9.5px] text-dim">Profit factor</dt>
+                    <dd className="mt-1 font-mono text-[12px] font-medium text-ink tabular-nums">
+                      {session.profitFactor === null
+                        ? DASH
+                        : `${formatNumber(session.profitFactor, 2)}×`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[9.5px] text-dim">Mejor / peor</dt>
+                    <dd className="mt-1 whitespace-nowrap font-mono text-[11px] font-medium text-mist tabular-nums">
+                      {dashR(session.bestR, 1)} / {dashR(session.worstR, 1)}
+                    </dd>
+                  </div>
+                </dl>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <p className="mt-4 border-t border-line pt-3.5 text-[10.5px] leading-relaxed text-dim">
+        Agrupado por etiqueta de sesión + desplazamiento_dia. El signo y la longitud de la barra
+        representan el Total R; las tarjetas se ordenan por R acumulado. Muestra pequeña: interpreta
+        la comparación con cautela.
+      </p>
+    </section>
+  );
+}
+
 function BreakdownsSection({ analytics }: { analytics: TradingAnalytics }) {
   const { breakdowns } = analytics;
 
@@ -816,8 +1071,14 @@ function BreakdownsSection({ analytics }: { analytics: TradingAnalytics }) {
           Dónde aparece tu ventaja
         </h2>
         <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-mist">
-          El mismo diario, mirado por día de la semana, por semana de lunes a domingo y por mes.
+          El mismo diario, mirado por activo, por sesión y horario, por día de la semana, por
+          semana de lunes a domingo y por mes.
         </p>
+      </div>
+
+      <div className="mt-4 space-y-4">
+        <AssetBreakdownPanel assets={breakdowns.byAsset} />
+        <SessionBreakdownPanel sessions={breakdowns.bySession} />
       </div>
 
       <div className="mt-4">
@@ -1026,14 +1287,14 @@ function EmptyAnalytics({ analytics }: { analytics: TradingAnalytics }) {
             </h2>
             <p className="mt-2 max-w-2xl text-[13px] leading-[1.75] text-mist">
               La salud de la cuenta ya está calculada arriba con tus reglas actuales. Cuando
-              registres operaciones reales en los pares activos, aquí verás el edge, la curva
+              registres operaciones reales en las sesiones activas, aquí verás el edge, la curva
               diaria, los desgloses por día/semana/mes, las rachas y el análisis de día siguiente.
             </p>
             {meta.excludedInactiveAssetTrades > 0 ? (
               <p className="mt-2 text-[11.5px] leading-relaxed text-gold">
                 Hay {meta.excludedInactiveAssetTrades}{" "}
                 {plural(meta.excludedInactiveAssetTrades, "operación excluida", "operaciones excluidas")}{" "}
-                porque su par Activo + Sistema R:R está fuera de la simulación. Actívalo en la cuenta para volver a
+                porque su sesión Activo + Sistema R:R está fuera de la simulación. Actívala en la cuenta para volver a
                 incluirlo.
               </p>
             ) : null}
@@ -1045,7 +1306,7 @@ function EmptyAnalytics({ analytics }: { analytics: TradingAnalytics }) {
         </Link>
       </div>
       <p className="mt-5 border-t border-line pt-4 text-[10.5px] leading-relaxed text-dim">
-        {meta.includedTrades} operaciones incluidas · {meta.activeAssets.length} pares activos ·{" "}
+        {meta.includedTrades} operaciones incluidas · {meta.activeAssets.length} sesiones activas ·{" "}
         {meta.bogotaToday} en Bogotá
         {accountHealth.pendingFutureTrades > 0
           ? ` · ${accountHealth.pendingFutureTrades} con fecha operativa futura pendientes`
@@ -1074,7 +1335,7 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
         <span className="hidden text-faint sm:inline" aria-hidden="true">
           /
         </span>
-        <span>{meta.activeAssets.length} {plural(meta.activeAssets.length, "par activo", "pares activos")} en simulación</span>
+        <span>{meta.activeAssets.length} {plural(meta.activeAssets.length, "sesión activa", "sesiones activas")} en simulación</span>
         <span className="hidden text-faint sm:inline" aria-hidden="true">
           /
         </span>
@@ -1084,7 +1345,7 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
         </span>
         {meta.excludedInactiveAssetTrades > 0 ? (
           <span className="text-gold">
-            · {meta.excludedInactiveAssetTrades} {plural(meta.excludedInactiveAssetTrades, "excluida", "excluidas")} por par pausado
+            · {meta.excludedInactiveAssetTrades} {plural(meta.excludedInactiveAssetTrades, "excluida", "excluidas")} por sesión pausada
           </span>
         ) : null}
         {accountHealth.pendingFutureTrades > 0 ? (

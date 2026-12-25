@@ -23,6 +23,7 @@ import {
   formatR,
   formatRR,
 } from "@/lib/format";
+import { formatTradeSessionLabel } from "@/lib/portfolio/session";
 import {
   calculateTradingAnalytics,
   getBogotaDateTime,
@@ -569,7 +570,10 @@ export function CalendarView() {
             <ul className="border-t border-line px-5 sm:px-6">
               {selectedTrades.map((trade) => {
                 const result = Number(trade.resultado_r);
-                const symbol = trade.asset?.simbolo ?? "—";
+                const symbol = formatTradeSessionLabel(
+                  trade.asset?.simbolo ?? "—",
+                  trade.sesion,
+                );
                 const systemName = trade.system?.nombre ?? "Sistema";
                 const systemRR = formatRR(trade.system?.rr_objetivo ?? trade.rr_planificado);
                 const note = trade.notas?.trim();

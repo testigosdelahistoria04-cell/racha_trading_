@@ -1,7 +1,11 @@
 import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { cn, formatRR } from "@/lib/format";
-import { pairKey } from "@/lib/portfolio/selection";
+import { rulePairKey, systemAssetMap } from "@/lib/portfolio/selection";
+import {
+  formatAssetSessionLabel,
+  shouldShowSessionLabel,
+} from "@/lib/portfolio/session";
 import type { PortfolioRule, System, SystemAsset } from "@/types/trading";
 
 type AccountAssetsCardProps = {
@@ -16,16 +20,11 @@ type AccountAssetsCardProps = {
  */
 export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAssetsCardProps) {
   const systemsById = new Map(systems.map((system) => [system.id, system]));
-  const configuredByPair = new Map(
-    systemAssets.map((configured) => [
-      pairKey(configured.system_id, configured.asset_id),
-      configured,
-    ]),
-  );
+  const configuredByPair = systemAssetMap(systemAssets);
   const items = rules
     .map((rule) => {
       const system = systemsById.get(rule.system_id);
-      const configured = configuredByPair.get(pairKey(rule.system_id, rule.asset_id));
+      const configured = configuredByPair.get(rulePairKey(rule));
       if (!system || !configured) return null;
       return { rule, system, configured };
     })
@@ -34,7 +33,8 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
       (a, b) =>
         Number(a.system.rr_objetivo) - Number(b.system.rr_objetivo) ||
         a.configured.orden_intradia - b.configured.orden_intradia ||
-        a.configured.asset.simbolo.localeCompare(b.configured.asset.simbolo),
+        a.configured.asset.simbolo.localeCompare(b.configured.asset.simbolo) ||
+        a.configured.sesion.localeCompare(b.configured.sesion),
     );
 
   return (
@@ -79,8 +79,13 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
         </div>
       ) : (
         <ul className="mt-1 px-5 sm:px-6">
-          {items.map(({ rule, system, configured }) => {
-            const isActive = rule.incluido_en_simulacion && system.activo;
+            {items.map(({ rule, system, configured }) => {
+              const isActive = rule.incluido_en_simulacion && system.activo;
+              const displayLabel = formatAssetSessionLabel(
+                configured.asset.simbolo,
+                configured.sesion,
+                shouldShowSessionLabel(configured, systemAssets),
+              );
             const offsetLabel =
               configured.desplazamiento_dia === 1 ? "Día siguiente" : "Mismo día";
 
@@ -103,7 +108,7 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
                   </span>
                   <div className="min-w-0">
                     <p className="font-mono text-[13px] font-semibold tracking-[0.005em] text-ink">
-                      {configured.asset.simbolo}
+                      {displayLabel}
                     </p>
                     <p className="mt-0.5 text-[10.5px] text-dim">
                       {system.nombre}{" "}

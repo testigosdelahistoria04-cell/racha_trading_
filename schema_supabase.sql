@@ -4,13 +4,16 @@
 -- ============================================================================
 --  Arquitectura:
 --    · La BITÁCORA MAESTRA (`trades`) registra cada operación real UNA vez,
---      por usuario, Sistema R:R (`system_id`) y Activo (`asset_id`).
+--      por usuario, Sistema R:R (`system_id`), Activo (`asset_id`) y Sesión
+--      (`system_asset_id`).
 --    · Los SISTEMAS (`systems`) son propiedad de cada usuario y definen el
 --      R:R objetivo (1:0.5, 1:0.75, 1:1…). Cada sistema configura sus propios
---      activos en `system_assets`, con desplazamiento de jornada y orden.
+--      activos/sesiones en `system_assets`, con etiqueta de sesión,
+--      desplazamiento de jornada y orden. Un símbolo puede repetirse en un
+--      mismo sistema si cambia la sesión (p. ej. JP225 Noche y JP225 Día).
 --    · Las CUENTAS (`portfolios`) NO guardan operaciones: solo capital, riesgo
---      y reglas. `portfolio_rules` vincula cada cuenta con pares concretos
---      (system_id, asset_id) e indica si están incluidos en la simulación.
+--      y reglas. `portfolio_rules` vincula cada cuenta con sesiones concretas
+--      (`system_asset_id`) e indica si están incluidas en la simulación.
 --    · `es_demo` aísla las operaciones y la cuenta demo de las cuentas reales.
 --
 --  Cómo usarlo (instalación NUEVA):
@@ -21,8 +24,10 @@
 --       «Cuenta Principal» leyendo por defecto el Sistema 1:0.5.
 --
 --  ¿YA tienes una base de datos con operaciones? NO ejecutes este archivo
---  como si fuera nuevo: usa `supabase/migration_bitacora_maestra.sql`, que
---  transforma las tablas existentes sin perder operaciones, cuentas ni tablas.
+--  como si fuera nuevo: usa `supabase/migration_bitacora_maestra.sql` (si
+--  vienes del modelo antiguo) y después `supabase/migration_multi_sesion.sql`.
+--  Esta última transforma una base de Bitácora Maestra actual sin perder
+--  operaciones, cuentas ni reglas.
 --
 --  Este script es idempotente en una instalación nueva: volver a ejecutarlo no
 --  duplica filas ni sobrescribe configuraciones hechas por el usuario.
@@ -91,21 +96,29 @@ comment on table  public.systems is 'Sistemas operativos R:R de cada usuario. Un
 comment on column public.systems.rr_objetivo is 'Objetivo en múltiplos de R: 0.5 = 1:0.5, 0.75 = 1:0.75, 1 = 1:1.';
 comment on column public.systems.activo is 'false = sistema pausado: no alimenta cuentas ni admite nuevas operaciones hasta reactivarse.';
 
--- 1.4 Activos configurados dentro de cada sistema. La jornada y el orden son
---     propios del par (sistema + activo), no del símbolo global.
+-- 1.4 Activos/sesiones configurados dentro de cada sistema. La etiqueta de
+--     sesión, la jornada y el orden son propios de esta fila, no del símbolo
+--     global. `id` es la referencia estable de trades y portfolio_rules.
 create table if not exists public.system_assets (
   id                  serial primary key,
   system_id           uuid not null references public.systems (id) on delete cascade,
   asset_id            integer not null references public.assets (id) on delete cascade,
+  sesion              text not null default 'Única'
+                        constraint system_assets_sesion_valida_check
+                        check (
+                          sesion = btrim(sesion)
+                          and char_length(sesion) between 1 and 60
+                        ),
   desplazamiento_dia  integer not null default 0
                         check (desplazamiento_dia in (0, 1)),
   orden_intradia      integer not null default 0
                         check (orden_intradia between 0 and 9999),
   created_at          timestamptz not null default now(),
-  constraint system_assets_system_asset_key unique (system_id, asset_id)
+  constraint system_assets_system_asset_sesion_key unique (system_id, asset_id, sesion)
 );
 
-comment on table  public.system_assets is 'Activos que operan dentro de cada Sistema R:R, con su desplazamiento de jornada y orden intradía.';
+comment on table  public.system_assets is 'Activos/sesiones que operan dentro de cada Sistema R:R, con su etiqueta de sesión, desplazamiento de jornada y orden intradía.';
+comment on column public.system_assets.sesion is 'Etiqueta visible de la sesión (Única, Noche (Asia), Día (Europa/NY)…). Junto con system_id y asset_id forma la clave única.';
 comment on column public.system_assets.desplazamiento_dia is '0 = mismo día calendario; 1 = la operación cuenta para el día siguiente.';
 
 create index if not exists systems_user_id_idx
@@ -113,37 +126,51 @@ create index if not exists systems_user_id_idx
 create index if not exists system_assets_asset_id_idx
   on public.system_assets (asset_id);
 
--- 1.5 Reglas de cada cuenta: pares (sistema, activo) que leen de la Bitácora.
---     La clave foránea compuesta garantiza que el par exista en system_assets.
+-- 1.5 Reglas de cada cuenta: sesiones (system_asset_id) que leen de la
+--     Bitácora. system_id y asset_id se conservan denormalizados para lecturas
+--     y filtros; la FK a system_assets(id) garantiza que la sesión exista.
+--     La FK con ON DELETE CASCADE quita únicamente las reglas de esa sesión.
 create table if not exists public.portfolio_rules (
   id                      bigserial primary key,
   portfolio_id            uuid not null references public.portfolios (id) on delete cascade,
   system_id               uuid not null,
   asset_id                integer not null,
+  system_asset_id         integer not null,
   incluido_en_simulacion  boolean not null default true,
   created_at              timestamptz not null default now(),
-  constraint portfolio_rules_portfolio_pair_key unique (portfolio_id, system_id, asset_id),
-  constraint portfolio_rules_system_asset_fkey
-    foreign key (system_id, asset_id)
-    references public.system_assets (system_id, asset_id) on delete cascade
+  constraint portfolio_rules_portfolio_system_asset_key unique (portfolio_id, system_asset_id),
+  constraint portfolio_rules_system_asset_id_fkey
+    foreign key (system_asset_id) references public.system_assets (id) on delete cascade,
+  constraint portfolio_rules_system_id_fkey
+    foreign key (system_id) references public.systems (id) on delete cascade,
+  constraint portfolio_rules_asset_id_fkey
+    foreign key (asset_id) references public.assets (id) on delete cascade
 );
 
-comment on table  public.portfolio_rules is 'Reglas de cada Cuenta: qué par (Sistema R:R + Activo) lee de la Bitácora Maestra y si está incluido en la simulación.';
+comment on table  public.portfolio_rules is 'Reglas de cada Cuenta: qué sesión configurada (Sistema R:R + Activo + Sesión) lee de la Bitácora Maestra y si está incluida en la simulación.';
+comment on column public.portfolio_rules.system_asset_id is 'Referencia estable a system_assets.id. Permite prender/apagar por separado JP225 Noche y JP225 Día.';
 comment on column public.portfolio_rules.incluido_en_simulacion is 'Interruptor de simulación en vivo. false mantiene la regla pero excluye sus trades de KPIs y gráficas.';
 
 create index if not exists portfolio_rules_portfolio_id_idx
   on public.portfolio_rules (portfolio_id);
 create index if not exists portfolio_rules_system_asset_idx
   on public.portfolio_rules (system_id, asset_id);
+create index if not exists portfolio_rules_system_asset_id_idx
+  on public.portfolio_rules (system_asset_id);
 
--- 1.6 Bitácora Maestra: una operación pertenece al usuario y a su Sistema,
---     con un Activo. NO está atada a una cuenta ni se duplica por cuenta.
+-- 1.6 Bitácora Maestra: una operación pertenece al usuario y a una sesión
+--     configurada (Sistema R:R + Activo + Sesión). NO está atada a una cuenta
+--     ni se duplica por cuenta. La FK RESTRICT impide borrar una sesión con
+--     historial: así nunca se pierde ni queda huérfana una operación.
 create table if not exists public.trades (
   id                  uuid primary key default gen_random_uuid(),
   user_id             uuid not null default auth.uid()
                         references auth.users (id) on delete cascade,
   system_id           uuid not null references public.systems (id) on delete restrict,
   asset_id            integer not null references public.assets (id) on delete restrict,
+  system_asset_id     integer not null
+                        constraint trades_system_asset_id_fkey
+                        references public.system_assets (id) on delete restrict,
   fecha_operativa     date not null,
   resultado_r         numeric(12, 4) not null,
   rr_planificado      numeric(8, 3) not null
@@ -157,7 +184,8 @@ create table if not exists public.trades (
   created_at          timestamptz not null default now()
 );
 
-comment on table  public.trades is 'Bitácora Maestra: operaciones reales (y demo aisladas con es_demo) registradas UNA vez por usuario, sistema y activo.';
+comment on table  public.trades is 'Bitácora Maestra: operaciones reales (y demo aisladas con es_demo) registradas UNA vez por usuario y sesión configurada (sistema + activo + sesión).';
+comment on column public.trades.system_asset_id is 'Sesión configurada que originó la operación. Identidad estable aunque se renombre la etiqueta de sesión.';
 comment on column public.trades.resultado_r is 'Resultado en múltiplos de R: positivo = ganancia, negativo = pérdida, 0 = breakeven.';
 comment on column public.trades.es_demo is 'true = operación de prueba de la cuenta demo. Las cuentas reales nunca leen filas demo.';
 
@@ -167,6 +195,10 @@ create index if not exists trades_system_id_idx
   on public.trades (system_id);
 create index if not exists trades_asset_id_idx
   on public.trades (asset_id);
+create index if not exists trades_system_asset_id_idx
+  on public.trades (system_asset_id);
+create index if not exists trades_user_system_asset_fecha_idx
+  on public.trades (user_id, system_asset_id, fecha_operativa desc);
 create index if not exists trades_fecha_idx
   on public.trades (fecha_operativa desc);
 
@@ -467,6 +499,8 @@ create trigger on_demo_portfolio_deleted
 --    «Sistema 1:0.75» → los mismos activos, con su propia configuración.
 --  El orden intradía es 1 XAUUSD · 2 JP225 · 3 HK50 · 4 UK100 y el
 --  desplazamiento es 1 (día siguiente) salvo UK100 que es 0 (mismo día).
+--  Cada semilla nace con sesión «Única»; las sesiones adicionales se añaden
+--  desde /bitacora sin duplicar el símbolo global.
 
 insert into public.assets (simbolo)
 values ('XAUUSD'), ('JP225'), ('HK50'), ('UK100')
@@ -507,9 +541,9 @@ begin
 
     if v_system_id is not null then
       insert into public.system_assets (
-        system_id, asset_id, desplazamiento_dia, orden_intradia
+        system_id, asset_id, sesion, desplazamiento_dia, orden_intradia
       )
-      select v_system_id, a.id, seed.desplazamiento_dia, seed.orden_intradia
+      select v_system_id, a.id, 'Única', seed.desplazamiento_dia, seed.orden_intradia
       from (
         values
           ('XAUUSD', 1, 1),
@@ -518,7 +552,7 @@ begin
           ('UK100',  0, 4)
       ) as seed(simbolo, desplazamiento_dia, orden_intradia)
       join public.assets a on a.simbolo = seed.simbolo
-      on conflict (system_id, asset_id) do nothing;
+      on conflict (system_id, asset_id, sesion) do nothing;
     end if;
   end loop;
 
@@ -546,16 +580,16 @@ begin
     if v_portfolio_id is not null then
       -- La Cuenta Principal lee por defecto el Sistema 1:0.5 con sus 4 activos.
       insert into public.portfolio_rules (
-        portfolio_id, system_id, asset_id, incluido_en_simulacion
+        portfolio_id, system_id, asset_id, system_asset_id, incluido_en_simulacion
       )
-      select v_portfolio_id, s.id, a.id, true
+      select v_portfolio_id, s.id, sa.asset_id, sa.id, true
       from public.systems s
       join public.system_assets sa on sa.system_id = s.id
       join public.assets a on a.id = sa.asset_id
       where s.user_id = p_user_id
         and s.rr_objetivo = 0.5
         and a.simbolo in ('XAUUSD', 'JP225', 'HK50', 'UK100')
-      on conflict (portfolio_id, system_id, asset_id) do nothing;
+      on conflict (portfolio_id, system_asset_id) do nothing;
     end if;
   end if;
 

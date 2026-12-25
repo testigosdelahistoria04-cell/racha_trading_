@@ -5,7 +5,9 @@ import type {
   SystemAsset,
   Trade,
 } from "../../types/trading";
+import { DEFAULT_SESSION_LABEL } from "../../types/trading";
 import type { SimulationAsset } from "../tradingAnalytics";
+import { normalizeSessionLabel } from "./session";
 
 /**
  * Selectores puros de la arquitectura Bitácora Maestra → Cuentas.
@@ -15,7 +17,9 @@ import type { SimulationAsset } from "../tradingAnalytics";
  * muestran el Panel, el Análisis, el Historial y el CSV se deriva aquí.
  *
  * Reglas de selección:
- *   · El par se identifica por `(system_id, asset_id)`, nunca solo por activo.
+ *   · La regla se identifica por `system_asset_id`, que incluye la sesión. El
+ *     respaldo legado `(system_id, asset_id, sesion)` mantiene compatibilidad
+ *     con datos anteriores a la migración multi-sesión.
  *   · Solo cuentan reglas cuyo sistema esté activo.
  *   · Las operaciones demo y las reales nunca se mezclan: una cuenta demo lee
  *     exclusivamente operaciones demo y una cuenta real, solo operaciones reales.
@@ -23,12 +27,57 @@ import type { SimulationAsset } from "../tradingAnalytics";
 
 export type PortfolioAudience = Pick<Portfolio, "id" | "es_demo">;
 
-export function pairKey(systemId: string, assetId: number): string {
-  return `${systemId}:${assetId}`;
+export function pairKey(
+  systemId: string,
+  assetId: number,
+  sesion?: string | null,
+): string {
+  const legacy = `${systemId}:${assetId}`;
+  const cleanSession = normalizeSessionLabel(sesion);
+  // «Única» es la sesión por defecto: conserva la clave histórica. Las
+  // etiquetas reales (Noche, Día…) sí necesitan distinguirse.
+  return cleanSession && cleanSession !== DEFAULT_SESSION_LABEL
+    ? `${legacy}:${encodeURIComponent(cleanSession)}`
+    : legacy;
 }
 
-export function rulePairKey(rule: Pick<PortfolioRule, "system_id" | "asset_id">): string {
-  return pairKey(rule.system_id, rule.asset_id);
+function configuredIdKey(value: unknown): string | null {
+  const id = Number(value);
+  return Number.isFinite(id) && id !== 0 ? `sa:${Math.trunc(id)}` : null;
+}
+
+/** Clave de una configuración de sesión. Los ids temporales optimistas también sirven. */
+export function systemAssetKey(
+  configured: Pick<SystemAsset, "id" | "system_id" | "asset_id" | "sesion">,
+): string {
+  return (
+    configuredIdKey(configured.id) ??
+    pairKey(configured.system_id, configured.asset_id, configured.sesion)
+  );
+}
+
+export function rulePairKey(
+  rule: Pick<PortfolioRule, "system_id" | "asset_id"> & {
+    system_asset_id?: number | null;
+    sesion?: string | null;
+  },
+): string {
+  return (
+    configuredIdKey(rule.system_asset_id) ??
+    pairKey(rule.system_id, rule.asset_id, rule.sesion)
+  );
+}
+
+export function tradePairKey(
+  trade: Pick<Trade, "system_id" | "asset_id"> & {
+    system_asset_id?: number | null;
+    sesion?: string | null;
+  },
+): string {
+  return (
+    configuredIdKey(trade.system_asset_id) ??
+    pairKey(trade.system_id, trade.asset_id, trade.sesion)
+  );
 }
 
 export function sortSystems(systems: readonly System[]): System[] {
@@ -46,14 +95,24 @@ export function sortSystemAssets(systemAssets: readonly SystemAsset[]): SystemAs
       a.system_id.localeCompare(b.system_id) ||
       a.orden_intradia - b.orden_intradia ||
       a.asset.simbolo.localeCompare(b.asset.simbolo) ||
+      a.sesion.localeCompare(b.sesion) ||
       a.id - b.id,
   );
 }
 
+/**
+ * Índice por `system_asset_id`. Además registra el alias legado
+ * `(system_id, asset_id, sesión)` para fixtures o filas anteriores a la
+ * migración que aún no traen el id de la configuración.
+ */
 export function systemAssetMap(systemAssets: readonly SystemAsset[]): Map<string, SystemAsset> {
   const map = new Map<string, SystemAsset>();
   for (const systemAsset of systemAssets) {
-    map.set(pairKey(systemAsset.system_id, systemAsset.asset_id), systemAsset);
+    map.set(systemAssetKey(systemAsset), systemAsset);
+    map.set(
+      pairKey(systemAsset.system_id, systemAsset.asset_id, systemAsset.sesion),
+      systemAsset,
+    );
   }
   return map;
 }
@@ -146,14 +205,15 @@ export function selectPortfolioTrades({
     : assignedPairKeysForPortfolio(portfolio.id, rules, systems);
 
   return trades.filter(
-    (trade) => belongsToAudience(trade, portfolio) && keys.has(pairKey(trade.system_id, trade.asset_id)),
+    (trade) => belongsToAudience(trade, portfolio) && keys.has(tradePairKey(trade)),
   );
 }
 
 /**
  * Convierte las reglas activas de una cuenta en la lista de pares que espera
- * `calculateTradingAnalytics`. Cada elemento conserva `system_id` para que el
- * motor distinga, p. ej., XAUUSD de 1:0.5 de XAUUSD de 1:0.75.
+ * `calculateTradingAnalytics`. Cada elemento conserva `system_id`,
+ * `system_asset_id` y `sesion` para que el motor distinga, p. ej., JP225 Noche
+ * de JP225 Día o XAUUSD de 1:0.5 de XAUUSD de 1:0.75.
  */
 export function buildSimulationAssetsForRules({
   rules,
@@ -174,12 +234,19 @@ export function buildSimulationAssetsForRules({
     if (rule.portfolio_id !== portfolioId || !rule.incluido_en_simulacion) continue;
     const system = systemsById.get(rule.system_id);
     if (!system?.activo) continue;
-    const configured = assetByPair.get(pairKey(rule.system_id, rule.asset_id));
+    const configured = assetByPair.get(rulePairKey(rule));
     if (!configured) continue;
+    const hasStableLink = configuredIdKey(rule.system_asset_id) !== null;
 
     result.push({
       id: configured.asset_id,
       system_id: system.id,
+      ...(hasStableLink
+        ? {
+            system_asset_id: configured.id,
+            sesion: normalizeSessionLabel(configured.sesion) || DEFAULT_SESSION_LABEL,
+          }
+        : {}),
       simbolo: configured.asset.simbolo,
       rr_objetivo: system.rr_objetivo,
       desplazamiento_dia: configured.desplazamiento_dia,
@@ -193,6 +260,7 @@ export function buildSimulationAssetsForRules({
       a.orden_intradia - b.orden_intradia ||
       a.simbolo.localeCompare(b.simbolo) ||
       Number(a.rr_objetivo) - Number(b.rr_objetivo) ||
-      String(a.system_id ?? "").localeCompare(String(b.system_id ?? "")),
+      String(a.system_id ?? "").localeCompare(String(b.system_id ?? "")) ||
+      Number(a.system_asset_id ?? 0) - Number(b.system_asset_id ?? 0),
   );
 }

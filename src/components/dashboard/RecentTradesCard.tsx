@@ -3,6 +3,7 @@ import Link from "next/link";
 import { TradeRowActions } from "@/components/trades/QuickTradeControls";
 import { QuickTradeButton } from "@/components/trades/QuickTradeControls";
 import { cn, formatDateShort, formatR, formatRR } from "@/lib/format";
+import { formatTradeSessionLabel } from "@/lib/portfolio/session";
 import type { Trade } from "@/types/trading";
 
 type RecentTradesCardProps = {
@@ -78,7 +79,10 @@ export function RecentTradesCard({ trades, historyHref }: RecentTradesCardProps)
           <ul className="mt-1 px-5 sm:px-6">
             {recent.map((trade) => {
               const result = Number(trade.resultado_r);
-              const symbol = trade.asset?.simbolo ?? "—";
+              const symbol = formatTradeSessionLabel(
+                trade.asset?.simbolo ?? "—",
+                trade.sesion,
+              );
               const systemName = trade.system?.nombre ?? "Sistema";
               const label = trade.etiqueta_ejecucion?.trim();
 

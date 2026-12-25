@@ -1,5 +1,9 @@
 export type DrawdownType = "estatico" | "trailing";
 
+/** Etiqueta por defecto para un activo que solo se opera en un horario. */
+export const DEFAULT_SESSION_LABEL = "Única";
+export const MAX_SESSION_LABEL_LENGTH = 60;
+
 /** Cuenta / portafolio de trading. Es una lente sobre la Bitácora Maestra. */
 export type Portfolio = {
   id: string;
@@ -34,13 +38,17 @@ export type System = {
 };
 
 /**
- * Activo configurado dentro de un sistema. El desplazamiento de jornada y el
- * orden intradía son propios del par (sistema + activo), no del símbolo global.
+ * Configuración de un activo dentro de un sistema. La sesión es la identidad
+ * operativa: un mismo símbolo puede aparecer varias veces con distinto nombre,
+ * desplazamiento de jornada y orden. Su `id` es la referencia estable que usan
+ * las operaciones y las reglas de cuenta.
  */
 export type SystemAsset = {
   id: number;
   system_id: string;
   asset_id: number;
+  /** Etiqueta visible de la sesión, p. ej. «Noche (Asia)». */
+  sesion: string;
   /** 0 = mismo día calendario · 1 = día siguiente. */
   desplazamiento_dia: number;
   orden_intradia: number;
@@ -48,14 +56,16 @@ export type SystemAsset = {
 };
 
 /**
- * Regla de una Cuenta: qué par (sistema R:R + activo) alimenta el portafolio y
- * si está incluido en la simulación en vivo.
+ * Regla de una Cuenta: qué configuración de sesión alimenta el portafolio y
+ * si está incluido en la simulación en vivo. `system_asset_id` distingue dos
+ * sesiones del mismo activo y sistema.
  */
 export type PortfolioRule = {
   id: number;
   portfolio_id: string;
   system_id: string;
   asset_id: number;
+  system_asset_id: number;
   incluido_en_simulacion: boolean;
   created_at: string;
 };
@@ -74,6 +84,10 @@ export type Trade = {
   id: string;
   system_id: string;
   asset_id: number;
+  /** Vínculo estable con la sesión configurada que originó la operación. */
+  system_asset_id: number;
+  /** Etiqueta de sesión hidratada desde `system_assets` para mostrar y analizar. */
+  sesion: string;
   /** Fecha ISO sin hora (YYYY-MM-DD). */
   fecha_operativa: string;
   resultado_r: number;

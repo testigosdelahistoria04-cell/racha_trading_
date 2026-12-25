@@ -21,7 +21,17 @@ import {
   getOperationalDateForAsset,
   isValidIsoDate,
 } from "@/lib/tradingAnalytics";
-import type { System, SystemAsset } from "@/types/trading";
+import {
+  formatAssetSessionLabel,
+  hasMultipleSessionsForAsset,
+  normalizeSessionLabel,
+  sessionOffsetShortLabel,
+} from "@/lib/portfolio/session";
+import {
+  DEFAULT_SESSION_LABEL,
+  type System,
+  type SystemAsset,
+} from "@/types/trading";
 import type { EditableTrade } from "./types";
 
 const EXECUTION_LABELS = [
@@ -123,7 +133,13 @@ export function TradeFormDialog({
       isEdit &&
       trade?.asset &&
       systemId === trade.system_id &&
-      !configured.some((item) => item.asset_id === trade.asset_id)
+      !configured.some((item) =>
+        trade.system_asset_id > 0
+          ? item.id === trade.system_asset_id
+          : item.asset_id === trade.asset_id &&
+            normalizeSessionLabel(item.sesion) ===
+              normalizeSessionLabel(trade.sesion),
+      )
     ) {
       return [
         ...configured,
@@ -131,7 +147,8 @@ export function TradeFormDialog({
           id: -1,
           system_id: trade.system_id,
           asset_id: trade.asset_id,
-          desplazamiento_dia: 0,
+          sesion: normalizeSessionLabel(trade.sesion) || DEFAULT_SESSION_LABEL,
+          desplazamiento_dia: trade.sesion === DEFAULT_SESSION_LABEL ? 0 : 1,
           orden_intradia: trade.asset.orden_intradia,
           asset: { id: trade.asset.id, simbolo: trade.asset.simbolo },
         },
@@ -143,15 +160,19 @@ export function TradeFormDialog({
   const originalAssetId = isEdit && trade ? trade.asset_id : null;
   const initialConfigured = linksForSystem(initialSystem?.id ?? null);
   const initialLink =
-    initialConfigured.find((configured) => configured.asset_id === originalAssetId) ??
+    initialConfigured.find((configured) =>
+      isEdit && trade && trade.system_asset_id > 0
+        ? configured.id === trade.system_asset_id
+        : configured.asset_id === originalAssetId,
+    ) ??
     initialConfigured[0] ??
     null;
 
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(
     initialSystem?.id ?? null,
   );
-  const [selectedAssetId, setSelectedAssetId] = useState<number | null>(
-    initialLink?.asset_id ?? null,
+  const [selectedLinkId, setSelectedLinkId] = useState<number | null>(
+    initialLink?.id ?? null,
   );
   const [fechaOperativa, setFechaOperativa] = useState<string>(() => {
     if (isEdit && trade) return trade.fecha_operativa;
@@ -175,15 +196,14 @@ export function TradeFormDialog({
   const selectedSystem = systems.find((system) => system.id === selectedSystemId) ?? null;
   const systemLinks = linksForSystem(selectedSystemId);
   const selectedLink =
-    systemLinks.find((configured) => configured.asset_id === selectedAssetId) ?? null;
-  const selectedAsset = selectedLink?.asset ?? null;
+    systemLinks.find((configured) => configured.id === selectedLinkId) ?? null;
 
   const bogotaNow = getBogotaDateTime(new Date());
   const autoDate = selectedLink && selectedLink.id > 0
     ? getOperationalDateForAsset(selectedLink, new Date()).operationalDate
     : null;
 
-  const canSave = Boolean(selectedSystem && selectedLink);
+  const canSave = Boolean(selectedSystem && selectedLink && selectedLink.id > 0);
   const rrTarget = selectedSystem?.rr_objetivo ?? 0;
   const parsedResult = parseResultValue(resultadoR);
   const isTargetSelected = roughlyEqual(parsedResult, rrTarget) && rrTarget > 0;
@@ -200,8 +220,7 @@ export function TradeFormDialog({
             rules.some(
               (rule) =>
                 rule.portfolio_id === portfolio.id &&
-                rule.system_id === selectedLink.system_id &&
-                rule.asset_id === selectedLink.asset_id &&
+                rule.system_asset_id === selectedLink.id &&
                 rule.incluido_en_simulacion,
             ),
         )
@@ -220,24 +239,40 @@ export function TradeFormDialog({
     });
   }
 
+  function isOriginalTradeLink(link: SystemAsset, systemId: string): boolean {
+    if (!isEdit || !trade || systemId !== trade.system_id) return false;
+    if (trade.system_asset_id > 0) return link.id === trade.system_asset_id;
+    return (
+      link.asset_id === trade.asset_id &&
+      normalizeSessionLabel(link.sesion) === normalizeSessionLabel(trade.sesion)
+    );
+  }
+
   function selectSystem(systemId: string) {
     if (isSaving || systemId === selectedSystemId) return;
 
     const nextSystem = systems.find((system) => system.id === systemId) ?? null;
     const nextLinks = linksForSystem(systemId);
     const nextLink =
-      nextLinks.find((configured) => configured.asset_id === selectedAssetId) ??
+      nextLinks.find(
+        (configured) =>
+          configured.asset_id === selectedLink?.asset_id &&
+          normalizeSessionLabel(configured.sesion) ===
+            normalizeSessionLabel(selectedLink?.sesion),
+      ) ??
+      nextLinks.find(
+        (configured) => configured.asset_id === selectedLink?.asset_id,
+      ) ??
       nextLinks[0] ??
       null;
 
     setSelectedSystemId(systemId);
-    setSelectedAssetId(nextLink?.asset_id ?? null);
+    setSelectedLinkId(nextLink?.id ?? null);
     clearFieldError("system");
     clearFieldError("asset");
     clearFieldError("fecha");
 
-    const backToOriginal =
-      isEdit && trade && systemId === trade.system_id && nextLink?.asset_id === trade.asset_id;
+    const backToOriginal = Boolean(nextLink && isOriginalTradeLink(nextLink, systemId));
     setRrPlanificado(backToOriginal && trade ? trade.rr_planificado : nextSystem?.rr_objetivo ?? 0);
     setFechaOperativa(
       backToOriginal && trade
@@ -248,18 +283,17 @@ export function TradeFormDialog({
     );
   }
 
-  function selectAsset(assetId: number) {
+  function selectLink(systemAssetId: number) {
     if (isSaving || !selectedSystemId) return;
 
-    const nextLink = systemLinks.find((configured) => configured.asset_id === assetId);
+    const nextLink = systemLinks.find((configured) => configured.id === systemAssetId);
     if (!nextLink) return;
 
-    setSelectedAssetId(assetId);
+    setSelectedLinkId(nextLink.id);
     clearFieldError("asset");
     clearFieldError("fecha");
 
-    const backToOriginal =
-      isEdit && trade && selectedSystemId === trade.system_id && assetId === trade.asset_id;
+    const backToOriginal = isOriginalTradeLink(nextLink, selectedSystemId);
     setRrPlanificado(
       backToOriginal && trade ? trade.rr_planificado : selectedSystem?.rr_objetivo ?? 0,
     );
@@ -282,6 +316,10 @@ export function TradeFormDialog({
     const nextErrors: FieldErrors = {};
     if (!selectedSystem) nextErrors.system = "Elige un sistema operativo.";
     if (!selectedLink) nextErrors.asset = "Elige un activo configurado en el sistema.";
+    else if (selectedLink.id <= 0) {
+      nextErrors.asset =
+        "Esta sesión histórica ya no está configurada. Añádela de nuevo en la Bitácora para poder guardar la operación.";
+    }
     if (!fechaOperativa || !isValidIsoDate(fechaOperativa)) {
       nextErrors.fecha = "Elige una fecha operativa válida.";
     }
@@ -304,6 +342,7 @@ export function TradeFormDialog({
     const payload = {
       system_id: selectedSystem.id,
       asset_id: selectedLink.asset_id,
+      system_asset_id: selectedLink.id,
       fecha_operativa: fechaOperativa,
       resultado_r: roundedResult,
       rr_planificado: roundedRR,
@@ -363,8 +402,8 @@ export function TradeFormDialog({
             </h2>
             <p className="mt-1 text-[12px] leading-relaxed text-mist">
               {isEdit
-                ? "Se edita una sola vez y todas las cuentas que lean su par se recalculan."
-                : "Se registra una vez en la Bitácora Maestra y alimenta las cuentas que incluyan su par."}
+                ? "Se edita una sola vez y todas las cuentas que lean su sesión se recalculan."
+                : "Se registra una vez en la Bitácora Maestra y alimenta las cuentas que incluyan esta sesión."}
             </p>
           </div>
           <button
@@ -409,7 +448,7 @@ export function TradeFormDialog({
                   <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
                     {selectedLink
                       ? affectedAccounts.length === 0
-                        ? "Ninguna cuenta lee todavía este par con la simulación activa."
+                        ? "Ninguna cuenta lee todavía esta sesión con la simulación activa."
                         : `Alimenta a ${affectedAccounts.length} ${
                             affectedAccounts.length === 1 ? "cuenta" : "cuentas"
                           }: ${affectedAccounts.map((portfolio) => portfolio.nombre).join(", ")}.`
@@ -517,15 +556,29 @@ export function TradeFormDialog({
                       className="grid grid-cols-2 gap-2 sm:grid-cols-3"
                     >
                       {systemLinks.map((configured) => {
-                        const selected = configured.asset_id === selectedAssetId;
+                        const selected = configured.id === selectedLinkId;
                         const asset = configured.asset;
+                        const showSession =
+                          hasMultipleSessionsForAsset(configured, systemLinks) ||
+                          normalizeSessionLabel(configured.sesion) !== DEFAULT_SESSION_LABEL;
+                        const displayLabel = formatAssetSessionLabel(
+                          asset.simbolo,
+                          configured.sesion,
+                          showSession,
+                        );
                         return (
                           <button
                             key={configured.id}
                             type="button"
                             aria-pressed={selected}
+                            aria-label={
+                              configured.id < 0
+                                ? `${displayLabel}, configuración histórica sin sesión activa`
+                                : `${displayLabel}, ${sessionOffsetShortLabel(configured.desplazamiento_dia)}, orden ${configured.orden_intradia}`
+                            }
+                            title={displayLabel}
                             disabled={isSaving}
-                            onClick={() => selectAsset(configured.asset_id)}
+                            onClick={() => selectLink(configured.id)}
                             className={cn(
                               "min-h-[3.55rem] rounded-2xl border px-3 py-2.5 text-left transition-colors duration-150",
                               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
@@ -535,8 +588,8 @@ export function TradeFormDialog({
                             )}
                           >
                             <span className="flex items-center justify-between gap-2">
-                              <span className="truncate font-mono text-[13px] font-semibold tracking-[0.01em] text-ink">
-                                {asset.simbolo}
+                              <span className="truncate font-mono text-[12.5px] font-semibold tracking-[0.01em] text-ink">
+                                {displayLabel}
                               </span>
                               {selected ? (
                                 <Check className="size-3.5 shrink-0 text-mint" strokeWidth={2.2} aria-hidden="true" />
@@ -545,17 +598,21 @@ export function TradeFormDialog({
                             <span className="mt-1 block truncate text-[9.5px] text-dim">
                               {configured.id < 0
                                 ? "Activo histórico · sin configurar"
-                                : `+${formatButtonR(rrTarget)}R · ${
-                                    configured.desplazamiento_dia === 1
-                                      ? "día siguiente"
-                                      : "mismo día"
-                                  }`}
+                                : `+${formatButtonR(rrTarget)}R · ${sessionOffsetShortLabel(
+                                    configured.desplazamiento_dia,
+                                  )} · orden ${configured.orden_intradia}`}
                             </span>
                           </button>
                         );
                       })}
                     </div>
                     {errors.asset ? <FieldError id="trade-asset-error">{errors.asset}</FieldError> : null}
+                    {selectedLink && selectedLink.id < 0 ? (
+                      <p className="mt-2 text-[11px] leading-relaxed text-gold">
+                        Esta operación pertenece a una sesión que ya no está configurada. Añádela de
+                        nuevo en la Bitácora para poder guardar cambios sin perder su historial.
+                      </p>
+                    ) : null}
                   </div>
                 )}
 
@@ -598,10 +655,10 @@ export function TradeFormDialog({
                             {!selectedLink
                               ? "Elige un activo para calcular la fecha automática."
                               : selectedLink.id < 0
-                                ? "Activo histórico sin configuración actual en el sistema; se conserva la fecha original al guardar."
+                                ? "Sesión histórica sin configuración actual en el sistema; no se puede guardar hasta volver a configurarla."
                               : selectedLink.desplazamiento_dia === 1
-                                ? "En este sistema, este activo cuenta para el día siguiente."
-                                : "En este sistema, este activo cuenta para el mismo día."}
+                                ? `Sesión «${selectedLink.sesion}»: cuenta para el día siguiente (+1d) con la fecha de Bogotá.`
+                                : `Sesión «${selectedLink.sesion}»: cuenta para el mismo día (0d) con la fecha de Bogotá.`}
                           </span>
                           {autoDate ? (
                             <button

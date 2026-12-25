@@ -164,13 +164,28 @@ function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-/** Clave del par sistema + activo: misma convención que el motor estadístico. */
-function reportPairKey(systemId: unknown, assetId: unknown): string {
+/** Clave de sesión configurada: misma convención que el motor estadístico. */
+function reportPairKey(
+  entity: {
+    system_id?: string | null;
+    system_asset_id?: number | null;
+    sesion?: string | null;
+  },
+  assetId: unknown,
+): string {
+  const linkId = Number(entity.system_asset_id);
+  if (Number.isFinite(linkId) && linkId > 0) return `sa:${Math.trunc(linkId)}`;
+
   const systemPart =
-    systemId === null || systemId === undefined || systemId === ""
+    entity.system_id === null || entity.system_id === undefined || entity.system_id === ""
       ? ""
-      : String(systemId);
-  return `${systemPart}::${Number(assetId)}`;
+      : String(entity.system_id);
+  const legacy = `${systemPart}::${Number(assetId)}`;
+  const session =
+    typeof entity.sesion === "string" && entity.sesion.trim()
+      ? entity.sesion.trim()
+      : "";
+  return session ? `${legacy}::${session}` : legacy;
 }
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -237,11 +252,7 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
   for (const asset of analytics.meta.activeAssets) {
     const id = Number(asset.id);
     if (!Number.isFinite(id)) continue;
-    const systemId =
-      asset.system_id === null || asset.system_id === undefined
-        ? null
-        : String(asset.system_id);
-    activeByKey.set(reportPairKey(systemId, id), asset);
+    activeByKey.set(reportPairKey(asset, id), asset);
   }
 
   const included: IncludedReportTrade[] = [];
@@ -249,11 +260,7 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
     const result = Number(rawTrade.resultado_r);
     const assetId = Number(rawTrade.asset_id);
     const fecha = String(rawTrade.fecha_operativa ?? "");
-    const systemId =
-      rawTrade.system_id === null || rawTrade.system_id === undefined
-        ? null
-        : String(rawTrade.system_id);
-    const activeAsset = activeByKey.get(reportPairKey(systemId, assetId));
+    const activeAsset = activeByKey.get(reportPairKey(rawTrade, assetId));
     if (!activeAsset) continue;
     if (!Number.isFinite(result) || !Number.isFinite(assetId) || !isValidIsoDate(fecha)) continue;
 

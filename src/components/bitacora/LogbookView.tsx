@@ -41,7 +41,19 @@ import {
   sortSystemAssets,
   sortSystems,
 } from "@/lib/portfolio/selection";
-import type { System, SystemAsset } from "@/types/trading";
+import {
+  formatAssetSessionLabel,
+  formatTradeSessionLabel,
+  normalizeSessionLabel,
+  SESSION_LABEL_PRESETS,
+  sessionLabelError,
+} from "@/lib/portfolio/session";
+import {
+  DEFAULT_SESSION_LABEL,
+  MAX_SESSION_LABEL_LENGTH,
+  type System,
+  type SystemAsset,
+} from "@/types/trading";
 
 type LogbookModal =
   | { kind: "new-system" }
@@ -76,6 +88,82 @@ function nextOrder(configured: readonly SystemAsset[]): number {
 function validateOrder(raw: string): number | null {
   const order = Number(raw.trim());
   return raw.trim() && Number.isInteger(order) && order >= 0 && order <= 9999 ? order : null;
+}
+
+function SessionLabelField({
+  id,
+  value,
+  onChange,
+  disabled,
+  usedLabels = [],
+  hint,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  usedLabels?: readonly string[];
+  hint?: string;
+}) {
+  const clean = normalizeSessionLabel(value);
+  const listId = `${id}-suggestions`;
+  return (
+    <div className="mt-4">
+      <label htmlFor={id} className="mb-2 block text-[12.5px] font-semibold text-ink">
+        Etiqueta de sesión
+      </label>
+      <input
+        id={id}
+        name="sesion"
+        type="text"
+        list={listId}
+        autoComplete="off"
+        maxLength={MAX_SESSION_LABEL_LENGTH}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+        placeholder="Noche (Asia)"
+        className="field h-[52px] min-h-[52px] px-4 text-[14px] font-medium"
+      />
+      <datalist id={listId}>
+        {SESSION_LABEL_PRESETS.map((preset) => (
+          <option key={preset} value={preset} />
+        ))}
+      </datalist>
+      <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Sugerencias de etiqueta de sesión">
+        {SESSION_LABEL_PRESETS.map((preset) => {
+          const selected = clean === preset;
+          return (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={selected}
+              disabled={disabled}
+              onClick={() => onChange(preset)}
+              className={cn(
+                "min-h-8 rounded-full border px-2.5 py-1 text-[10.5px] font-medium transition-colors",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
+                selected
+                  ? "border-mint/40 bg-mint/[0.08] text-mint"
+                  : "border-line bg-inset text-mist hover:border-line-strong hover:text-ink",
+              )}
+            >
+              {preset}
+            </button>
+          );
+        })}
+      </div>
+      <p className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+        {hint ??
+          "Puedes escribirla o elegir una sugerencia. Deja «Única» si este activo solo se opera en un horario."}
+      </p>
+      {usedLabels.length > 0 ? (
+        <p className="mt-1 text-[10.5px] leading-relaxed text-gold">
+          Sesiones ya configuradas para este activo en el sistema: {usedLabels.join(", ")}.
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 function DialogShell({
@@ -298,14 +386,14 @@ function CreateSystemDialog({
 
 function AddAssetDialog({
   system,
-  alreadyAssetIds,
+  configuredAssets,
   suggestedOrder,
   onClose,
   onAdded,
   onCreateNew,
 }: {
   system: System;
-  alreadyAssetIds: number[];
+  configuredAssets: readonly SystemAsset[];
   suggestedOrder: number;
   onClose: () => void;
   onAdded: (symbol: string) => void;
@@ -313,13 +401,10 @@ function AddAssetDialog({
 }) {
   const { assets, addSystemAsset } = useWorkspace();
   const dialogRef = useModalDialog(true);
-  const memberIds = new Set(alreadyAssetIds);
-  const available = useMemo(
-    () => assets.filter((asset) => !memberIds.has(asset.id)),
-    // `memberIds` se deriva de alreadyAssetIds en cada render; usamos la lista como dependencia estable.
-    [assets, alreadyAssetIds],
-  );
+  // Un símbolo puede repetirse: cada fila es una sesión distinta del activo.
+  const available = assets;
   const [selectedAssetId, setSelectedAssetId] = useState<number | null>(available[0]?.id ?? null);
+  const [sesion, setSesion] = useState(DEFAULT_SESSION_LABEL);
   const [offset, setOffset] = useState<"0" | "1">("1");
   const [order, setOrder] = useState(String(suggestedOrder));
   const [error, setError] = useState<string | null>(null);
@@ -333,10 +418,29 @@ function AddAssetDialog({
       setError("Usa un número entero entre 0 y 9999 para el orden intradía.");
       return;
     }
+    const cleanSession = normalizeSessionLabel(sesion);
+    const sessionError = sessionLabelError(cleanSession);
+    if (sessionError) {
+      setError(sessionError);
+      return;
+    }
+    if (
+      configuredAssets.some(
+        (configured) =>
+          configured.asset_id === selectedAssetId &&
+          normalizeSessionLabel(configured.sesion) === cleanSession,
+      )
+    ) {
+      setError(
+        `Ese activo ya tiene una sesión «${cleanSession}» en este sistema. Elige otra etiqueta para añadir un horario distinto.`,
+      );
+      return;
+    }
     setError(null);
     setIsSaving(true);
     try {
       const result = await addSystemAsset(system.id, selectedAssetId, {
+        sesion: cleanSession,
         desplazamiento_dia: offset === "1" ? 1 : 0,
         orden_intradia: parsedOrder,
       });
@@ -344,7 +448,8 @@ function AddAssetDialog({
         setError(result.error.message);
         return;
       }
-      onAdded(available.find((asset) => asset.id === selectedAssetId)?.simbolo ?? "Activo");
+      const symbol = available.find((asset) => asset.id === selectedAssetId)?.simbolo ?? "Activo";
+      onAdded(formatAssetSessionLabel(symbol, cleanSession, true));
     } catch (caught) {
       console.error("[racha] Error inesperado añadiendo activo:", caught);
       setError("No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo.");
@@ -359,15 +464,15 @@ function AddAssetDialog({
       labelledBy="add-asset-title"
       eyebrow={system.nombre}
       title="Añadir activo del catálogo"
-      description="Cada activo tiene su propia jornada y orden dentro de este sistema."
+      description="Añade una sesión del activo. El mismo símbolo puede repetirse con otra etiqueta, jornada y orden."
       isBusy={isSaving}
       onClose={onClose}
     >
       {available.length === 0 ? (
         <div className="px-5 py-5 sm:px-6">
           <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-gold">
-            <p className="font-semibold text-gold">Todos los símbolos del catálogo ya están en este sistema</p>
-            <p className="mt-1">Si necesitas otro instrumento, crea un símbolo nuevo y quedará añadido a este sistema.</p>
+            <p className="font-semibold text-gold">El catálogo de símbolos está vacío</p>
+            <p className="mt-1">Crea un símbolo nuevo y quedará añadido a este sistema con su sesión.</p>
           </div>
           <div className="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
             <button type="button" onClick={onClose} className="btn-ghost w-full cursor-pointer px-5 sm:w-auto">
@@ -429,6 +534,19 @@ function AddAssetDialog({
               <Plus className="size-3.5" aria-hidden="true" />
               ¿No está? Crear un símbolo nuevo en este sistema
             </button>
+
+            <SessionLabelField
+              id="add-asset-session"
+              value={sesion}
+              onChange={(value) => {
+                setSesion(value);
+                setError(null);
+              }}
+              disabled={isSaving}
+              usedLabels={configuredAssets
+                .filter((configured) => configured.asset_id === selectedAssetId)
+                .map((configured) => configured.sesion)}
+            />
 
             <fieldset className="mt-5">
               <legend className="mb-2 text-[12.5px] font-semibold text-ink">Desplazamiento de jornada</legend>
@@ -541,6 +659,7 @@ function NewSymbolDialog({
   const { createAsset, addSystemAsset } = useWorkspace();
   const dialogRef = useModalDialog(true);
   const [simbolo, setSimbolo] = useState("");
+  const [sesion, setSesion] = useState(DEFAULT_SESSION_LABEL);
   const [offset, setOffset] = useState<"0" | "1">("1");
   const [order, setOrder] = useState(String(suggestedOrder));
   const [error, setError] = useState<string | null>(null);
@@ -565,6 +684,12 @@ function NewSymbolDialog({
       setError("Usa un número entero entre 0 y 9999 para el orden intradía.");
       return;
     }
+    const cleanSession = normalizeSessionLabel(sesion);
+    const sessionError = sessionLabelError(cleanSession);
+    if (sessionError) {
+      setError(sessionError);
+      return;
+    }
 
     setIsSaving(true);
     try {
@@ -574,6 +699,7 @@ function NewSymbolDialog({
         return;
       }
       const linkResult = await addSystemAsset(system.id, assetResult.assetId, {
+        sesion: cleanSession,
         desplazamiento_dia: offset === "1" ? 1 : 0,
         orden_intradia: parsedOrder,
       });
@@ -583,7 +709,7 @@ function NewSymbolDialog({
         );
         return;
       }
-      onCreated(clean);
+      onCreated(formatAssetSessionLabel(clean, cleanSession, true));
     } catch (caught) {
       console.error("[racha] Error inesperado creando símbolo:", caught);
       setError("No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo.");
@@ -598,7 +724,7 @@ function NewSymbolDialog({
       labelledBy="new-symbol-title"
       eyebrow={system.nombre}
       title="Crear símbolo y añadirlo"
-      description="El símbolo se crea en el catálogo global y queda configurado en este sistema con su propia jornada y orden."
+      description="El símbolo se crea en el catálogo global y queda configurado en este sistema con su sesión, jornada y orden."
       isBusy={isSaving}
       onClose={onClose}
     >
@@ -638,6 +764,16 @@ function NewSymbolDialog({
           <p className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
             Se guarda en mayúsculas y sin espacios alrededor. No uses un símbolo que ya exista.
           </p>
+
+          <SessionLabelField
+            id="new-symbol-session"
+            value={sesion}
+            onChange={(value) => {
+              setSesion(value);
+              setError(null);
+            }}
+            disabled={isSaving}
+          />
 
           <fieldset className="mt-4">
             <legend className="mb-2 text-[12.5px] font-semibold text-ink">Desplazamiento de jornada</legend>
@@ -720,16 +856,19 @@ function NewSymbolDialog({
 function EditAssetDialog({
   configured,
   system,
+  usedLabels,
   onClose,
   onSaved,
 }: {
   configured: SystemAsset;
   system: System;
+  usedLabels: readonly string[];
   onClose: () => void;
   onSaved: (symbol: string) => void;
 }) {
   const { updateSystemAsset } = useWorkspace();
   const dialogRef = useModalDialog(true);
+  const [sesion, setSesion] = useState(configured.sesion);
   const [offset, setOffset] = useState<"0" | "1">(
     configured.desplazamiento_dia === 1 ? "1" : "0",
   );
@@ -745,10 +884,27 @@ function EditAssetDialog({
       setError("Usa un número entero entre 0 y 9999 para el orden intradía.");
       return;
     }
+    const cleanSession = normalizeSessionLabel(sesion);
+    const sessionError = sessionLabelError(cleanSession);
+    if (sessionError) {
+      setError(sessionError);
+      return;
+    }
+    if (
+      usedLabels.some(
+        (label) => normalizeSessionLabel(label) === cleanSession,
+      )
+    ) {
+      setError(
+        `${configured.asset.simbolo} ya tiene una sesión «${cleanSession}» en este sistema. Usa otra etiqueta.`,
+      );
+      return;
+    }
     setError(null);
     setIsSaving(true);
     try {
       const result = await updateSystemAsset(configured.id, {
+        sesion: cleanSession,
         desplazamiento_dia: offset === "1" ? 1 : 0,
         orden_intradia: parsedOrder,
       });
@@ -756,7 +912,7 @@ function EditAssetDialog({
         setError(result.error.message);
         return;
       }
-      onSaved(configured.asset.simbolo);
+      onSaved(formatAssetSessionLabel(configured.asset.simbolo, cleanSession, true));
     } catch (caught) {
       console.error("[racha] Error inesperado actualizando activo del sistema:", caught);
       setError("No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo.");
@@ -770,8 +926,8 @@ function EditAssetDialog({
       dialogRef={dialogRef}
       labelledBy="edit-system-asset-title"
       eyebrow={`${system.nombre} · ${formatRR(system.rr_objetivo)}`}
-      title={`Configurar ${configured.asset.simbolo}`}
-      description="Estos valores solo afectan a este activo dentro de este sistema; otras configuraciones del mismo símbolo no cambian."
+      title={`Configurar ${formatAssetSessionLabel(configured.asset.simbolo, configured.sesion, true)}`}
+      description="Estos valores solo afectan a esta sesión dentro de este sistema; las demás sesiones del mismo símbolo no cambian."
       isBusy={isSaving}
       onClose={onClose}
     >
@@ -786,6 +942,18 @@ function EditAssetDialog({
               <p>{error}</p>
             </div>
           ) : null}
+
+          <SessionLabelField
+            id="edit-asset-session"
+            value={sesion}
+            onChange={(value) => {
+              setSesion(value);
+              setError(null);
+            }}
+            disabled={isSaving}
+            usedLabels={usedLabels}
+            hint="Renombrar la etiqueta conserva el vínculo de sus operaciones y reglas porque apuntan al id de esta sesión."
+          />
 
           <fieldset>
             <legend className="mb-2 text-[12.5px] font-semibold text-ink">Desplazamiento de jornada</legend>
@@ -886,11 +1054,13 @@ function EditAssetDialog({
 function RemoveAssetDialog({
   configured,
   system,
+  tradeCount,
   onClose,
   onRemoved,
 }: {
   configured: SystemAsset;
   system: System;
+  tradeCount: number;
   onClose: () => void;
   onRemoved: (symbol: string) => void;
 }) {
@@ -900,7 +1070,7 @@ function RemoveAssetDialog({
   const [isSaving, setIsSaving] = useState(false);
 
   async function handleRemove() {
-    if (isSaving) return;
+    if (isSaving || tradeCount > 0) return;
     setError(null);
     setIsSaving(true);
     try {
@@ -909,7 +1079,7 @@ function RemoveAssetDialog({
         setError(result.error.message);
         return;
       }
-      onRemoved(configured.asset.simbolo);
+      onRemoved(formatAssetSessionLabel(configured.asset.simbolo, configured.sesion, true));
     } catch (caught) {
       console.error("[racha] Error inesperado quitando activo del sistema:", caught);
       setError("No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo.");
@@ -923,16 +1093,25 @@ function RemoveAssetDialog({
       dialogRef={dialogRef}
       labelledBy="remove-system-asset-title"
       eyebrow={system.nombre}
-      title={`¿Quitar ${configured.asset.simbolo} de este sistema?`}
-      description="El activo dejará de estar disponible para registrar operaciones en este sistema y se quitará de las cuentas que lo tuvieran asignado en este R:R."
+      title={`¿Quitar ${formatAssetSessionLabel(configured.asset.simbolo, configured.sesion, true)} de este sistema?`}
+      description="Se quitará únicamente esta sesión: las demás sesiones del mismo activo y de otros sistemas no se tocan."
       isBusy={isSaving}
       onClose={onClose}
     >
       <div className="px-5 py-4 sm:px-6 sm:py-5">
-        <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-gold">
-          Las operaciones históricas de este par permanecen en la Bitácora Maestra. El símbolo
-          global y sus otros sistemas no se tocan.
-        </div>
+        {tradeCount > 0 ? (
+          <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-gold">
+            Esta sesión tiene <strong className="font-semibold">{tradeCount}</strong>{" "}
+            {tradeCount === 1 ? "operación vinculada" : "operaciones vinculadas"} en la Bitácora.
+            No se puede quitar mientras conserve historial: elimina o reasigna esas operaciones
+            primero. Así nunca se pierde ni queda huérfano ningún trade.
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-gold">
+            Esta sesión no tiene operaciones. Se quitará también de las cuentas que la tuvieran
+            asignada en este R:R. El símbolo global y sus otras sesiones o sistemas no se tocan.
+          </div>
+        )}
         {error ? (
           <div
             role="alert"
@@ -949,7 +1128,7 @@ function RemoveAssetDialog({
           <button
             type="button"
             onClick={handleRemove}
-            disabled={isSaving}
+            disabled={isSaving || tradeCount > 0}
             className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-coral transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral disabled:cursor-wait disabled:opacity-55 sm:w-auto"
           >
             {isSaving ? (
@@ -1326,7 +1505,8 @@ export function LogbookView() {
                   <div>
                     <p className="eyebrow text-faint">Activos que operan en este sistema</p>
                     <p className="mt-1.5 text-[12px] leading-relaxed text-mist">
-                      Cada activo tiene su propio desplazamiento de jornada y orden intradía.
+                      Cada sesión del activo tiene su propia etiqueta, desplazamiento de jornada y
+                      orden intradía. El mismo símbolo puede repetirse con otra sesión.
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1391,8 +1571,19 @@ export function LogbookView() {
                             {String(configured.orden_intradia).padStart(2, "0")}
                           </span>
                           <div className="min-w-0">
-                            <p className="truncate font-mono text-[13px] font-semibold tracking-[0.005em] text-ink">
-                              {configured.asset.simbolo}
+                            <p
+                              className="truncate font-mono text-[13px] font-semibold tracking-[0.005em] text-ink"
+                              title={formatAssetSessionLabel(
+                                configured.asset.simbolo,
+                                configured.sesion,
+                                true,
+                              )}
+                            >
+                              {formatAssetSessionLabel(
+                                configured.asset.simbolo,
+                                configured.sesion,
+                                true,
+                              )}
                             </p>
                             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-dim">
                               <span>Orden {configured.orden_intradia}</span>
@@ -1416,8 +1607,8 @@ export function LogbookView() {
                             onClick={() =>
                               setModal({ kind: "edit-asset", systemAssetId: configured.id })
                             }
-                            aria-label={`Editar configuración de ${configured.asset.simbolo} en ${selectedSystem.nombre}`}
-                            title="Editar jornada y orden"
+                            aria-label={`Editar sesión ${formatAssetSessionLabel(configured.asset.simbolo, configured.sesion, true)} en ${selectedSystem.nombre}`}
+                            title="Editar sesión, jornada y orden"
                             className="inline-flex size-9 items-center justify-center rounded-xl text-dim transition-colors hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
                           >
                             <Settings2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
@@ -1427,8 +1618,8 @@ export function LogbookView() {
                             onClick={() =>
                               setModal({ kind: "remove-asset", systemAssetId: configured.id })
                             }
-                            aria-label={`Quitar ${configured.asset.simbolo} de ${selectedSystem.nombre}`}
-                            title="Quitar del sistema"
+                            aria-label={`Quitar ${formatAssetSessionLabel(configured.asset.simbolo, configured.sesion, true)} de ${selectedSystem.nombre}`}
+                            title="Quitar sesión del sistema"
                             className="inline-flex size-9 items-center justify-center rounded-xl text-dim transition-colors hover:bg-coral/[0.08] hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral"
                           >
                             <Trash2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
@@ -1566,7 +1757,8 @@ export function LogbookView() {
                 <ul className="mt-3 px-5 pb-1 sm:px-6">
                   {latestTrades.map((trade) => {
                     const result = Number(trade.resultado_r);
-                    const symbol = trade.asset?.simbolo ?? "—";
+                    const rawSymbol = trade.asset?.simbolo ?? "—";
+                    const symbol = formatTradeSessionLabel(rawSymbol, trade.sesion);
                     return (
                       <li
                         key={trade.id}
@@ -1644,18 +1836,16 @@ export function LogbookView() {
       {systemModal?.kind === "add-asset" ? (
         <AddAssetDialog
           system={systemModal.system}
-          alreadyAssetIds={sortedSystems.length > 0
-            ? systemAssets
-                .filter((configured) => configured.system_id === systemModal.system.id)
-                .map((configured) => configured.asset_id)
-            : []}
+          configuredAssets={systemAssets.filter(
+            (configured) => configured.system_id === systemModal.system.id,
+          )}
           suggestedOrder={nextOrder(
             systemAssets.filter((configured) => configured.system_id === systemModal.system.id),
           )}
           onClose={() => setModal(null)}
-          onAdded={(symbol) => {
+          onAdded={(label) => {
             setModal(null);
-            setNotice(`${symbol} añadido a ${systemModal.system.nombre}.`);
+            setNotice(`${label} añadido a ${systemModal.system.nombre}.`);
           }}
           onCreateNew={() =>
             setModal({ kind: "new-symbol", systemId: systemModal.system.id })
@@ -1670,9 +1860,9 @@ export function LogbookView() {
             systemAssets.filter((configured) => configured.system_id === systemModal.system.id),
           )}
           onClose={() => setModal(null)}
-          onCreated={(symbol) => {
+          onCreated={(label) => {
             setModal(null);
-            setNotice(`${symbol} creado y añadido a ${systemModal.system.nombre}.`);
+            setNotice(`${label} creado y añadido a ${systemModal.system.nombre}.`);
           }}
         />
       ) : null}
@@ -1681,6 +1871,14 @@ export function LogbookView() {
         <EditAssetDialog
           configured={configuredModal.configured}
           system={configuredModal.system}
+          usedLabels={systemAssets
+            .filter(
+              (configured) =>
+                configured.id !== configuredModal.configured.id &&
+                configured.system_id === configuredModal.configured.system_id &&
+                configured.asset_id === configuredModal.configured.asset_id,
+            )
+            .map((configured) => configured.sesion)}
           onClose={() => setModal(null)}
           onSaved={(symbol) => {
             setModal(null);
@@ -1693,6 +1891,11 @@ export function LogbookView() {
         <RemoveAssetDialog
           configured={configuredModal.configured}
           system={configuredModal.system}
+          tradeCount={
+            trades.filter(
+              (trade) => trade.system_asset_id === configuredModal.configured.id,
+            ).length
+          }
           onClose={() => setModal(null)}
           onRemoved={(symbol) => {
             setModal(null);

@@ -33,6 +33,8 @@
 --       completo y tu base queda exactamente como estaba.
 --    4. Ejecútala UNA sola vez. Para una instalación nueva usa
 --       `schema_supabase.sql`.
+--    5. Si además quieres sesiones por activo (Noche/Día), ejecuta después
+--       `supabase/migration_multi_sesion.sql`; esta base ya es compatible.
 --
 --  NOTA SOBRE AMBIGÜEDAD HISTÓRICA
 --    El esquema anterior guardaba el R:R en `assets`. Si dentro de un mismo

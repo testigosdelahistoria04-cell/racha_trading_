@@ -13,6 +13,7 @@ import {
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useModalDialog } from "@/components/ui/useModalDialog";
 import { cn, formatDateShort, formatR, formatRR } from "@/lib/format";
+import { formatTradeSessionLabel } from "@/lib/portfolio/session";
 import { TradeFormDialog } from "./TradeFormDialog";
 import type { EditableTrade } from "./types";
 
@@ -90,9 +91,12 @@ export function QuickTradeProvider({ children }: { children: ReactNode }) {
   }
 
   const deleteSymbol = deleteTarget
-    ? deleteTarget.asset?.simbolo ??
-      assets.find((asset) => asset.id === deleteTarget.asset_id)?.simbolo ??
-      "Activo"
+    ? formatTradeSessionLabel(
+        deleteTarget.asset?.simbolo ??
+          assets.find((asset) => asset.id === deleteTarget.asset_id)?.simbolo ??
+          "Activo",
+        deleteTarget.sesion,
+      )
     : "";
   const deleteSystem = deleteTarget
     ? systems.find((system) => system.id === deleteTarget.system_id) ??

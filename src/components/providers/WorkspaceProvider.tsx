@@ -30,11 +30,12 @@ import {
 } from "@/lib/portfolio/active";
 import {
   buildSimulationAssetsForRules,
-  pairKey,
+  rulePairKey,
   selectPortfolioTrades,
   sortSystemAssets,
   sortSystems,
 } from "@/lib/portfolio/selection";
+import { normalizeSessionLabel, sessionLabelError } from "@/lib/portfolio/session";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type { SimulationAsset } from "@/lib/tradingAnalytics";
 import type {
@@ -58,6 +59,8 @@ export type WorkspaceStatus = "loading" | "ready" | "error" | "unauthenticated";
 export type TradeWriteInput = {
   system_id: string;
   asset_id: number;
+  /** Configuración de sesión (system_assets.id) a la que pertenece la operación. */
+  system_asset_id: number;
   fecha_operativa: string;
   resultado_r: number;
   rr_planificado: number;
@@ -79,11 +82,16 @@ export type PortfolioWriteInput = Pick<
   | "tipo_dd_total"
 >;
 
-export type PortfolioRuleInput = { system_id: string; asset_id: number };
+export type PortfolioRuleInput = {
+  system_id: string;
+  asset_id: number;
+  system_asset_id: number;
+};
 
 export type SystemWriteInput = { rr_objetivo: number };
 
 export type SystemAssetWriteInput = {
+  sesion: string;
   desplazamiento_dia: number;
   orden_intradia: number;
 };
@@ -175,12 +183,12 @@ const PORTFOLIO_COLUMNS =
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
-  "id, system_id, asset_id, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
+  "id, system_id, asset_id, sesion, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
 const RULE_COLUMNS =
-  "id, portfolio_id, system_id, asset_id, incluido_en_simulacion, created_at";
+  "id, portfolio_id, system_id, asset_id, system_asset_id, incluido_en_simulacion, created_at";
 // `imagen_url` no se usa en ninguna vista: no se pide al servidor.
 const TRADE_COLUMNS =
-  "id, system_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo)";
+  "id, system_id, asset_id, system_asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo), system_asset:system_assets(id, sesion, desplazamiento_dia, orden_intradia)";
 
 type SupabaseBrowser = NonNullable<ReturnType<typeof getSupabaseBrowserClient>>;
 type DbErrorLike = { code?: string | null; message?: string | null };
@@ -264,6 +272,7 @@ function normalizeSystemAssetRow(row: Record<string, unknown>): SystemAsset | nu
     id: toNumber(row.id),
     system_id: String(row.system_id),
     asset_id: toNumber(row.asset_id),
+    sesion: normalizeSessionLabel(String(row.sesion ?? "")) || "Única",
     desplazamiento_dia: toNumber(row.desplazamiento_dia) === 1 ? 1 : 0,
     orden_intradia: toNumber(row.orden_intradia),
     asset: normalizeAssetRow(assetRow),
@@ -276,6 +285,7 @@ function normalizeRuleRow(row: Record<string, unknown>): PortfolioRule {
     portfolio_id: String(row.portfolio_id),
     system_id: String(row.system_id),
     asset_id: toNumber(row.asset_id),
+    system_asset_id: toNumber(row.system_asset_id),
     incluido_en_simulacion: Boolean(row.incluido_en_simulacion),
     created_at: String(row.created_at ?? ""),
   };
@@ -307,6 +317,10 @@ function normalizeTradeRow(row: Record<string, unknown>): Trade {
     id: String(row.id),
     system_id: String(row.system_id),
     asset_id: toNumber(row.asset_id),
+    system_asset_id: toNumber(row.system_asset_id),
+    sesion: normalizeSessionLabel(
+      String(relationRecord(row.system_asset)?.sesion ?? "Única"),
+    ) || "Única",
     fecha_operativa: String(row.fecha_operativa ?? ""),
     resultado_r: toNumber(row.resultado_r),
     rr_planificado: toNumber(row.rr_planificado),
@@ -344,27 +358,28 @@ function sortTrades(trades: readonly Trade[]): Trade[] {
   );
 }
 
-/** El orden intradía pertenece al par (sistema + activo), no al símbolo global. */
+/**
+ * La sesión se resuelve por `system_asset_id`: dos configuraciones del mismo
+ * activo pueden tener orden y etiqueta distintos sin pisarse.
+ */
 function applyConfiguredOrder(
   trades: readonly Trade[],
   systemAssets: readonly SystemAsset[],
 ): Trade[] {
-  const orderByPair = new Map(
-    systemAssets.map((configured) => [
-      pairKey(configured.system_id, configured.asset_id),
-      configured.orden_intradia,
-    ]),
-  );
+  const configuredById = new Map(systemAssets.map((configured) => [configured.id, configured]));
   return trades.map((trade) =>
-    trade.asset
-      ? {
-          ...trade,
-          asset: {
-            ...trade.asset,
-            orden_intradia:
-              orderByPair.get(pairKey(trade.system_id, trade.asset_id)) ?? 0,
-          },
-        }
+    trade.asset && configuredById.has(trade.system_asset_id)
+      ? (() => {
+          const configured = configuredById.get(trade.system_asset_id)!;
+          return {
+            ...trade,
+            sesion: configured.sesion,
+            asset: {
+              ...trade.asset,
+              orden_intradia: configured.orden_intradia,
+            },
+          };
+        })()
       : trade,
   );
 }
@@ -402,7 +417,7 @@ function mapDatabaseError(error: DbErrorLike, context: string): WorkspaceError {
     return {
       kind: "schema_missing",
       message:
-        "Las tablas de la Bitácora Maestra aún no están disponibles. Ejecuta schema_supabase.sql en una instalación nueva o la migración de Bitácora Maestra en el SQL Editor de Supabase y recarga esta página.",
+        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql en el SQL Editor de Supabase y recarga esta página.",
     };
   }
 
@@ -703,10 +718,16 @@ function systemAssetFailure(error: DbErrorLike): MutationFailure {
   const code = error.code ?? "";
   const message = (error.message ?? "").toLowerCase();
   if (code === "23505" || message.includes("duplicate key")) {
-    return { message: "Ese activo ya pertenece a este sistema." };
+    return {
+      message:
+        "Ese activo ya tiene una sesión con esa etiqueta en este sistema. Usa otro nombre de sesión.",
+    };
   }
   if (code === "23514" || message.includes("check constraint")) {
-    return { message: "Revisa el orden intradía (entero) y el desplazamiento de jornada." };
+    return {
+      message:
+        "Revisa la etiqueta de sesión (1–60 caracteres), el orden intradía (entero) y el desplazamiento de jornada.",
+    };
   }
   if (code === "23503" || message.includes("foreign key")) {
     return { message: "El activo o el sistema ya no existe. Recarga la página e inténtalo de nuevo." };
@@ -887,15 +908,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       const id = crypto.randomUUID();
       const current = stateRef.current;
-      const asset = current.assets.find((candidate) => candidate.id === input.asset_id) ?? null;
-      const system = current.systems.find((candidate) => candidate.id === input.system_id) ?? null;
       const configured = current.systemAssets.find(
-        (candidate) =>
-          candidate.system_id === input.system_id && candidate.asset_id === input.asset_id,
+        (candidate) => candidate.id === input.system_asset_id,
       );
+      if (
+        !configured ||
+        configured.system_id !== input.system_id ||
+        configured.asset_id !== input.asset_id
+      ) {
+        return {
+          error: {
+            message:
+              "La sesión configurada para este activo ya no existe. Cierra el formulario y recarga la página.",
+          },
+        };
+      }
+      const asset = current.assets.find((candidate) => candidate.id === configured.asset_id) ?? null;
+      const system = current.systems.find((candidate) => candidate.id === configured.system_id) ?? null;
       const optimistic: Trade = {
         id,
         ...input,
+        system_id: configured.system_id,
+        asset_id: configured.asset_id,
+        system_asset_id: configured.id,
+        sesion: configured.sesion,
         es_demo: false,
         imagen_url: null,
         created_at: new Date().toISOString(),
@@ -962,15 +998,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         return { error: { message: "La operación ya no existe. Cierra el formulario y recarga la página." } };
       }
 
-      const asset = current.assets.find((candidate) => candidate.id === input.asset_id) ?? null;
-      const system = current.systems.find((candidate) => candidate.id === input.system_id) ?? null;
       const configured = current.systemAssets.find(
-        (candidate) =>
-          candidate.system_id === input.system_id && candidate.asset_id === input.asset_id,
+        (candidate) => candidate.id === input.system_asset_id,
       );
+      if (
+        !configured ||
+        configured.system_id !== input.system_id ||
+        configured.asset_id !== input.asset_id
+      ) {
+        return {
+          error: {
+            message:
+              "La sesión configurada para este activo ya no existe. Cierra el formulario y recarga la página.",
+          },
+        };
+      }
+      const asset = current.assets.find((candidate) => candidate.id === configured.asset_id) ?? null;
+      const system = current.systems.find((candidate) => candidate.id === configured.system_id) ?? null;
       const optimistic: Trade = {
         ...original,
         ...input,
+        system_id: configured.system_id,
+        asset_id: configured.asset_id,
+        system_asset_id: configured.id,
+        sesion: configured.sesion,
         asset: asset
           ? {
               id: asset.id,
@@ -1280,6 +1331,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const supabase = getSupabaseBrowserClient();
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
+      const sesion = normalizeSessionLabel(input.sesion);
+      const sesionError = sessionLabelError(sesion);
+      if (sesionError) return { error: { message: sesionError } };
+
       const current = stateRef.current;
       let asset = current.assets.find((candidate) => candidate.id === assetId);
       if (!asset) {
@@ -1304,10 +1359,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
       if (
         current.systemAssets.some(
-          (configured) => configured.system_id === systemId && configured.asset_id === assetId,
+          (configured) =>
+            configured.system_id === systemId &&
+            configured.asset_id === assetId &&
+            normalizeSessionLabel(configured.sesion) === sesion,
         )
       ) {
-        return { error: { message: "Ese activo ya pertenece a este sistema." } };
+        return {
+          error: {
+            message: `Ese activo ya tiene una sesión «${sesion}» en este sistema. Elige otra etiqueta para añadir un horario distinto.`,
+          },
+        };
       }
 
       const tempId = nextTempLinkId();
@@ -1315,6 +1377,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         id: tempId,
         system_id: systemId,
         asset_id: assetId,
+        sesion,
         desplazamiento_dia: input.desplazamiento_dia === 1 ? 1 : 0,
         orden_intradia: input.orden_intradia,
         asset,
@@ -1341,10 +1404,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           .insert({
             system_id: systemId,
             asset_id: assetId,
+            sesion: optimistic.sesion,
             desplazamiento_dia: optimistic.desplazamiento_dia,
             orden_intradia: input.orden_intradia,
           })
-          .select("id, system_id, asset_id, desplazamiento_dia, orden_intradia")
+          .select("id, system_id, asset_id, sesion, desplazamiento_dia, orden_intradia")
           .single();
         if (error || !data) {
           rollback();
@@ -1359,6 +1423,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           id: toNumber(row.id),
           system_id: String(row.system_id),
           asset_id: toNumber(row.asset_id),
+          sesion: normalizeSessionLabel(String(row.sesion ?? "")) || "Única",
           desplazamiento_dia: toNumber(row.desplazamiento_dia) === 1 ? 1 : 0,
           orden_intradia: toNumber(row.orden_intradia),
           asset,
@@ -1392,10 +1457,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         ),
       ),
       trades: current.trades.map((trade) =>
-        trade.asset &&
-        trade.system_id === updated.system_id &&
-        trade.asset_id === updated.asset_id
-          ? { ...trade, asset: { ...trade.asset, orden_intradia: updated.orden_intradia } }
+        trade.asset && trade.system_asset_id === updated.id
+          ? {
+              ...trade,
+              sesion: updated.sesion,
+              asset: { ...trade.asset, orden_intradia: updated.orden_intradia },
+            }
           : trade,
       ),
     }));
@@ -1414,8 +1481,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       );
       if (!original) return { error: { message: "La configuración del activo ya no existe. Recarga la página." } };
 
+      const sesion = normalizeSessionLabel(input.sesion);
+      const sesionError = sessionLabelError(sesion);
+      if (sesionError) return { error: { message: sesionError } };
+      if (
+        stateRef.current.systemAssets.some(
+          (configured) =>
+            configured.id !== original.id &&
+            configured.system_id === original.system_id &&
+            configured.asset_id === original.asset_id &&
+            normalizeSessionLabel(configured.sesion) === sesion,
+        )
+      ) {
+        return {
+          error: {
+            message: `${original.asset.simbolo} ya tiene una sesión «${sesion}» en este sistema. Usa otra etiqueta.`,
+          },
+        };
+      }
+
       const optimistic: SystemAsset = {
         ...original,
+        sesion,
         desplazamiento_dia: input.desplazamiento_dia === 1 ? 1 : 0,
         orden_intradia: input.orden_intradia,
       };
@@ -1433,6 +1520,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const { data, error } = await supabase
           .from("system_assets")
           .update({
+            sesion: optimistic.sesion,
             desplazamiento_dia: optimistic.desplazamiento_dia,
             orden_intradia: optimistic.orden_intradia,
           })
@@ -1469,8 +1557,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!original) return { error: { message: "El activo del sistema ya no existe. Recarga la página." } };
 
       const originalRules = current.rules.filter(
-        (rule) =>
-          rule.system_id === original.system_id && rule.asset_id === original.asset_id,
+        (rule) => rule.system_asset_id === original.id,
       );
 
       pendingMutationsRef.current += 1;
@@ -1478,10 +1565,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setState((current) => ({
         ...current,
         systemAssets: current.systemAssets.filter((configured) => configured.id !== systemAssetId),
-        rules: current.rules.filter(
-          (rule) =>
-            !(rule.system_id === original.system_id && rule.asset_id === original.asset_id),
-        ),
+        rules: current.rules.filter((rule) => rule.system_asset_id !== original.id),
       }));
 
       const rollback = () => {
@@ -1503,7 +1587,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           rollback();
           return {
             error: error
-              ? { message: "No se pudo quitar el activo del sistema. Revisa tu sesión e inténtalo de nuevo." }
+              ? {
+                  message:
+                    error.code === "23503"
+                      ? "No se puede quitar esta sesión porque tiene operaciones en la Bitácora. El historial se conserva; primero elimina o reasigna esas operaciones."
+                      : "No se pudo quitar esta sesión del sistema. Revisa tu sesión e inténtalo de nuevo.",
+                }
               : { message: "El activo del sistema ya no existe. Recarga la página." },
           };
         }
@@ -1588,15 +1677,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const seen = new Set<string>();
     const result: PortfolioRuleInput[] = [];
     for (const pair of pairs) {
-      const key = pairKey(pair.system_id, pair.asset_id);
+      const key = rulePairKey(pair);
       if (seen.has(key)) continue;
-      const exists = current.systemAssets.some(
+      const configured = current.systemAssets.find(
         (configured) =>
-          configured.system_id === pair.system_id && configured.asset_id === pair.asset_id,
+          configured.id === pair.system_asset_id &&
+          configured.system_id === pair.system_id &&
+          configured.asset_id === pair.asset_id,
       );
-      if (!exists) continue;
+      if (!configured) continue;
       seen.add(key);
-      result.push({ system_id: pair.system_id, asset_id: pair.asset_id });
+      result.push({
+        system_id: configured.system_id,
+        asset_id: configured.asset_id,
+        system_asset_id: configured.id,
+      });
     }
     return result;
   }, []);
@@ -1607,6 +1702,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       portfolio_id: portfolioId,
       system_id: pair.system_id,
       asset_id: pair.asset_id,
+      system_asset_id: pair.system_asset_id,
       incluido_en_simulacion: true,
       created_at: new Date().toISOString(),
     }),
@@ -1673,6 +1769,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               portfolio_id: id,
               system_id: pair.system_id,
               asset_id: pair.asset_id,
+              system_asset_id: pair.system_asset_id,
               incluido_en_simulacion: true,
             })),
           );
@@ -1725,16 +1822,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!originalPortfolio) return { error: { message: "La cuenta ya no existe. Recarga la página." } };
 
       const wantedPairs = validPairs(pairs);
-      const wantedKeys = new Set(wantedPairs.map((pair) => pairKey(pair.system_id, pair.asset_id)));
+      const wantedKeys = new Set(wantedPairs.map((pair) => rulePairKey(pair)));
       const originalRules = current.rules.filter((rule) => rule.portfolio_id === portfolioId);
       const existingKeys = new Set(
-        originalRules.map((rule) => pairKey(rule.system_id, rule.asset_id)),
+        originalRules.map((rule) => rulePairKey(rule)),
       );
       const removeIds = originalRules
-        .filter((rule) => !wantedKeys.has(pairKey(rule.system_id, rule.asset_id)))
+        .filter((rule) => !wantedKeys.has(rulePairKey(rule)))
         .map((rule) => rule.id);
       const addPairs = wantedPairs.filter(
-        (pair) => !existingKeys.has(pairKey(pair.system_id, pair.asset_id)),
+        (pair) => !existingKeys.has(rulePairKey(pair)),
       );
       const optimisticRules = addPairs.map((pair) => makeOptimisticRule(portfolioId, pair));
       const optimistic = { ...originalPortfolio, ...input };
@@ -1750,7 +1847,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           ...current.rules.filter(
             (rule) =>
               rule.portfolio_id !== portfolioId ||
-              wantedKeys.has(pairKey(rule.system_id, rule.asset_id)),
+              wantedKeys.has(rulePairKey(rule)),
           ),
           ...optimisticRules,
         ],
@@ -1796,6 +1893,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               portfolio_id: portfolioId,
               system_id: pair.system_id,
               asset_id: pair.asset_id,
+              system_asset_id: pair.system_asset_id,
               incluido_en_simulacion: true,
             })),
           );
@@ -2015,13 +2113,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (createError) return { error: portfolioFailure(createError) };
 
       const demoPairs = demoSystems.flatMap((system) =>
-        system.assets.map((asset) => ({ system_id: system.id, asset_id: asset.asset_id })),
+        system.assets.map((asset) => ({
+          system_id: system.id,
+          asset_id: asset.asset_id,
+          system_asset_id: asset.system_asset_id,
+        })),
       );
       const { error: ruleError } = await supabase.from("portfolio_rules").insert(
         demoPairs.map((pair) => ({
           portfolio_id: portfolioId,
           system_id: pair.system_id,
           asset_id: pair.asset_id,
+          system_asset_id: pair.system_asset_id,
           incluido_en_simulacion: true,
         })),
       );

@@ -9,6 +9,8 @@ export type EditableTrade = Pick<
   | "id"
   | "system_id"
   | "asset_id"
+  | "system_asset_id"
+  | "sesion"
   | "asset"
   | "system"
   | "fecha_operativa"

@@ -1,4 +1,11 @@
-import type { Asset, DrawdownType, Portfolio, System, Trade } from "@/types/trading";
+import {
+  DEFAULT_SESSION_LABEL,
+  type Asset,
+  type DrawdownType,
+  type Portfolio,
+  type System,
+  type Trade,
+} from "@/types/trading";
 
 /**
  * RACHA · MOTOR ESTADÍSTICO (Fase 2)
@@ -9,9 +16,11 @@ import type { Asset, DrawdownType, Portfolio, System, Trade } from "@/types/trad
  *
  * Decisiones y convenciones (importantes para leer los números):
  *
- *  · Universo: solo cuentan las operaciones cuyo asset_id pertenece a `assets`
- *    (los activos activos en la simulación). Las operaciones de activos
- *    pausados/eliminados se excluyen y se informan en `meta`.
+ *  · Universo: solo cuentan las operaciones cuya sesión configurada pertenece
+ *    a `assets` (las sesiones activas en la simulación). La identidad principal
+ *    es `system_asset_id`; si falta, se conserva el respaldo legado por
+ *    `(system_id, asset_id, sesion)`. Las sesiones pausadas/eliminadas se
+ *    excluyen y se informan en `meta`.
  *
  *  · Orden canónico: fecha_operativa ↑, orden_intradia del activo ↑,
  *    created_at ↑, id ↑.
@@ -79,11 +88,16 @@ export type SimulationAsset = Pick<
   desplazamiento_dia: number;
   orden_intradia: number;
   /**
-   * Sistema operativo al que pertenece este activo. El par (system_id, id)
-   * identifica el instrumento; un mismo activo puede repetirse con otro R:R.
+   * Sistema operativo al que pertenece este activo. El vínculo
+   * `system_asset_id` identifica la sesión concreta; ya no basta el par
+   * (system_id, asset_id) porque un símbolo puede operar en varias sesiones.
    * Opcional solo por compatibilidad con el motor anterior.
    */
   system_id?: string | null;
+  /** Id de la configuración `system_assets` que representa esta sesión. */
+  system_asset_id?: number | null;
+  /** Etiqueta de sesión visible; «Única» cuando el origen es legado. */
+  sesion?: string;
   /** Si se incluye false, el activo no se considera dentro de la simulación. */
   activo_en_simulacion?: boolean;
 };
@@ -99,6 +113,10 @@ export type AnalyticsTrade = Pick<
 > & {
   /** Sistema operativo de la operación. Sin él se conserva el comportamiento por asset_id. */
   system_id?: string | null;
+  /** Configuración de sesión que originó la operación (clave principal). */
+  system_asset_id?: number | null;
+  /** Etiqueta de sesión; respaldo cuando no hay system_asset_id. */
+  sesion?: string | null;
   /** Opcional: respaldo si el activo no está en la lista de simulación. */
   asset?: { id: number; simbolo: string; orden_intradia?: number } | null;
 };
@@ -144,6 +162,44 @@ function simulationPairKey(systemId: unknown, assetId: unknown): string {
       ? ""
       : String(systemId);
   return `${systemPart}::${Number(assetId)}`;
+}
+
+type SessionIdentity = {
+  system_id?: string | null;
+  system_asset_id?: number | null;
+  sesion?: string | null;
+};
+
+/**
+ * Clave interna de una sesión configurada. `system_asset_id` es la identidad
+ * principal; el respaldo reproduce la clave histórica sistema + activo y, si
+ * existe, añade la etiqueta de sesión para no mezclar horarios sin id.
+ */
+function simulationSessionKey(
+  systemId: unknown,
+  assetId: unknown,
+  systemAssetId?: unknown,
+  sesion?: unknown,
+): string {
+  const linkId = Number(systemAssetId);
+  if (Number.isFinite(linkId) && linkId > 0) return `sa:${Math.trunc(linkId)}`;
+
+  const legacy = simulationPairKey(systemId, assetId);
+  const rawSession = typeof sesion === "string" ? sesion.trim() : "";
+  return rawSession ? `${legacy}::${rawSession}` : legacy;
+}
+
+function identityOf(entity: SessionIdentity, assetId: unknown): string {
+  return simulationSessionKey(
+    entity.system_id,
+    assetId,
+    entity.system_asset_id,
+    entity.sesion,
+  );
+}
+
+function normalizedSessionLabel(value: unknown): string {
+  return typeof value === "string" && value.trim() ? value.trim() : DEFAULT_SESSION_LABEL;
 }
 
 /* ========================================================================== */
@@ -489,6 +545,55 @@ export type BreakdownAnalytics = {
   byWeek: PerformanceBucket[];
   /** Del primer al último mes con actividad, rellenando meses vacíos. */
   byMonth: PerformanceBucket[];
+  /** Rendimiento por configuración de activo + sesión activa. */
+  byAsset: AssetPerformanceBreakdown[];
+  /** Rendimiento agregado por etiqueta de sesión y desplazamiento operativo. */
+  bySession: SessionPerformanceBreakdown[];
+};
+
+export type AssetPerformanceBreakdown = {
+  /** Clave de identidad de la sesión configurada. */
+  key: string;
+  systemAssetId: number | null;
+  systemId: string | null;
+  assetId: number;
+  simbolo: string;
+  sesion: string;
+  desplazamientoDia: number;
+  ordenIntradia: number;
+  rrObjetivo: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  breakEven: number;
+  totalR: number;
+  winRatePct: number | null;
+  expectancyR: number | null;
+  profitFactor: number | null;
+  bestR: number | null;
+  worstR: number | null;
+};
+
+export type SessionPerformanceBreakdown = {
+  /** `sesion + desplazamiento_dia`: separa, p. ej., Noche +1d de Día 0d. */
+  key: string;
+  sesion: string;
+  desplazamientoDia: number;
+  /** Activos distintos incluidos en este horario, etiquetados con su sesión. */
+  assets: string[];
+  days: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  breakEven: number;
+  totalR: number;
+  grossProfitR: number;
+  grossLossR: number;
+  winRatePct: number | null;
+  expectancyR: number | null;
+  profitFactor: number | null;
+  bestR: number | null;
+  worstR: number | null;
 };
 
 export type LosingStreakBucket = {
@@ -529,6 +634,9 @@ export type NextDayAnalysis = {
 export type AnalyticsOperationalDate = {
   assetId: number;
   simbolo: string;
+  systemId: string | null;
+  systemAssetId: number | null;
+  sesion: string;
   desplazamientoDia: number;
   operationalDate: string;
 };
@@ -573,6 +681,7 @@ type NormalizedTrade = {
   id: string;
   assetId: number;
   assetKey: string;
+  sesion: string;
   fecha: string;
   resultadoR: number;
   rrPlanificado: number;
@@ -1211,6 +1320,8 @@ function startOfWeekUtcMs(isoDate: string): number {
 
 function computeBreakdowns(
   dayStats: ReadonlyMap<string, DayStats>,
+  sortedTrades: readonly NormalizedTrade[],
+  activeAssets: readonly SimulationAsset[],
 ): BreakdownAnalytics {
   const activeDates = [...dayStats.keys()].sort((a, b) => a.localeCompare(b));
   const activeDateSet = new Set(activeDates);
@@ -1284,7 +1395,167 @@ function computeBreakdowns(
     }
   }
 
-  return { byWeekday, weekend, byWeek, byMonth };
+  const activeAssetByKey = new Map(
+    activeAssets.map((asset) => [identityOf(asset, asset.id), asset]),
+  );
+  type GroupAccumulator = {
+    trades: number;
+    wins: number;
+    losses: number;
+    breakEven: number;
+    totalR: number;
+    grossProfitR: number;
+    grossLossR: number;
+    bestR: number | null;
+    worstR: number | null;
+  };
+  type AssetAccumulator = GroupAccumulator & {
+    asset: SimulationAsset;
+  };
+  type SessionAccumulator = GroupAccumulator & {
+    sesion: string;
+    offset: number;
+    dates: Set<string>;
+    assets: Set<string>;
+  };
+
+  const emptyGroup = (): GroupAccumulator => ({
+    trades: 0,
+    wins: 0,
+    losses: 0,
+    breakEven: 0,
+    totalR: 0,
+    grossProfitR: 0,
+    grossLossR: 0,
+    bestR: null,
+    worstR: null,
+  });
+  const addResult = (group: GroupAccumulator, result: number) => {
+    group.trades += 1;
+    group.totalR += result;
+    if (result > 0) {
+      group.wins += 1;
+      group.grossProfitR += result;
+    } else if (result < 0) {
+      group.losses += 1;
+      group.grossLossR += Math.abs(result);
+    } else {
+      group.breakEven += 1;
+    }
+    if (group.bestR === null || result > group.bestR) group.bestR = result;
+    if (group.worstR === null || result < group.worstR) group.worstR = result;
+  };
+
+  const byAssetAcc = new Map<string, AssetAccumulator>();
+  const bySessionAcc = new Map<string, SessionAccumulator>();
+  for (const trade of sortedTrades) {
+    const asset = activeAssetByKey.get(trade.assetKey);
+    if (!asset) continue;
+
+    let assetGroup = byAssetAcc.get(trade.assetKey);
+    if (!assetGroup) {
+      assetGroup = { ...emptyGroup(), asset };
+      byAssetAcc.set(trade.assetKey, assetGroup);
+    }
+    addResult(assetGroup, trade.resultadoR);
+
+    const sesion = normalizedSessionLabel(asset.sesion);
+    const offset = asset.desplazamiento_dia === 1 ? 1 : 0;
+    const sessionKey = `${encodeURIComponent(sesion)}::${offset}`;
+    let sessionGroup = bySessionAcc.get(sessionKey);
+    if (!sessionGroup) {
+      sessionGroup = {
+        ...emptyGroup(),
+        sesion,
+        offset,
+        dates: new Set<string>(),
+        assets: new Set<string>(),
+      };
+      bySessionAcc.set(sessionKey, sessionGroup);
+    }
+    addResult(sessionGroup, trade.resultadoR);
+    sessionGroup.dates.add(trade.fecha);
+    sessionGroup.assets.add(`${asset.simbolo} · ${sesion}`);
+  }
+
+  const sharedMetrics = (group: GroupAccumulator) => ({
+    trades: group.trades,
+    wins: group.wins,
+    losses: group.losses,
+    breakEven: group.breakEven,
+    totalR: group.totalR,
+    grossProfitR: group.grossProfitR,
+    grossLossR: group.grossLossR,
+    winRatePct: group.trades > 0 ? (group.wins / group.trades) * 100 : null,
+    expectancyR: group.trades > 0 ? group.totalR / group.trades : null,
+    profitFactor: group.grossLossR > 0 ? group.grossProfitR / group.grossLossR : null,
+    bestR: group.bestR,
+    worstR: group.worstR,
+  });
+
+  const byAsset: AssetPerformanceBreakdown[] = [...byAssetAcc.entries()]
+    .map(([key, group]): AssetPerformanceBreakdown => {
+      const { asset } = group;
+      const linkId = Number(asset.system_asset_id);
+      const order = finiteNumber(asset.orden_intradia, 0);
+      const rr = finiteNumber(asset.rr_objetivo, 0);
+      return {
+        key,
+        systemAssetId: Number.isFinite(linkId) && linkId > 0 ? Math.trunc(linkId) : null,
+        systemId:
+          asset.system_id === null || asset.system_id === undefined
+            ? null
+            : String(asset.system_id),
+        assetId: finiteNumber(asset.id, 0),
+        simbolo: String(asset.simbolo || ""),
+        sesion: normalizedSessionLabel(asset.sesion),
+        desplazamientoDia: asset.desplazamiento_dia === 1 ? 1 : 0,
+        ordenIntradia: order,
+        rrObjetivo: rr,
+        ...sharedMetrics(group),
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.totalR - a.totalR ||
+        b.trades - a.trades ||
+        a.simbolo.localeCompare(b.simbolo) ||
+        a.sesion.localeCompare(b.sesion) ||
+        a.rrObjetivo - b.rrObjetivo,
+    );
+
+  const bySession: SessionPerformanceBreakdown[] = [...bySessionAcc.values()]
+    .map((group): SessionPerformanceBreakdown => {
+      const { grossProfitR, grossLossR } = sharedMetrics(group);
+      return {
+        key: `${encodeURIComponent(group.sesion)}::${group.offset}`,
+        sesion: group.sesion,
+        desplazamientoDia: group.offset,
+        assets: [...group.assets].sort((a, b) => a.localeCompare(b)),
+        days: group.dates.size,
+        trades: group.trades,
+        wins: group.wins,
+        losses: group.losses,
+        breakEven: group.breakEven,
+        totalR: group.totalR,
+        grossProfitR,
+        grossLossR,
+        winRatePct: group.trades > 0 ? (group.wins / group.trades) * 100 : null,
+        expectancyR: group.trades > 0 ? group.totalR / group.trades : null,
+        profitFactor: grossLossR > 0 ? grossProfitR / grossLossR : null,
+        bestR: group.bestR,
+        worstR: group.worstR,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.totalR - a.totalR ||
+        b.trades - a.trades ||
+        a.sesion.localeCompare(b.sesion) ||
+        a.desplazamientoDia - b.desplazamientoDia,
+    );
+
+  return { byWeekday, weekend, byWeek, byMonth, byAsset, bySession };
 }
 
 /* ========================================================================== */
@@ -1470,7 +1741,14 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
       rawAsset.system_id === null || rawAsset.system_id === undefined
         ? null
         : String(rawAsset.system_id);
-    const assetKey = simulationPairKey(systemId, id);
+    const rawLinkId = Number(rawAsset.system_asset_id);
+    const linkId =
+      Number.isFinite(rawLinkId) && rawLinkId > 0 ? Math.trunc(rawLinkId) : null;
+    const explicitSession =
+      typeof rawAsset.sesion === "string" && rawAsset.sesion.trim()
+        ? rawAsset.sesion.trim()
+        : undefined;
+    const assetKey = simulationSessionKey(systemId, id, linkId, explicitSession);
     if (!Number.isFinite(id) || activeAssetMap.has(assetKey)) continue;
 
     const rr = finiteNumber(rawAsset.rr_objetivo, 0);
@@ -1478,6 +1756,8 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
       ...rawAsset,
       id,
       system_id: systemId,
+      system_asset_id: linkId,
+      ...(explicitSession !== undefined ? { sesion: explicitSession } : {}),
       simbolo: String(rawAsset.simbolo || ""),
       rr_objetivo: rr,
       desplazamiento_dia: Number(rawAsset.desplazamiento_dia) === 1 ? 1 : 0,
@@ -1491,7 +1771,8 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
       a.orden_intradia - b.orden_intradia ||
       a.simbolo.localeCompare(b.simbolo) ||
       a.id - b.id ||
-      String(a.system_id ?? "").localeCompare(String(b.system_id ?? "")),
+      String(a.system_id ?? "").localeCompare(String(b.system_id ?? "")) ||
+      Number(a.system_asset_id ?? 0) - Number(b.system_asset_id ?? 0),
   );
 
   // 2) Normalizar y ordenar las operaciones incluidas.
@@ -1506,7 +1787,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
       rawTrade.system_id === null || rawTrade.system_id === undefined
         ? null
         : String(rawTrade.system_id);
-    const assetKey = simulationPairKey(systemId, assetId);
+    const assetKey = identityOf(rawTrade, assetId);
     const date = String(rawTrade.fecha_operativa ?? "");
 
     if (!Number.isFinite(result) || !Number.isFinite(assetId) || !isValidIsoDate(date)) {
@@ -1525,6 +1806,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
       id: String(rawTrade.id ?? ""),
       assetId,
       assetKey,
+      sesion: normalizedSessionLabel(asset.sesion),
       fecha: date,
       resultadoR: result,
       rrPlanificado: Number.isFinite(planned) ? planned : Number.NaN,
@@ -1543,13 +1825,20 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
     const byCreation = a.createdAt.localeCompare(b.createdAt);
     if (byCreation !== 0) return byCreation;
 
-    return a.id.localeCompare(b.id);
+    return a.id.localeCompare(b.id) || a.assetKey.localeCompare(b.assetKey);
   });
 
   // 3) Fechas operativas sugeridas para los activos activos (hora de Bogotá).
   const operationalDates: AnalyticsOperationalDate[] = activeAssets.map((asset) => ({
     assetId: asset.id,
     simbolo: asset.simbolo,
+    systemId:
+      asset.system_id === null || asset.system_id === undefined
+        ? null
+        : String(asset.system_id),
+    systemAssetId:
+      Number(asset.system_asset_id) > 0 ? Math.trunc(Number(asset.system_asset_id)) : null,
+    sesion: normalizedSessionLabel(asset.sesion),
     desplazamientoDia: asset.desplazamiento_dia,
     operationalDate: getOperationalDateForAsset(asset, now).operationalDate,
   }));
@@ -1558,7 +1847,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
   const edge = computeEdge(normalizedTrades, activeAssets);
   const { daily, dayStats } = computeDailyAnalytics(normalizedTrades, params);
   const accountHealth = computeAccountHealth(normalizedTrades, params, bogotaToday);
-  const breakdowns = computeBreakdowns(dayStats);
+  const breakdowns = computeBreakdowns(dayStats, normalizedTrades, activeAssets);
   const losingStreaks = computeLosingStreaks(normalizedTrades);
   const nextDay = computeNextDayAnalysis(daily.series);
 
@@ -1829,6 +2118,8 @@ type ComparisonCandidate = {
   createdAt: string;
   id: string;
   assetId: number;
+  systemAssetId: number | null;
+  sesion: string | null;
 };
 
 const COMPARISON_BASE_PORTFOLIO: AnalyticsPortfolio = {
@@ -1981,14 +2272,22 @@ function calculateComparisonSide(
   targetRR: number | null,
   candidates: readonly ComparisonCandidate[],
 ): ComparisonSideResult {
-  const assetIds = new Set<number>();
+  const assetKeys = new Set<string>();
   const assets: SimulationAsset[] = [];
   for (const candidate of candidates) {
-    if (assetIds.has(candidate.assetId)) continue;
-    assetIds.add(candidate.assetId);
+    const assetKey = simulationSessionKey(
+      system.id,
+      candidate.assetId,
+      candidate.systemAssetId,
+      candidate.sesion,
+    );
+    if (assetKeys.has(assetKey)) continue;
+    assetKeys.add(assetKey);
     assets.push({
       id: candidate.assetId,
       system_id: system.id,
+      system_asset_id: candidate.systemAssetId,
+      ...(candidate.sesion !== null ? { sesion: candidate.sesion } : {}),
       simbolo: candidate.symbol,
       rr_objetivo: targetRR ?? 0,
       desplazamiento_dia: 0,
@@ -2114,6 +2413,13 @@ export function compareTradingSystems(
     if (dateTo !== null && date > dateTo) continue;
 
     const symbol = comparisonSymbol(trade, symbolById, assetId);
+    const rawLinkId = Number(trade.system_asset_id);
+    const systemAssetId =
+      Number.isFinite(rawLinkId) && rawLinkId > 0 ? Math.trunc(rawLinkId) : null;
+    const sesion =
+      typeof trade.sesion === "string" && trade.sesion.trim()
+        ? trade.sesion.trim()
+        : null;
     for (const side of sides) {
       candidates.push({
         trade,
@@ -2124,6 +2430,8 @@ export function compareTradingSystems(
         createdAt: String(trade.created_at ?? ""),
         id: String(trade.id ?? ""),
         assetId,
+        systemAssetId,
+        sesion,
       });
     }
   }
@@ -2539,7 +2847,7 @@ export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult | null {
         rawAsset.system_id === null || rawAsset.system_id === undefined
           ? null
           : String(rawAsset.system_id);
-      activeKeys.add(simulationPairKey(systemId, assetId));
+      activeKeys.add(identityOf({ ...rawAsset, system_id: systemId }, assetId));
     }
 
     for (const rawTrade of input.trades) {
@@ -2553,7 +2861,7 @@ export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult | null {
       if (!Number.isFinite(result) || !Number.isFinite(assetId) || !isValidIsoDate(date)) {
         continue;
       }
-      if (!activeKeys.has(simulationPairKey(systemId, assetId))) continue;
+      if (!activeKeys.has(identityOf({ ...rawTrade, system_id: systemId }, assetId))) continue;
       historicalValues.push(result);
     }
 

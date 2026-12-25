@@ -29,7 +29,16 @@ import {
   formatPercent,
   formatRR,
 } from "@/lib/format";
-import { pairKey, systemAssetMap } from "@/lib/portfolio/selection";
+import {
+  rulePairKey,
+  systemAssetKey,
+  systemAssetMap,
+} from "@/lib/portfolio/selection";
+import {
+  formatAssetSessionLabel,
+  sessionOffsetLabel,
+  shouldShowSessionLabel,
+} from "@/lib/portfolio/session";
 import type {
   Portfolio,
   PortfolioRule,
@@ -95,7 +104,7 @@ function emptyForm(
     tipo_dd_total: "estatico",
     selectedPairKeys: systemAssets
       .filter((configured) => activeSystems.has(configured.system_id))
-      .map((configured) => pairKey(configured.system_id, configured.asset_id)),
+      .map(systemAssetKey),
   };
 }
 
@@ -105,7 +114,7 @@ function formFromPortfolio(
   systemAssets: readonly SystemAsset[],
 ): PortfolioFormState {
   const validKeys = new Set(
-    systemAssets.map((configured) => pairKey(configured.system_id, configured.asset_id)),
+    systemAssets.map(systemAssetKey),
   );
   return {
     nombre: portfolio.nombre,
@@ -120,7 +129,7 @@ function formFromPortfolio(
     tipo_dd_total: portfolio.tipo_dd_total === "trailing" ? "trailing" : "estatico",
     selectedPairKeys: rules
       .filter((rule) => rule.portfolio_id === portfolio.id)
-      .map((rule) => pairKey(rule.system_id, rule.asset_id))
+      .map(rulePairKey)
       .filter((key) => validKeys.has(key)),
   };
 }
@@ -314,10 +323,11 @@ export function PortfoliosManager() {
     };
     const selectedKeys = new Set(form.selectedPairKeys);
     const selectedPairs = systemAssets
-      .filter((configured) => selectedKeys.has(pairKey(configured.system_id, configured.asset_id)))
+      .filter((configured) => selectedKeys.has(systemAssetKey(configured)))
       .map((configured) => ({
         system_id: configured.system_id,
         asset_id: configured.asset_id,
+        system_asset_id: configured.id,
       }));
 
     setErrors({});
@@ -456,7 +466,7 @@ export function PortfoliosManager() {
             Tus cuentas. <span className="text-mint">Tus reglas.</span>
           </>
         }
-        description="Cada cuenta conserva su capital, riesgo y límites de drawdown. No guarda operaciones: lee la Bitácora Maestra filtrando los pares Activo + Sistema R:R que le asignes."
+        description="Cada cuenta conserva su capital, riesgo y límites de drawdown. No guarda operaciones: lee la Bitácora Maestra filtrando las sesiones Activo + Sesión + Sistema R:R que le asignes."
         action={trigger}
       />
 
@@ -508,7 +518,7 @@ export function PortfoliosManager() {
             const pairItems = portfolioRules
               .map((rule) => {
                 const system = systems.find((candidate) => candidate.id === rule.system_id) ?? null;
-                const configured = configuredByPair.get(pairKey(rule.system_id, rule.asset_id)) ?? null;
+                const configured = configuredByPair.get(rulePairKey(rule)) ?? null;
                 return system && configured ? { rule, system, configured } : null;
               })
               .filter((item): item is NonNullable<typeof item> => item !== null)
@@ -693,9 +703,9 @@ export function PortfoliosManager() {
 
                   <div className="mt-5 border-t border-line pt-5">
                     <div className="flex items-center justify-between gap-3">
-                      <p className="eyebrow text-faint">Pares activo + sistema asignados</p>
+                      <p className="eyebrow text-faint">Sesiones activo + sistema asignadas</p>
                       <span className="text-[10.5px] text-dim">
-                        {pairItems.length} {pairItems.length === 1 ? "par" : "pares"}
+                        {pairItems.length} {pairItems.length === 1 ? "sesión" : "sesiones"}
                         {pairItems.length > 0 ? ` · ${activePairs} en simulación` : ""}
                       </span>
                     </div>
@@ -704,12 +714,17 @@ export function PortfoliosManager() {
                       <ul className="mt-3 flex flex-wrap gap-2">
                         {pairItems.map(({ rule, system, configured }) => {
                           const isIncluded = rule.incluido_en_simulacion && system.activo;
+                          const displayLabel = formatAssetSessionLabel(
+                            configured.asset.simbolo,
+                            configured.sesion,
+                            shouldShowSessionLabel(configured, systemAssets),
+                          );
                           return (
                             <li key={rule.id}>
                               <span
-                                title={`${configured.asset.simbolo} · ${system.nombre} · ${
-                                  configured.desplazamiento_dia === 1 ? "día siguiente" : "mismo día"
-                                } · orden ${configured.orden_intradia}${
+                                title={`${displayLabel} · ${system.nombre} · ${sessionOffsetLabel(
+                                  configured.desplazamiento_dia,
+                                )} · orden ${configured.orden_intradia}${
                                   isIncluded ? "" : " · fuera de simulación"
                                 }`}
                                 className={cn(
@@ -726,7 +741,7 @@ export function PortfoliosManager() {
                                   )}
                                   aria-hidden="true"
                                 />
-                                {configured.asset.simbolo}
+                                {displayLabel}
                                 <span
                                   className={cn(
                                     "rounded-full border px-1.5 py-0.5 text-[8.5px] uppercase tracking-[0.05em]",
@@ -1238,11 +1253,11 @@ export function PortfoliosManager() {
 
                 <fieldset className="mt-5">
                   <legend className="mb-1.5 text-[12.5px] font-semibold text-ink">
-                    Pares que alimentan esta cuenta
+                    Sesiones activo + sistema que alimentan esta cuenta
                   </legend>
                   <p className="mb-3 text-[10.5px] leading-relaxed text-dim">
-                    Marca exactamente qué activos, con qué Sistema R:R, leerán la Bitácora Maestra.
-                    Puedes combinar varios sistemas en la misma cuenta.
+                    Marca exactamente qué activo, sesión y Sistema R:R leerán la Bitácora Maestra.
+                    Cada sesión del mismo activo se activa o pausa por separado.
                   </p>
                   {sortedSystems.length === 0 ? (
                     <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-gold">
@@ -1260,11 +1275,12 @@ export function PortfoliosManager() {
                           .sort(
                             (a, b) =>
                               a.orden_intradia - b.orden_intradia ||
-                              a.asset.simbolo.localeCompare(b.asset.simbolo),
+                              a.asset.simbolo.localeCompare(b.asset.simbolo) ||
+                              a.sesion.localeCompare(b.sesion),
                           );
                         const selectedCount = configs.filter((configured) =>
                           form.selectedPairKeys.includes(
-                            pairKey(configured.system_id, configured.asset_id),
+                            systemAssetKey(configured),
                           ),
                         ).length;
                         return (
@@ -1305,9 +1321,14 @@ export function PortfoliosManager() {
                             ) : (
                               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                                 {configs.map((configured) => {
-                                  const key = pairKey(configured.system_id, configured.asset_id);
+                                  const key = systemAssetKey(configured);
                                   const checked = form.selectedPairKeys.includes(key);
                                   const inputId = `pair-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+                                  const displayLabel = formatAssetSessionLabel(
+                                    configured.asset.simbolo,
+                                    configured.sesion,
+                                    true,
+                                  );
                                   return (
                                     <label
                                       key={configured.id}
@@ -1328,11 +1349,11 @@ export function PortfoliosManager() {
                                       />
                                       <span className="min-w-0 flex-1">
                                         <span className="block truncate font-mono text-[12px] font-semibold text-ink">
-                                          {configured.asset.simbolo}
+                                          {displayLabel}
                                         </span>
                                         <span className="mt-0.5 block truncate text-[8.5px] uppercase tracking-[0.05em] text-dim">
                                           orden {configured.orden_intradia} ·{" "}
-                                          {configured.desplazamiento_dia === 1 ? "día siguiente" : "mismo día"}
+                                          {sessionOffsetLabel(configured.desplazamiento_dia)}
                                         </span>
                                       </span>
                                     </label>

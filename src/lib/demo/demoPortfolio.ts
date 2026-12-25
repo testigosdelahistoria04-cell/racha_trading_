@@ -1,4 +1,9 @@
-import type { Portfolio, System, SystemAsset } from "../../types/trading";
+import {
+  DEFAULT_SESSION_LABEL,
+  type Portfolio,
+  type System,
+  type SystemAsset,
+} from "../../types/trading";
 import {
   addDaysToIsoDate,
   getBogotaDateTime,
@@ -75,8 +80,11 @@ const DEMO_OUTCOME_OVERRIDES: Record<number, DemoOutcomeOverride> = {
 };
 
 export type DemoSystemAsset = {
+  /** Vínculo estable con la configuración de sesión de la Bitácora. */
+  system_asset_id: number;
   asset_id: number;
   simbolo: string;
+  sesion: string;
   desplazamiento_dia: number;
   orden_intradia: number;
 };
@@ -93,6 +101,7 @@ export type DemoTradeInsert = {
   id: string;
   system_id: string;
   asset_id: number;
+  system_asset_id: number;
   fecha_operativa: string;
   resultado_r: number;
   rr_planificado: number;
@@ -119,21 +128,46 @@ export function resolveDemoSystems(
     );
     if (!system) continue;
 
-    const assets = systemAssets
+    const candidates = systemAssets
       .filter(
         (configured) =>
           configured.system_id === system.id && baseSymbols.has(configured.asset.simbolo),
       )
-      .map((configured) => ({
-        asset_id: configured.asset_id,
-        simbolo: configured.asset.simbolo,
-        desplazamiento_dia: configured.desplazamiento_dia,
-        orden_intradia: configured.orden_intradia,
-      }))
+      .filter((configured) => configured.id > 0)
+      // La demo usa una sola configuración por símbolo. Si el usuario ya creó
+      // sesiones Noche/Día, preferimos «Única»; si no existe, la primera por
+      // orden e id. Las reglas y trades demo siempre apuntan a ese id exacto.
       .sort(
         (a, b) =>
-          a.orden_intradia - b.orden_intradia || a.simbolo.localeCompare(b.simbolo),
+          Number(
+            (b.sesion ?? DEFAULT_SESSION_LABEL) === DEFAULT_SESSION_LABEL,
+          ) -
+            Number(
+              (a.sesion ?? DEFAULT_SESSION_LABEL) === DEFAULT_SESSION_LABEL,
+            ) ||
+          a.orden_intradia - b.orden_intradia ||
+          a.id - b.id,
       );
+    const chosenSymbols = new Set<string>();
+    const assets: DemoSystemAsset[] = [];
+    for (const configured of candidates) {
+      if (chosenSymbols.has(configured.asset.simbolo)) continue;
+      chosenSymbols.add(configured.asset.simbolo);
+      assets.push({
+        system_asset_id: configured.id,
+        asset_id: configured.asset_id,
+        simbolo: configured.asset.simbolo,
+        sesion: configured.sesion ?? DEFAULT_SESSION_LABEL,
+        desplazamiento_dia: configured.desplazamiento_dia,
+        orden_intradia: configured.orden_intradia,
+      });
+    }
+    assets.sort(
+      (a, b) =>
+        a.orden_intradia - b.orden_intradia ||
+        a.simbolo.localeCompare(b.simbolo) ||
+        a.system_asset_id - b.system_asset_id,
+    );
 
     result.push({
       id: system.id,
@@ -310,6 +344,7 @@ export function buildDemoTrades({
         id: makeId(),
         system_id: system.id,
         asset_id: asset.asset_id,
+        system_asset_id: asset.system_asset_id,
         fecha_operativa: date,
         resultado_r: resultadoR,
         rr_planificado: target,
