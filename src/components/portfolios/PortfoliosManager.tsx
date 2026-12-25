@@ -21,7 +21,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useModalDialog } from "@/components/ui/useModalDialog";
-import { DEMO_PORTFOLIO_NAME, DEMO_TRADE_COUNT } from "@/lib/demo/demoPortfolio";
+import { DEMO_PORTFOLIO_NAME, DEMO_TRADE_COUNT, isDemoPortfolio } from "@/lib/demo/demoPortfolio";
 import {
   cn,
   formatCurrency,
@@ -371,7 +371,7 @@ export function PortfoliosManager() {
       }
 
       setNotice(
-        target.es_demo
+        isDemoPortfolio(target)
           ? `La cuenta «${target.nombre}» y sus operaciones demo se eliminaron. Tus operaciones reales siguen intactas.`
           : `La cuenta «${target.nombre}» se eliminó. Sus reglas se borraron; las operaciones de la Bitácora Maestra se conservan.`,
       );
@@ -393,9 +393,7 @@ export function PortfoliosManager() {
     setDemoError(null);
 
     if (
-      portfolios.some(
-        (portfolio) => portfolio.es_demo || portfolio.nombre === DEMO_PORTFOLIO_NAME,
-      )
+      portfolios.some((portfolio) => isDemoPortfolio(portfolio))
     ) {
       setDemoError(
         `Ya existe una cuenta demo («${DEMO_PORTFOLIO_NAME}»). Elimínala antes de crear otra.`,
@@ -553,7 +551,7 @@ export function PortfoliosManager() {
                           >
                             {portfolio.nombre}
                           </h2>
-                          {portfolio.es_demo ? (
+                          {isDemoPortfolio(portfolio) ? (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky/20 bg-sky/[0.06] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-sky">
                               Demo
                             </span>
@@ -846,7 +844,7 @@ export function PortfoliosManager() {
             >
               ¿Eliminar «{modal.portfolio.nombre}»?
             </h2>
-            {modal.portfolio.es_demo ? (
+            {isDemoPortfolio(modal.portfolio) ? (
               <p className="mt-2 text-[12.5px] leading-[1.75] text-mist">
                 Se eliminarán la cuenta demo, sus reglas y <strong className="font-semibold text-ink">sus operaciones demo</strong>{" "}
                 de la Bitácora Maestra. Tus operaciones reales y demás cuentas no se tocan. Esta

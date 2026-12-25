@@ -428,6 +428,37 @@ grant all privileges on sequence
   public.assets_id_seq, public.system_assets_id_seq, public.portfolio_rules_id_seq
   to service_role;
 
+-- 2.7 Limpieza demo a nivel de base de datos: al eliminar una cuenta demo
+--     (es_demo = true), sus operaciones es_demo = true se borran en la misma
+--     transacción. Nunca toca operaciones reales.
+create or replace function public.purge_demo_trades_on_portfolio_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.es_demo then
+    delete from public.trades
+     where user_id = old.user_id
+       and es_demo = true;
+  end if;
+  return old;
+end;
+$$;
+
+comment on function public.purge_demo_trades_on_portfolio_delete() is
+  'Al borrar una cuenta demo, elimina las operaciones demo (es_demo = true) de su dueño en la misma transacción.';
+
+revoke all on function public.purge_demo_trades_on_portfolio_delete() from public, anon, authenticated;
+
+drop trigger if exists on_demo_portfolio_deleted on public.portfolios;
+create trigger on_demo_portfolio_deleted
+  after delete on public.portfolios
+  for each row
+  when (old.es_demo)
+  execute function public.purge_demo_trades_on_portfolio_delete();
+
 -- ----------------------------------------------------------------------------
 --  3. DATOS INICIALES · catálogo base y bootstrap por usuario
 -- ----------------------------------------------------------------------------

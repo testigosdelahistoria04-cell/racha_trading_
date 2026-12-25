@@ -6,6 +6,7 @@ import { ExportCsvCard } from "@/components/export/ExportCsvCard";
 import { UserAvatar } from "@/components/layout/UserAvatar";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { InstallAppCard } from "@/components/pwa/InstallAppCard";
+import { DemoDataCard } from "@/components/settings/DemoDataCard";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { CsvExportRow } from "@/lib/csvExport";
 import { selectPortfolioTrades } from "@/lib/portfolio/selection";
@@ -22,7 +23,7 @@ const securityItems = [
     icon: Database,
     title: "Datos reales, no demo",
     description:
-      "La tabla de operaciones nace en cero. No hay backtests ni registros de ejemplo que ensucien tus métricas.",
+      "La tabla de operaciones nace en cero. Los datos demo van marcados con es_demo y se eliminan al borrar la cuenta demo; la Bitácora solo muestra operaciones reales por defecto.",
   },
   {
     icon: ShieldCheck,
@@ -201,6 +202,8 @@ export function SettingsView() {
             </div>
           </div>
         </section>
+
+          <DemoDataCard />
 
           <div className="rise-later">
             <ExportCsvCard

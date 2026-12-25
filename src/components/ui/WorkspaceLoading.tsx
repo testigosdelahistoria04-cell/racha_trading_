@@ -7,6 +7,7 @@ export type WorkspaceLoadingVariant =
   | "assets"
   | "logbook"
   | "analytics"
+  | "calendar"
   | "history"
   | "settings"
   | "generic";
@@ -17,6 +18,7 @@ const LOADING_LABELS: Record<WorkspaceLoadingVariant, string> = {
   assets: "los activos",
   logbook: "la bitácora",
   analytics: "el análisis",
+  calendar: "el calendario",
   history: "el historial",
   settings: "los ajustes",
   generic: "la página",
@@ -181,6 +183,35 @@ export function WorkspaceLoading({
         )}
 
         {(variant === "assets" || variant === "logbook") && <RowListSkeleton rows={5} />}
+
+        {variant === "calendar" && (
+          <>
+            <div className="surface-card mt-5 p-4 sm:mt-6 sm:p-6">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+                <div>
+                  <Bone className="h-2.5 w-32 rounded-full bg-mint/[0.075]" />
+                  <Bone className="mt-3 h-8 w-44 rounded-xl" />
+                  <Bone className="mt-3 h-2.5 w-52 max-w-full" />
+                </div>
+                <div className="flex gap-2">
+                  <Bone className="h-10 w-24 rounded-xl" />
+                  <Bone className="h-10 w-16 rounded-xl" />
+                  <Bone className="h-10 w-24 rounded-xl" />
+                </div>
+              </div>
+              <div className="mt-5 grid grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-3">
+                {Array.from({ length: 4 }).map((_, index) => (
+                  <Bone key={index} className="h-[88px] w-full rounded-[18px] bg-white/[0.03]" />
+                ))}
+              </div>
+              <div className="mt-4 grid grid-cols-7 gap-1.5">
+                {Array.from({ length: 35 }).map((_, index) => (
+                  <Bone key={index} className="h-[66px] w-full rounded-xl bg-white/[0.035] sm:h-[106px] sm:rounded-2xl" />
+                ))}
+              </div>
+            </div>
+          </>
+        )}
 
         {variant === "history" && (
           <>

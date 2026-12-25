@@ -115,6 +115,17 @@ function belongsToAudience(trade: Trade, portfolio: PortfolioAudience): boolean 
   return Boolean(trade.es_demo) === Boolean(portfolio.es_demo);
 }
 
+/**
+ * Operaciones que enseña la Bitácora Maestra. Por defecto solo las reales: los
+ * datos demo únicamente aparecen con el interruptor explícito `includeDemo`.
+ */
+export function selectLogbookTrades<T extends Pick<Trade, "es_demo">>(
+  trades: readonly T[],
+  includeDemo = false,
+): T[] {
+  return includeDemo ? [...trades] : trades.filter((trade) => !trade.es_demo);
+}
+
 /** Operaciones de la Bitácora que coinciden con las reglas de la cuenta. */
 export function selectPortfolioTrades({
   trades,

@@ -16,6 +16,7 @@ import {
   DEMO_PORTFOLIO_NAME,
   DEMO_TRADE_COUNT,
   buildDemoTrades,
+  isDemoPortfolio,
   resolveDemoSystems,
   type DemoTradeInsert,
 } from "@/lib/demo/demoPortfolio";
@@ -94,6 +95,12 @@ export type MutationFailure = { message: string; field?: MutationField };
 export type MutationResult = { error: MutationFailure | null };
 export type SystemMutationResult = MutationResult & { systemId?: string };
 export type AssetMutationResult = MutationResult & { assetId?: number };
+export type DemoCleanupResult = MutationResult & {
+  /** Operaciones con `es_demo = true` que se eliminaron de Supabase. */
+  removedTrades: number;
+  /** Cuentas demo (bandera o nombre histórico) que se eliminaron. */
+  removedPortfolios: number;
+};
 
 type WorkspaceData = {
   portfolios: Portfolio[];
@@ -152,6 +159,11 @@ type WorkspaceContextValue = WorkspaceState & {
   ) => Promise<MutationResult>;
   deletePortfolio: (portfolioId: string) => Promise<MutationResult>;
   createDemoPortfolio: () => Promise<MutationResult>;
+  /**
+   * Elimina todas las operaciones demo y cuentas demo del usuario. Es la vía de
+   * emergencia para restos huérfanos: nunca toca operaciones ni cuentas reales.
+   */
+  purgeDemoData: () => Promise<DemoCleanupResult>;
 };
 
 /* ========================================================================== */
@@ -542,6 +554,86 @@ function tradeDeleteFailure(error: DbErrorLike): MutationFailure {
   if (isPermissionError(error)) return { message: "No tienes permiso para eliminar esta operación." };
   console.error("[racha] Error eliminando operación:", error.code, error.message);
   return { message: "No pudimos eliminar la operación. Revisa tu conexión e inténtalo de nuevo." };
+}
+
+/* ----------------------- Limpieza de datos demo ----------------------- */
+
+type DemoPurgeOutcome = {
+  error: DbErrorLike | null;
+  removed: number;
+  remaining: number;
+};
+
+async function countDemoTrades(
+  supabase: SupabaseBrowser,
+): Promise<{ error: DbErrorLike | null; count: number }> {
+  const { count, error } = await supabase
+    .from("trades")
+    .select("id", { count: "exact", head: true })
+    .eq("es_demo", true);
+  if (error) return { error, count: 0 };
+  if (count !== null) return { error: null, count };
+
+  // Si el proxy no devuelve Content-Range, contar listando las filas.
+  const { data, error: listError } = await supabase
+    .from("trades")
+    .select("id")
+    .eq("es_demo", true);
+  if (listError) return { error: listError, count: 0 };
+  return { error: null, count: data?.length ?? 0 };
+}
+
+/**
+ * Borra TODAS las operaciones `es_demo = true` del usuario y comprueba en
+ * Supabase que no queda ninguna. Antes se ignoraba el error del DELETE y la
+ * cuenta demo se daba por eliminada aunque sus operaciones siguieran allí;
+ * ahora un fallo o un resto se devuelven como error para no mentir al usuario.
+ */
+async function purgeAllDemoTrades(supabase: SupabaseBrowser): Promise<DemoPurgeOutcome> {
+  const before = await countDemoTrades(supabase);
+  if (before.error) return { error: before.error, removed: 0, remaining: 0 };
+  if (before.count === 0) return { error: null, removed: 0, remaining: 0 };
+
+  const { error } = await supabase.from("trades").delete().eq("es_demo", true).select("id");
+  if (error) return { error, removed: 0, remaining: before.count };
+
+  const after = await countDemoTrades(supabase);
+  if (after.error) return { error: after.error, removed: 0, remaining: before.count };
+  if (after.count > 0) {
+    console.error(
+      `[racha] Limpieza demo incompleta: quedaron ${after.count} de ${before.count} operaciones.`,
+    );
+    return {
+      error: {
+        code: "PGRST_DEMO_RESIDUAL",
+        message: `Quedaron ${after.count} de ${before.count} operaciones demo sin eliminar.`,
+      },
+      removed: before.count - after.count,
+      remaining: after.count,
+    };
+  }
+
+  return { error: null, removed: before.count, remaining: 0 };
+}
+
+function demoCleanupFailure(error: DbErrorLike): MutationFailure {
+  if (isPermissionError(error)) {
+    return {
+      message:
+        "Tu sesión no tiene permiso para eliminar las operaciones demo. Vuelve a iniciar sesión y, si persiste, revisa las políticas RLS de trades.",
+    };
+  }
+  if (error.code === "PGRST_DEMO_RESIDUAL") {
+    return {
+      message:
+        "La cuenta demo no se eliminó porque quedaron operaciones demo sin borrar. Vuelve a intentarlo o usa «Limpiar datos demo residuales» en Ajustes.",
+    };
+  }
+  console.error("[racha] No se pudieron eliminar las operaciones demo:", error.code, error.message);
+  return {
+    message:
+      "No se pudieron eliminar las operaciones demo, así que la cuenta demo no se borró para no dejar registros huérfanos. Revisa tu conexión e inténtalo de nuevo.",
+  };
 }
 
 function portfolioFailure(error: DbErrorLike): MutationFailure {
@@ -1746,7 +1838,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const originalRules = current.rules.filter((rule) => rule.portfolio_id === portfolioId);
       // Una cuenta real NUNCA posee ni borra operaciones de la Bitácora Maestra.
       // Solo la cuenta demo se lleva sus propias operaciones marcadas `es_demo`.
-      const originalDemoTrades = originalPortfolio.es_demo
+      // Se reconoce también por nombre histórico: una demo creada antes de la
+      // bandera `es_demo` debe limpiar igualmente las operaciones demo.
+      const isDemoAccount = isDemoPortfolio(originalPortfolio);
+      const originalDemoTrades = isDemoAccount
         ? current.trades.filter((trade) => trade.es_demo)
         : [];
       const previousActive = current.activePortfolioId;
@@ -1767,7 +1862,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }));
       if (wasActive) applyActivePortfolio(nextActive);
 
-      const rollback = () => {
+      const rollback = (restoreDemoTrades = true) => {
         mutationRevision.current += 1;
         setState((current) => ({
           ...current,
@@ -1779,42 +1874,50 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             ...current.rules.filter((rule) => rule.portfolio_id !== portfolioId),
             ...originalRules,
           ],
-          trades: sortTrades([...current.trades, ...originalDemoTrades]),
+          trades: restoreDemoTrades
+            ? sortTrades([...current.trades, ...originalDemoTrades])
+            : current.trades,
           activePortfolioId: previousActive,
         }));
         applyActivePortfolio(previousActive);
       };
 
+      let demoTradesPurged = false;
       try {
+        // Primero se eliminan TODAS las operaciones `es_demo = true` y se
+        // verifica en Supabase que quedaron en cero. Si esta limpieza falla, la
+        // cuenta no se borra: así nunca quedan trades demo huérfanos.
+        if (isDemoAccount) {
+          const purge = await purgeAllDemoTrades(supabase);
+          if (purge.error) {
+            rollback();
+            return { error: demoCleanupFailure(purge.error) };
+          }
+          demoTradesPurged = true;
+        }
+
         const { data, error } = await supabase
           .from("portfolios")
           .delete()
           .eq("id", portfolioId)
           .select("id");
         if (error) {
-          rollback();
+          rollback(!demoTradesPurged);
+          if (demoTradesPurged) void refreshWorkspace();
           return { error: portfolioDeleteFailure(error) };
         }
         if (!data || data.length === 0) {
-          rollback();
+          rollback(!demoTradesPurged);
+          if (demoTradesPurged) void refreshWorkspace();
           return { error: { message: "La cuenta ya no existe. Cierra el diálogo y recarga la página." } };
-        }
-
-        if (originalPortfolio.es_demo) {
-          const { error: cleanupError } = await supabase
-            .from("trades")
-            .delete()
-            .eq("es_demo", true);
-          if (cleanupError) {
-            console.error("[racha] No se pudieron limpiar las operaciones demo:", cleanupError.message);
-          }
         }
 
         void refreshWorkspace();
         return { error: null };
       } catch (caught) {
         console.error("[racha] Error inesperado eliminando cuenta:", caught);
-        rollback();
+        rollback(!demoTradesPurged);
+        if (demoTradesPurged) void refreshWorkspace();
         return { error: { message: "No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo." } };
       } finally {
         pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
@@ -1835,11 +1938,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (!supabase) return { error: { message: notConfiguredError().message } };
 
     const current = stateRef.current;
-    if (
-      current.portfolios.some(
-        (portfolio) => portfolio.es_demo || portfolio.nombre === DEMO_PORTFOLIO_NAME,
-      )
-    ) {
+    if (current.portfolios.some((portfolio) => isDemoPortfolio(portfolio))) {
       return {
         error: {
           message:
@@ -1885,23 +1984,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         .from("portfolios")
         .delete()
         .eq("id", portfolioId);
-      const { error: tradesError } = await supabase
-        .from("trades")
-        .delete()
-        .eq("es_demo", true);
-      if (portfolioError || tradesError) {
-        console.error("[racha] Limpieza incompleta de la demo:", portfolioError?.message, tradesError?.message);
+      const tradesPurge = await purgeAllDemoTrades(supabase);
+      if (portfolioError || tradesPurge.error) {
+        console.error(
+          "[racha] Limpieza incompleta de la demo:",
+          portfolioError?.message,
+          tradesPurge.error?.message,
+        );
       }
       void refreshWorkspace();
     };
 
     try {
       // Restos de una demo anterior que haya quedado sin cuenta asociada.
-      const { error: previousDemoError } = await supabase
-        .from("trades")
-        .delete()
-        .eq("es_demo", true);
-      if (previousDemoError) {
+      const previousPurge = await purgeAllDemoTrades(supabase);
+      if (previousPurge.error) {
         return { error: { message: "No se pudieron limpiar restos de una demo anterior. Recarga e inténtalo de nuevo." } };
       }
 
@@ -1960,6 +2057,131 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         console.error("[racha] Error limpiando la cuenta demo incompleta:", cleanupCaught);
       }
       return { error: { message: "No pudimos conectar con Supabase. No se guardó la cuenta demo." } };
+    }
+  }, [applyActivePortfolio, refreshWorkspace]);
+
+  /**
+   * Botón de emergencia de Ajustes: borra todas las operaciones `es_demo = true`
+   * y las cuentas demo del usuario, incluso si ya no existe ninguna cuenta demo
+   * que las acompañe. Comprueba la limpieza contra Supabase antes de informar
+   * éxito y nunca toca registros reales.
+   */
+  const purgeDemoData = useCallback(async (): Promise<DemoCleanupResult> => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      return {
+        error: { message: notConfiguredError().message },
+        removedTrades: 0,
+        removedPortfolios: 0,
+      };
+    }
+
+    const current = stateRef.current;
+    const demoPortfolios = current.portfolios.filter((portfolio) => isDemoPortfolio(portfolio));
+    const demoPortfolioIds = new Set(demoPortfolios.map((portfolio) => portfolio.id));
+    const demoTrades = current.trades.filter((trade) => trade.es_demo);
+    const originalRules = current.rules.filter((rule) => demoPortfolioIds.has(rule.portfolio_id));
+
+    const previousActive = current.activePortfolioId;
+    const activeWasDemo = previousActive !== null && demoPortfolioIds.has(previousActive);
+    const nextActive = activeWasDemo
+      ? current.portfolios.find((portfolio) => !demoPortfolioIds.has(portfolio.id))?.id ?? null
+      : previousActive;
+
+    pendingMutationsRef.current += 1;
+    mutationRevision.current += 1;
+    setState((current) => ({
+      ...current,
+      portfolios: current.portfolios.filter((portfolio) => !demoPortfolioIds.has(portfolio.id)),
+      rules: current.rules.filter((rule) => !demoPortfolioIds.has(rule.portfolio_id)),
+      trades: current.trades.filter((trade) => !trade.es_demo),
+    }));
+    if (activeWasDemo) applyActivePortfolio(nextActive);
+
+    const rollback = (restoreDemoTrades = true) => {
+      mutationRevision.current += 1;
+      setState((current) => ({
+        ...current,
+        portfolios: sortPortfolios([
+          ...current.portfolios.filter((portfolio) => !demoPortfolioIds.has(portfolio.id)),
+          ...demoPortfolios,
+        ]),
+        rules: [
+          ...current.rules.filter((rule) => !demoPortfolioIds.has(rule.portfolio_id)),
+          ...originalRules,
+        ],
+        trades: restoreDemoTrades
+          ? sortTrades([...current.trades, ...demoTrades])
+          : current.trades,
+        activePortfolioId: previousActive,
+      }));
+      applyActivePortfolio(previousActive);
+    };
+
+    let demoTradesPurged = false;
+    try {
+      // Las operaciones van primero: si no se pueden limpiar (o queda alguna),
+      // no se borran cuentas demo y el usuario ve el error.
+      const purge = await purgeAllDemoTrades(supabase);
+      if (purge.error) {
+        rollback();
+        return {
+          error: demoCleanupFailure(purge.error),
+          removedTrades: 0,
+          removedPortfolios: 0,
+        };
+      }
+      demoTradesPurged = true;
+
+      // Se borran por bandera y por nombre histórico, no solo por los IDs que
+      // haya cargados el cliente: así también desaparecen cuentas demo que no
+      // estuvieran en la foto local (p. ej. truncada por el límite de filas).
+      let removedPortfolios = 0;
+      const deleteDemoPortfolios = async (column: "es_demo" | "nombre", value: boolean | string) => {
+        const { data, error } = await supabase
+          .from("portfolios")
+          .delete()
+          .eq(column, value)
+          .select("id");
+        if (error) {
+          console.error("[racha] Error eliminando cuentas demo:", error.code, error.message);
+          return false;
+        }
+        removedPortfolios += data?.length ?? 0;
+        return true;
+      };
+      if (
+        !(await deleteDemoPortfolios("es_demo", true)) ||
+        !(await deleteDemoPortfolios("nombre", DEMO_PORTFOLIO_NAME))
+      ) {
+        rollback(false);
+        void refreshWorkspace();
+        return {
+          error: {
+            message: `Se eliminaron ${purge.removed} operaciones demo, pero no se pudieron eliminar todas las cuentas demo. Vuelve a intentarlo.`,
+          },
+          removedTrades: purge.removed,
+          removedPortfolios,
+        };
+      }
+
+      void refreshWorkspace();
+      return {
+        error: null,
+        removedTrades: purge.removed,
+        removedPortfolios,
+      };
+    } catch (caught) {
+      console.error("[racha] Error inesperado limpiando datos demo:", caught);
+      rollback(!demoTradesPurged);
+      if (demoTradesPurged) void refreshWorkspace();
+      return {
+        error: { message: "No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo." },
+        removedTrades: 0,
+        removedPortfolios: 0,
+      };
+    } finally {
+      pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
     }
   }, [applyActivePortfolio, refreshWorkspace]);
 
@@ -2037,6 +2259,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       updatePortfolio,
       deletePortfolio,
       createDemoPortfolio,
+      purgeDemoData,
     }),
     [
       state,
@@ -2061,6 +2284,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       updatePortfolio,
       deletePortfolio,
       createDemoPortfolio,
+      purgeDemoData,
     ],
   );
 

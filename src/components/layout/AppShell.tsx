@@ -2,6 +2,7 @@
 
 import {
   BookOpenText,
+  CalendarDays,
   ChartNoAxesCombined,
   LayoutDashboard,
   Settings,
@@ -27,10 +28,15 @@ type NavItem = {
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Panel", icon: LayoutDashboard },
   { href: "/bitacora", label: "Bitácora", icon: BookOpenText },
+  { href: "/calendario", label: "Calendario", icon: CalendarDays },
   { href: "/cuentas", label: "Cuentas", icon: WalletCards },
   { href: "/analitica", label: "Análisis", icon: ChartNoAxesCombined },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
 ];
+
+// En móvil la barra inferior mantiene 5 accesos para que los rótulos respiren.
+// Ajustes sigue siempre disponible desde el avatar de la cabecera.
+const MOBILE_NAV_ITEMS: NavItem[] = NAV_ITEMS.filter((item) => item.href !== "/ajustes");
 
 function isActivePath(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
@@ -216,7 +222,7 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
         className="mobile-nav fixed inset-x-0 bottom-0 z-40 border-t border-line lg:hidden"
       >
         <ul className="mx-auto grid max-w-xl grid-cols-5 px-1.5 pt-1.5 sm:px-6">
-          {NAV_ITEMS.map((item) => {
+          {MOBILE_NAV_ITEMS.map((item) => {
             const active = isActivePath(activePath, item.href);
             const Icon = item.icon;
 

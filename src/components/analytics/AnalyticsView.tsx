@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { DailyCapitalChart } from "@/components/analytics/DailyCapitalChart";
+import { MonthlyPerformanceChart } from "@/components/analytics/MonthlyPerformanceChart";
 import {
   cn,
   formatCurrency,
@@ -283,9 +284,10 @@ export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
             <span className="mr-1 font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-faint">
               Fecha operativa hoy
             </span>
-            {meta.operationalDates.map((row) => (
+            {meta.operationalDates.map((row, index) => (
               <span
-                key={row.assetId}
+                // El mismo activo puede repetirse en varios sistemas R:R.
+                key={`${row.assetId}-${row.simbolo}-${index}`}
                 title={`${row.simbolo}: desplazamiento ${row.desplazamientoDia} día(s) desde ${meta.bogotaToday}`}
                 className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.022] px-2.5 py-1 font-mono text-[10px] text-mist"
               >
@@ -816,6 +818,13 @@ function BreakdownsSection({ analytics }: { analytics: TradingAnalytics }) {
         <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-mist">
           El mismo diario, mirado por día de la semana, por semana de lunes a domingo y por mes.
         </p>
+      </div>
+
+      <div className="mt-4">
+        <MonthlyPerformanceChart
+          buckets={breakdowns.byMonth}
+          currency={analytics.meta.currency}
+        />
       </div>
 
       <div className="mt-4 grid items-start gap-4 xl:grid-cols-2 xl:gap-5">

@@ -36,7 +36,11 @@ import {
   formatRRValue,
   systemNameForRR,
 } from "@/lib/format";
-import { sortSystemAssets, sortSystems } from "@/lib/portfolio/selection";
+import {
+  selectLogbookTrades,
+  sortSystemAssets,
+  sortSystems,
+} from "@/lib/portfolio/selection";
 import type { System, SystemAsset } from "@/types/trading";
 
 type LogbookModal =
@@ -988,6 +992,9 @@ export function LogbookView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [togglingSystem, setTogglingSystem] = useState<string | null>(null);
+  // La Bitácora abre limpia: solo operaciones reales. Los datos demo (es_demo)
+  // quedan detrás de un interruptor explícito para no mezclarse con las métricas.
+  const [showDemo, setShowDemo] = useState(false);
 
   const sortedSystems = useMemo(() => sortSystems(systems), [systems]);
   const selectedSystem =
@@ -1002,18 +1009,30 @@ export function LogbookView() {
     [selectedSystem, systemAssets],
   );
 
+  const visibleTrades = useMemo(() => selectLogbookTrades(trades, showDemo), [trades, showDemo]);
+  const demoCount = useMemo(() => trades.filter((trade) => trade.es_demo).length, [trades]);
+
   const selectedTrades = useMemo(
     () =>
       selectedSystem
-        ? trades
+        ? visibleTrades
             .filter((trade) => trade.system_id === selectedSystem.id)
             .sort(
               (a, b) =>
                 b.fecha_operativa.localeCompare(a.fecha_operativa) ||
                 b.created_at.localeCompare(a.created_at) ||
                 b.id.localeCompare(a.id),
-            )
+          )
         : [],
+    [selectedSystem, visibleTrades],
+  );
+  const hiddenDemoInSystem = useMemo(
+    () =>
+      selectedSystem
+        ? trades.filter(
+            (trade) => trade.es_demo && trade.system_id === selectedSystem.id,
+          ).length
+        : 0,
     [selectedSystem, trades],
   );
 
@@ -1096,7 +1115,7 @@ export function LogbookView() {
             Tu bitácora, <span className="text-mint">una sola vez.</span>
           </>
         }
-        description="Registra cada operación real por Sistema (R:R) y Activo. Las cuentas y portafolios se alimentan automáticamente de aquí según los pares que les asignes, sin duplicar nada."
+        description="Registra cada operación real por Sistema (R:R) y Activo. Las cuentas y portafolios se alimentan automáticamente de aquí según los pares que les asignes, sin duplicar nada. Por defecto solo se muestran las operaciones reales."
         action={
           <QuickTradeButton systemId={effectiveSelectedId} label="Registrar trade" />
         }
@@ -1167,7 +1186,7 @@ export function LogbookView() {
             {sortedSystems.map((system) => {
               const selected = system.id === effectiveSelectedId;
               const assetCount = systemAssets.filter((item) => item.system_id === system.id).length;
-              const tradeCount = trades.filter((trade) => trade.system_id === system.id).length;
+              const tradeCount = visibleTrades.filter((trade) => trade.system_id === system.id).length;
               return (
                 <button
                   key={system.id}
@@ -1438,6 +1457,45 @@ export function LogbookView() {
                   Se registran una vez aquí. Editar o eliminar una fila recalcula todas las cuentas
                   que lean su par Activo + Sistema R:R.
                 </p>
+                <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <div
+                    role="group"
+                    aria-label="Operaciones visibles en la Bitácora"
+                    className="inline-flex rounded-xl border border-line bg-[#080d0a] p-1"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={!showDemo}
+                      onClick={() => setShowDemo(false)}
+                      className={cn(
+                        "inline-flex min-h-8 items-center rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.05em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                        !showDemo ? "bg-mint/[0.12] text-mint" : "text-dim hover:text-ink",
+                      )}
+                    >
+                      Solo reales
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showDemo}
+                      onClick={() => setShowDemo(true)}
+                      className={cn(
+                        "inline-flex min-h-8 items-center rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.05em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                        showDemo ? "bg-sky/[0.12] text-sky" : "text-dim hover:text-ink",
+                      )}
+                    >
+                      Incluir demo{demoCount > 0 ? ` (${demoCount})` : ""}
+                    </button>
+                  </div>
+                  <p className="text-[10.5px] leading-relaxed text-dim">
+                    {showDemo
+                      ? demoCount > 0
+                        ? `Mostrando ${demoCount} ${demoCount === 1 ? "operación demo" : "operaciones demo"} marcadas «Demo», además de las reales.`
+                        : "Aún no hay operaciones demo para mostrar."
+                      : demoCount > 0
+                        ? `${demoCount} ${demoCount === 1 ? "operación demo oculta" : "operaciones demo ocultas"}. Activa «Incluir demo» para verlas.`
+                        : "Solo verás tus operaciones reales."}
+                  </p>
+                </div>
               </div>
               <QuickTradeButton
                 systemId={selectedSystem.id}
@@ -1454,10 +1512,19 @@ export function LogbookView() {
                 <h3 className="mt-4 text-[16px] font-semibold tracking-[-0.02em] text-ink">
                   Sin operaciones en {selectedSystem.nombre}
                 </h3>
-                <p className="mt-2 max-w-[360px] text-[12.5px] leading-[1.72] text-mist">
-                  La Bitácora Maestra arranca vacía. Usa «Registrar operación» para anotar tu
-                  primera operación real con este R:R.
-                </p>
+                {!showDemo && hiddenDemoInSystem > 0 ? (
+                  <p className="mt-2 max-w-[360px] text-[12.5px] leading-[1.72] text-mist">
+                    Hay {hiddenDemoInSystem}{" "}
+                    {hiddenDemoInSystem === 1 ? "operación demo oculta" : "operaciones demo ocultas"}{" "}
+                    en este sistema. Activa «Incluir demo» para verlas; por defecto la Bitácora
+                    solo muestra tus operaciones reales.
+                  </p>
+                ) : (
+                  <p className="mt-2 max-w-[360px] text-[12.5px] leading-[1.72] text-mist">
+                    La Bitácora Maestra arranca vacía. Usa «Registrar operación» para anotar tu
+                    primera operación real con este R:R.
+                  </p>
+                )}
                 {selectedAssets.length === 0 ? (
                   <p className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-gold/80">
                     <TriangleAlert className="size-3.5" aria-hidden="true" />
@@ -1550,7 +1617,9 @@ export function LogbookView() {
                   <span>
                     {selectedTrades.length > latestTrades.length
                       ? `Mostrando las últimas ${latestTrades.length} de ${selectedTrades.length} operaciones.`
-                      : "Todas las operaciones de este sistema."}
+                      : showDemo
+                        ? "Todas las operaciones visibles de este sistema (reales y demo)."
+                        : "Todas las operaciones reales visibles de este sistema."}
                   </span>
                   <Link
                     href="/historial"

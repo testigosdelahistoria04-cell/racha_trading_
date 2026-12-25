@@ -1,4 +1,4 @@
-import type { System, SystemAsset } from "../../types/trading";
+import type { Portfolio, System, SystemAsset } from "../../types/trading";
 import {
   addDaysToIsoDate,
   getBogotaDateTime,
@@ -23,6 +23,17 @@ export const DEMO_SYSTEM_TARGETS = [0.5, 0.75] as const;
 export const DEMO_BUSINESS_DAYS = 30;
 export const DEMO_TRADE_COUNT_PER_SYSTEM = 60;
 export const DEMO_TRADE_COUNT = DEMO_TRADE_COUNT_PER_SYSTEM * DEMO_SYSTEM_TARGETS.length;
+
+/**
+ * Una cuenta es demo si lleva la bandera `es_demo` o si conserva el nombre
+ * histórico. El nombre cubre cuentas demo creadas antes de que existiera la
+ * bandera (sus operaciones ya se marcan con `trades.es_demo`).
+ */
+export function isDemoPortfolio(
+  portfolio: Pick<Portfolio, "es_demo" | "nombre">,
+): boolean {
+  return Boolean(portfolio.es_demo) || portfolio.nombre === DEMO_PORTFOLIO_NAME;
+}
 
 /**
  * 30 días hábiles con dos operaciones cada uno por sistema. El patrón produce

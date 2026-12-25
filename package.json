@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/tradingAnalytics.test.mjs tests/csvExport.test.mjs tests/demoPortfolio.test.mjs tests/portfolioSelection.test.mjs",
+    "test": "tsx --test tests/tradingAnalytics.test.mjs tests/csvExport.test.mjs tests/demoPortfolio.test.mjs tests/portfolioSelection.test.mjs tests/calendar.test.mjs tests/monthlyPerformance.test.mjs",
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {

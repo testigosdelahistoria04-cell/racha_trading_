@@ -459,6 +459,8 @@ export type PerformanceBucket = {
   losses: number;
   breakEven: number;
   totalR: number;
+  /** PnL neto en la moneda de la cuenta (suma de los cierres diarios del periodo). */
+  totalUsd: number;
   grossProfitR: number;
   grossLossR: number;
   /** R medio por operación. */
@@ -587,6 +589,7 @@ type DayStats = {
   grossProfitR: number;
   grossLossR: number;
   totalR: number;
+  pnlUsd: number;
 };
 
 function finiteNumber(value: unknown, fallback = 0): number {
@@ -786,6 +789,7 @@ function computeDailyAnalytics(
       grossProfitR,
       grossLossR,
       totalR: dailyR,
+      pnlUsd: dailyPnlUsd,
     });
   }
 
@@ -1141,6 +1145,7 @@ function buildBucket(
   let losses = 0;
   let breakEven = 0;
   let totalR = 0;
+  let totalUsd = 0;
   let grossProfitR = 0;
   let grossLossR = 0;
   let positiveDays = 0;
@@ -1158,6 +1163,7 @@ function buildBucket(
     losses += day.losses;
     breakEven += day.breakEven;
     totalR += day.totalR;
+    totalUsd += day.pnlUsd;
     grossProfitR += day.grossProfitR;
     grossLossR += day.grossLossR;
 
@@ -1181,6 +1187,7 @@ function buildBucket(
     losses,
     breakEven,
     totalR,
+    totalUsd,
     grossProfitR,
     grossLossR,
     expectancyR: trades > 0 ? totalR / trades : null,

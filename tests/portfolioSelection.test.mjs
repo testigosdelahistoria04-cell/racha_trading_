@@ -5,6 +5,7 @@ import {
   assignedPairKeysForPortfolio,
   buildSimulationAssetsForRules,
   pairKey,
+  selectLogbookTrades,
   selectPortfolioTrades,
 } from "../src/lib/portfolio/selection.ts";
 import { calculateTradingAnalytics } from "../src/lib/tradingAnalytics.ts";
@@ -131,6 +132,19 @@ test("Selección: un sistema pausado queda fuera y una cuenta demo no lee trades
     selectPortfolioTrades({ trades, rules, systems, portfolio: cuentaMixta }).some((item) => item.es_demo),
     false,
   );
+});
+
+test("Bitácora: por defecto solo muestra operaciones reales; el interruptor incluye demo", () => {
+  const realOnly = selectLogbookTrades(trades);
+  assert.deepEqual(realOnly.map((item) => item.id), ["01", "02", "03", "04", "05"]);
+  assert.equal(realOnly.every((item) => !item.es_demo), true);
+  assert.equal(realOnly.length, trades.length - 1);
+
+  const withDemo = selectLogbookTrades(trades, true);
+  assert.deepEqual(withDemo.map((item) => item.id), trades.map((item) => item.id));
+  assert.equal(withDemo.some((item) => item.es_demo), true);
+  // No muta la lista original.
+  assert.equal(trades.length, 6);
 });
 
 test("Motor: simula solo el par activo y no mezcla el mismo activo de otro R:R", () => {

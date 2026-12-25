@@ -38,6 +38,7 @@ Una operación de `XAUUSD` en `Sistema 1:0.75` es un par distinto de `XAUUSD` en
   - Activar/pausar un sistema completo: un sistema pausado no alimenta cuentas ni acepta nuevas operaciones, pero conserva su histórico.
   - Gestión de activos **por sistema**: añadir del catálogo, crear un símbolo nuevo, editar desplazamiento de jornada (mismo día / día siguiente) y orden intradía, o quitar el activo del sistema. Quitar un activo del sistema no borra las operaciones históricas.
   - Registro maestro del sistema seleccionado, con resumen (operaciones, R acumulado, acierto), últimas operaciones, badge `Demo`, editar y eliminar.
+  - **Por defecto solo muestra operaciones reales** (`es_demo = false`). El interruptor explícito **«Incluir demo»** enseña también las operaciones de prueba, con su conteo, sin mezclarlas con las métricas reales.
 - **Registro global «+ Registrar trade»**
   - Destino único: la Bitácora Maestra. No pide una cuenta.
   - Se elige **Sistema** (1:0.5 / 1:0.75 / los que crees) y **Activo** de los configurados en ese sistema.
@@ -51,9 +52,10 @@ Una operación de `XAUUSD` en `Sistema 1:0.75` es un par distinto de `XAUUSD` en
   - Tarjetas con los pares asignados y su estado; badge `Demo` para la cuenta demo.
   - **Crear cuenta demo**: genera **120 operaciones demo** (60 por sistema base: 1:0.5 y 1:0.75; 4 por día hábil en 30 días) en la Bitácora Maestra y una cuenta demo que combina los 4 activos de ambos sistemas. Los datos demo quedan aislados por `es_demo`.
 - **`/` — Panel**: selector de cuenta, chips del simulador por par Activo + Sistema R:R, KPIs, curva, salud de prop firm, ADN de la cuenta, pares de la cuenta y últimas operaciones.
-- **`/analitica` — Análisis**: el mismo filtro por pares y chips en vivo alimentan salud, edge, curva diaria R/$, Sharpe/Sortino, desgloses, rachas y análisis de día siguiente.
+- **`/analitica` — Análisis**: el mismo filtro por pares y chips en vivo alimentan salud, edge, curva diaria R/$, Sharpe/Sortino, desgloses, rachas y análisis de día siguiente. Incluye un **gráfico de barras mensual con Recharts** (esmeralda para meses ≥ 0R, coral para meses < 0R) con tooltip de mes, R, $ y total de operaciones.
+- **`/calendario` — Calendario mensual**: cuadrícula de lunes a domingo con navegación entre meses, selector de cuenta activa y resumen del mes (Total R, Total $, días verdes vs. rojos y % de días ganadores). Cada día con operaciones se colorea según su resultado (verde, rojo o ámbar para 0R) y muestra R, $ y número de operaciones; al pulsar un día se despliega el listado exacto con activo, sistema R:R, resultado y notas. En móvil la barra inferior conserva 5 accesos (Ajustes sigue en el avatar de la cabecera).
 - **`/historial` — Historial de la cuenta activa**: operaciones de la Bitácora que coinciden con sus pares activos, con sistema R:R visible, editar y eliminar.
-- **`/ajustes` — Respaldo CSV**: exporta las operaciones que alimentan la cuenta activa o todas las cuentas (cada cuenta filtrada por sus reglas). El CSV se genera en el navegador.
+- **`/ajustes` — Respaldo CSV y limpieza demo**: exporta las operaciones que alimentan la cuenta activa o todas las cuentas (cada cuenta filtrada por sus reglas). El CSV se genera en el navegador. Incluye el botón de emergencia **«Limpiar datos demo residuales»**, que borra en Supabase todas las operaciones `es_demo = true` y las cuentas demo, incluso si ya no existe su cuenta.
 - **`/activos`** redirige a `/bitacora`: el catálogo de símbolos y su configuración operativa se gestionan ahora por Sistema R:R.
 - PWA instalable, autenticación Supabase, RLS estricta por usuario, estados vacíos honestos y navegación 100% cliente con estado en memoria y mutaciones optimistas.
 
@@ -98,6 +100,8 @@ La migración:
 6. Comprueba que **ningún trade quedó sin sistema**; solo entonces pone `system_id NOT NULL`, añade la FK, elimina `trades.portfolio_id` y crea las nuevas políticas de `trades`.
 7. **No borra tablas ni operaciones**: `portfolio_assets` se conserva marcada como `LEGACY` (la app ya no la usa) y también se conservan las columnas antiguas de `assets` como evidencia (la app ya no las lee; `rr_objetivo` pierde el `NOT NULL` para permitir símbolos nuevos).
 
+Después de migrar puedes ejecutar, si quieres, el parche opcional [`supabase/patch_demo_cleanup.sql`](supabase/patch_demo_cleanup.sql): añade un trigger que borra las operaciones `es_demo = true` del usuario en la misma transacción en que se elimina su cuenta demo (red de seguridad a nivel de base de datos; la app ya limpia y verifica por sí sola).
+
 Limitación honesta: el modelo anterior guardaba el R:R en el activo, no en un sistema separado. Si un mismo usuario tenía dos sistemas con el mismo R:R, el histórico se asigna al sistema único con ese R:R que crea la migración; no se pierde ninguna operación.
 
 ### Migración verificada
@@ -131,7 +135,7 @@ La app no tiene pantalla de registro público: el acceso es solo para usuarios d
 Archivo principal: [`src/lib/tradingAnalytics.ts`](src/lib/tradingAnalytics.ts). Funciones puras, deterministas, sin dependencias del navegador.
 
 - **Universo**: solo operaciones cuyo par `(system_id, asset_id)` esté en `assets` (pares activos de la cuenta). `meta.excludedInactiveAssetTrades` informa las excluidas por pares pausados o sistemas inactivos.
-- **Misma clave en todo el producto**: [`src/lib/portfolio/selection.ts`](src/lib/portfolio/selection.ts) contiene los selectores puros `selectPortfolioTrades`, `buildSimulationAssetsForRules`, `activePairKeysForPortfolio` y `assignedPairKeysForPortfolio`. Panel, Análisis, Historial, CSV y WorkspaceProvider usan estas funciones; no hay filtros duplicados con criterios distintos.
+- **Misma clave en todo el producto**: [`src/lib/portfolio/selection.ts`](src/lib/portfolio/selection.ts) contiene los selectores puros `selectPortfolioTrades`, `selectLogbookTrades`, `buildSimulationAssetsForRules`, `activePairKeysForPortfolio` y `assignedPairKeysForPortfolio`. Panel, Análisis, Calendario, Bitácora, Historial, CSV y WorkspaceProvider usan estas funciones; no hay filtros duplicados con criterios distintos.
 - **Simulador en vivo**: `portfolio_rules.incluido_en_simulacion` se actualiza de forma optimista desde los chips de Panel y Análisis. Cada chip es un par Activo + Sistema R:R (p. ej. `XAUUSD 1:0,75`), no un activo suelto.
 - **WorkspaceProvider** ([`src/components/providers/WorkspaceProvider.tsx`](src/components/providers/WorkspaceProvider.tsx)) carga en paralelo `portfolios`, `assets`, `systems`, `system_assets`, `portfolio_rules` y `trades` de la Bitácora. Deriva `portfolioTrades` (pares activos) y `assignedPortfolioTrades` (incluye pausados para informar exclusiones), todo con aislamiento `es_demo`.
 - **Dinero y salud**: 1R = equity × riesgo si hay interés compuesto; si no, capital base × riesgo. Curva diaria en R y $, drawdown diario/total estático o trailing, Sharpe/Sortino anualizados con √252, percentiles y salud a la fecha de hoy en `America/Bogota`.
@@ -148,7 +152,9 @@ Archivo principal: [`src/lib/tradingAnalytics.ts`](src/lib/tradingAnalytics.ts).
 - la cuenta demo incluye los 8 pares de ambos sistemas;
 - `trades.es_demo = true` y `portfolios.es_demo = true`: **ninguna cuenta real ve estos datos**, y la cuenta demo no ve operaciones reales;
 - si falla cualquier paso se limpian las operaciones demo y la cuenta temporal;
-- al eliminar la cuenta demo se eliminan sus operaciones demo (nunca las reales); una demo nueva limpia restos demo huérfanos antes de empezar.
+- al eliminar la cuenta demo se eliminan **todas** las operaciones `es_demo = true` de Supabase (nunca las reales) y se comprueba que quedan en cero antes de borrar la cuenta; si la limpieza falla, la cuenta no se borra y el error se muestra en pantalla. La demo se reconoce por la bandera `es_demo` o por su nombre histórico;
+- **«Limpiar datos demo residuales»** en `/ajustes` es la vía de emergencia: borra las operaciones `es_demo = true` y las cuentas demo que hayan quedado huérfanas, sin tocar nada real;
+- una demo nueva limpia restos demo huérfanos antes de empezar.
 
 El generador puro y sus pruebas están en [`src/lib/demo/demoPortfolio.ts`](src/lib/demo/demoPortfolio.ts) y [`tests/demoPortfolio.test.mjs`](tests/demoPortfolio.test.mjs).
 
@@ -159,16 +165,22 @@ El generador puro y sus pruebas están en [`src/lib/demo/demoPortfolio.ts`](src/
 ```text
 schema_supabase.sql                         # Esquema nuevo completo (instalación nueva)
 supabase/migration_bitacora_maestra.sql    # Migración segura desde el esquema anterior
+supabase/patch_demo_cleanup.sql            # Parche opcional: trigger de limpieza demo atómica
 src/
   types/trading.ts                          # Portfolio, System, SystemAsset, PortfolioRule, Trade
   lib/
     portfolio/selection.ts                  # Selectores por par (system_id, asset_id) + aislamiento demo
     tradingAnalytics.ts                     # Motor estadístico (clave compuesta sistema + activo)
+    calendar.ts                             # Cuadrícula mensual, navegación y resumen puro del calendario
     demo/demoPortfolio.ts                   # Generador demo de ambos sistemas
     data/workspace.ts                       # Lecturas server-side equivalentes (RLS)
   components/
     providers/WorkspaceProvider.tsx         # Estado cliente + mutaciones optimistas + derivaciones por cuenta
     bitacora/LogbookView.tsx                # Sistemas, activos por sistema, registro maestro
+    calendar/CalendarPageView.tsx           # Página /calendario: cabecera + selector de cuenta
+    calendar/CalendarView.tsx               # Cuadrícula mensual, resumen y detalle del día
+    analytics/MonthlyPerformanceChart.tsx   # Barras Recharts de rendimiento mensual (R/$/ops)
+    settings/DemoDataCard.tsx               # Botón de emergencia «Limpiar datos demo residuales»
     portfolios/PortfoliosManager.tsx        # Cuentas + matriz de pares por sistema + demo
     simulation/SimulationAssetChips.tsx     # Chips de simulación por par
     trades/TradeFormDialog.tsx              # Alta/edición directa en la Bitácora Maestra
@@ -176,6 +188,7 @@ src/
   app/(app)/
     page.tsx                                # Panel
     bitacora/page.tsx                       # Bitácora
+    calendario/page.tsx                     # Calendario
     cuentas/page.tsx                        # Cuentas
     analitica/page.tsx                      # Análisis
     historial/page.tsx                      # Historial
@@ -185,6 +198,8 @@ tests/
   tradingAnalytics.test.mjs                 # Motor estadístico (compatibilidad + regresiones)
   portfolioSelection.test.mjs               # Pares, pausas, demo y mismo activo con dos R:R
   demoPortfolio.test.mjs                    # 120 trades demo en ambos sistemas
+  calendar.test.mjs                         # Cuadrícula lunes-domingo, navegación y resumen mensual
+  monthlyPerformance.test.mjs               # PnL mensual en $ y reconciliación con el motor
   csvExport.test.mjs                        # CSV (BOM, separador, fórmulas)
 ```
 
@@ -193,7 +208,7 @@ tests/
 ## Scripts y verificación
 
 ```bash
-npm test          # 41 pruebas: motor, CSV, demo de ambos sistemas, selección por par
+npm test          # 52 pruebas: motor, CSV, demo, selección por par, calendario y PnL mensual
 npm run typecheck # tsc --noEmit
 npm run build     # build de producción Next.js 16
 npm run dev       # desarrollo
@@ -203,9 +218,9 @@ npm run icons     # regenerar iconos PWA
 
 Estado verificado de esta evolución:
 
-- `npm test` ✅ **41/41** (incluye pruebas nuevas de aislamiento por par, pausas, sistema inactivo y datos demo).
+- `npm test` ✅ **52/52** (incluye pruebas nuevas de cuadrícula lunes-domingo, resumen mensual R/$, días verdes-rojos-planos y PnL mensual en $).
 - `npm run typecheck` ✅
-- `npm run build` ✅ (rutas privadas estáticas `/`, `/bitacora`, `/cuentas`, `/analitica`, `/historial`, `/ajustes`, `/activos`; `/login` se sirve dinámicamente).
+- `npm run build` ✅ (rutas privadas estáticas `/`, `/bitacora`, `/calendario`, `/cuentas`, `/analitica`, `/historial`, `/ajustes`, `/activos`; `/login` se sirve dinámicamente).
 - SQL ✅ en PostgreSQL efímero: esquema nuevo + re-ejecución + bootstrap + RLS + migración de una base antigua con datos (ver arriba).
 
 > Las capturas de `docs/screenshots` pertenecen a fases anteriores de la interfaz y se conservan como histórico; la vista vigente es la descrita en este README.
