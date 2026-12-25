@@ -4,6 +4,7 @@ import {
   BookOpenText,
   CalendarDays,
   ChartNoAxesCombined,
+  FileChartColumnIncreasing,
   LayoutDashboard,
   Settings,
   ShieldCheck,
@@ -15,6 +16,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { BrandLockup } from "@/components/brand/Brand";
+import { MobileNavMenu } from "@/components/layout/MobileNavMenu";
 import { UserAvatar } from "@/components/layout/UserAvatar";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { QuickTradeButton, QuickTradeFab } from "@/components/trades/QuickTradeControls";
@@ -32,12 +34,16 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/calendario", label: "Calendario", icon: CalendarDays },
   { href: "/cuentas", label: "Cuentas", icon: WalletCards },
   { href: "/analitica", label: "Análisis", icon: ChartNoAxesCombined },
+  { href: "/informes", label: "Informes", icon: FileChartColumnIncreasing },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
 ];
 
-// En móvil la barra inferior mantiene 5 accesos para que los rótulos respiren.
-// Ajustes vive en la cabecera, junto al selector de tema Día / Noche.
-const MOBILE_NAV_ITEMS: NavItem[] = NAV_ITEMS.filter((item) => item.href !== "/ajustes");
+// En móvil la barra inferior conserva sus 5 accesos históricos para que los
+// rótulos respiren. Informes y Ajustes viven en la cabecera: Ajustes con su
+// botón directo y todas las secciones dentro del menú desplegable.
+const MOBILE_NAV_ITEMS: NavItem[] = NAV_ITEMS.filter(
+  (item) => item.href !== "/ajustes" && item.href !== "/informes",
+);
 
 function isActivePath(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
@@ -202,9 +208,11 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
               prefetch={true}
               onClick={(event) => markPendingNavigation(event, "/ajustes")}
               aria-current={settingsActive ? "page" : undefined}
+              aria-label="Ajustes"
               title="Ajustes"
               className={cn(
                 "mobile-settings-link inline-flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-3",
+                "max-[359px]:w-11 max-[359px]:px-0",
                 "text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
                 "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint focus-visible:ring-offset-2 focus-visible:ring-offset-void",
                 settingsActive
@@ -217,8 +225,15 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
                 strokeWidth={settingsActive ? 2.1 : 1.8}
                 aria-hidden="true"
               />
-              <span>Ajustes</span>
+              <span className="max-[359px]:hidden">Ajustes</span>
             </Link>
+            <MobileNavMenu
+              items={NAV_ITEMS}
+              activePath={activePath}
+              onNavigate={(href) => {
+                if (href !== pathname) setPendingHref(href);
+              }}
+            />
           </div>
         </div>
       </header>

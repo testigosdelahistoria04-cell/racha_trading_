@@ -60,6 +60,7 @@ Una operación de `XAUUSD` en `Sistema 1:0.75` es distinta de `XAUUSD` en `Siste
 - **`/` — Panel**: selector de cuenta, chips del simulador por Activo + Sesión + Sistema R:R (ej. `JP225 · Noche (Asia)` y `JP225 · Día (Europa/NY)`), KPIs, curva, salud de prop firm, ADN de la cuenta, tarjeta de sesiones de la cuenta y últimas operaciones.
 - **`/analitica` — Análisis**: los chips en vivo encienden o apagan cada sesión por separado y alimentan salud, edge, curva diaria R/$, Sharpe/Sortino, desgloses, rachas, análisis de día siguiente y Montecarlo. Incluye **desglose por activo y sesión** y un bloque comparativo **Sesión / Horario** (R neto, ops, días, acierto, expectativa, profit factor y mejor/peor R, agrupado por etiqueta + `desplazamiento_dia`), además del **gráfico de barras mensual con Recharts**.
 - **`/calendario` — Calendario mensual**: cuadrícula de lunes a domingo con navegación entre meses, selector de cuenta activa y resumen del mes (Total R, Total $, días verdes vs. rojos y % de días ganadores). Cada día con operaciones se colorea según su resultado (verde, rojo o ámbar para 0R) y muestra R, $ y número de operaciones; al pulsar un día se despliega el listado exacto con activo, sistema R:R, resultado y notas. En móvil la barra inferior conserva 5 accesos y Ajustes está siempre visible como botón con engranaje junto al selector de tema de la cabecera.
+- **`/informes` — Informes visuales**: infografías de rendimiento diario, semanal (lunes a domingo) y mensual con navegación por período, botón «Actual / Último con datos», vista previa en R, en dinero o en ambos, y desglose por operación (diario) o por activo + sesión (semanal/mensual). Se calculan en el navegador con las operaciones y los ajustes de riesgo en vivo de la cuenta activa, sin cambios de esquema, y se descargan como PNG nativo a 2×/3× con nombre descriptivo. En móvil, Informes y el resto de secciones están en el menú desplegable de la cabecera.
 - **`/historial` — Historial de la cuenta activa**: operaciones de la Bitácora que coinciden con sus sesiones activas, con sistema R:R y sesión visibles, editar y eliminar.
 - **`/ajustes` — Respaldo CSV y limpieza demo**: exporta las operaciones que alimentan la cuenta activa o todas las cuentas (cada cuenta filtrada por sus reglas). El CSV se genera en el navegador. Incluye el botón de emergencia **«Limpiar datos demo residuales»**, que borra en Supabase todas las operaciones `es_demo = true` y las cuentas demo, incluso si ya no existe su cuenta.
 - **`/activos`** redirige a `/bitacora`: el catálogo de símbolos y su configuración operativa se gestionan ahora por Sistema R:R.
@@ -217,6 +218,9 @@ src/
     simulation/LiveRiskControl.tsx          # Control de riesgo % + interés compuesto + guardar en cuenta
     simulation/SimulationMoneyKpis.tsx      # KPIs en dinero de la simulación en vivo
     trades/TradeFormDialog.tsx              # Alta/edición directa en la Bitácora Maestra
+    reports/ReportsPageView.tsx             # Selector de período, moneda y cuenta para /informes
+    reports/ReportInfographicCanvas.tsx     # Vista previa nativa y descarga PNG 2×/3×
+    layout/MobileNavMenu.tsx                # Menú móvil de cabecera con todas las secciones
     dashboard/, analytics/, history/, settings/, layout/, ui/
   app/(app)/
     page.tsx                                # Panel
@@ -224,6 +228,7 @@ src/
     calendario/page.tsx                     # Calendario
     cuentas/page.tsx                        # Cuentas
     analitica/page.tsx                      # Análisis
+    informes/page.tsx                       # Informes visuales
     historial/page.tsx                      # Historial
     ajustes/page.tsx                        # Ajustes
     activos/page.tsx                        # Redirección a /bitacora
@@ -237,6 +242,7 @@ tests/
   csvExport.test.mjs                        # CSV (BOM, separador, fórmulas)
   multiSession.test.mjs                     # Noche/Día, fechas Bogotá, filtros, simulador y desgloses
   multiSessionMigration.test.mjs            # Garantías estáticas de esquema y migración SQL
+  performanceReport.test.mjs                # Períodos, agrupaciones, R/USD, formato y nombres PNG
 ```
 
 ---

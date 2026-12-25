@@ -1,0 +1,400 @@
+"use client";
+
+import {
+  CalendarClock,
+  CalendarDays,
+  CalendarRange,
+  ChevronLeft,
+  ChevronRight,
+  FileChartColumnIncreasing,
+  WalletCards,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { useMemo, useState, type KeyboardEvent } from "react";
+import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
+import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { ReportInfographicCanvas } from "@/components/reports/ReportInfographicCanvas";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { cn, formatPercent } from "@/lib/format";
+import {
+  buildPerformanceReport,
+  hasTradesInReportPeriod,
+  latestReportAnchor,
+  normalizeReportAnchor,
+  reportCurrencySymbol,
+  reportPeriodLabel,
+  reportPeriodRange,
+  resolveCurrentOrLatestReportAnchor,
+  shiftReportAnchor,
+  type PerformanceReportDisplayMode,
+  type PerformanceReportPeriod,
+} from "@/lib/performanceReport";
+import { getBogotaDateTime } from "@/lib/tradingAnalytics";
+
+type PeriodTab = {
+  id: PerformanceReportPeriod;
+  label: string;
+  icon: LucideIcon;
+};
+
+const PERIOD_TABS: PeriodTab[] = [
+  { id: "daily", label: "Diario", icon: CalendarClock },
+  { id: "weekly", label: "Semanal", icon: CalendarRange },
+  { id: "monthly", label: "Mensual", icon: CalendarDays },
+];
+
+const DISPLAY_MODES: Array<{
+  id: PerformanceReportDisplayMode;
+  label: string;
+  title: string;
+}> = [
+  { id: "R", label: "R", title: "Mostrar los resultados principales en múltiplos de R" },
+  { id: "USD", label: "USD ($)", title: "Mostrar los resultados principales en dinero" },
+  { id: "BOTH", label: "Ambos", title: "Mostrar los resultados principales en R y en dinero" },
+];
+
+export function ReportsPageView() {
+  const {
+    portfolios,
+    activePortfolio,
+    simulationPortfolio,
+    portfolioTrades,
+  } = useWorkspace();
+
+  const [period, setPeriod] = useState<PerformanceReportPeriod>("daily");
+  const [anchorDate, setAnchorDate] = useState<string>(() => getBogotaDateTime().date);
+  const [displayMode, setDisplayMode] = useState<PerformanceReportDisplayMode>("R");
+
+  const today = getBogotaDateTime().date;
+  const reportingPortfolio = simulationPortfolio ?? activePortfolio;
+  const report = useMemo(() => {
+    if (!reportingPortfolio) return null;
+    return buildPerformanceReport({
+      trades: portfolioTrades,
+      portfolio: reportingPortfolio,
+      period,
+      anchorDate,
+      now: new Date(),
+    });
+  }, [anchorDate, period, portfolioTrades, reportingPortfolio]);
+
+  const normalizedAnchor = normalizeReportAnchor(period, anchorDate);
+  const currentAnchor = normalizeReportAnchor(period, today);
+  const hasCurrentData = hasTradesInReportPeriod(portfolioTrades, period, currentAnchor);
+  const latestDataAnchor = latestReportAnchor(portfolioTrades, period);
+  const middleAnchor = resolveCurrentOrLatestReportAnchor(period, portfolioTrades);
+  const middleLabel = hasCurrentData || latestDataAnchor === null ? "Actual" : "Último con datos";
+  const canGoNext = shiftReportAnchor(period, anchorDate, 1) <= currentAnchor;
+  const isOnMiddleAnchor = normalizedAnchor === middleAnchor;
+
+  const range = reportPeriodRange(period, anchorDate);
+  const dateInputValue =
+    period === "daily"
+      ? normalizedAnchor
+      : period === "weekly"
+        ? range.startDate
+        : range.startDate.slice(0, 7);
+  const dateInputMax = period === "monthly" ? today.slice(0, 7) : today;
+  const dateInputLabel =
+    period === "daily"
+      ? "Fecha del informe"
+      : period === "weekly"
+        ? "Semana (lunes a domingo)"
+        : "Mes del informe";
+
+  function selectPeriod(nextPeriod: PerformanceReportPeriod) {
+    setPeriod(nextPeriod);
+    setAnchorDate((current) => normalizeReportAnchor(nextPeriod, current));
+  }
+
+  function handleTabKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ): void {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % PERIOD_TABS.length;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + PERIOD_TABS.length) % PERIOD_TABS.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = PERIOD_TABS.length - 1;
+    if (nextIndex === null) return;
+
+    event.preventDefault();
+    const next = PERIOD_TABS[nextIndex];
+    selectPeriod(next.id);
+    const tabList = event.currentTarget.parentElement;
+    window.requestAnimationFrame(() => {
+      tabList?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus();
+    });
+  }
+
+  function handleDateChange(value: string) {
+    if (!/^\d{4}-\d{2}(-\d{2})?$/.test(value)) return;
+    const candidate = period === "monthly" ? `${value}-01` : value;
+    if (candidate > today) return;
+    setAnchorDate(normalizeReportAnchor(period, candidate));
+  }
+
+  const dateField =
+    period === "monthly" ? (
+      <input
+        id="report-date"
+        type="month"
+        value={dateInputValue}
+        max={dateInputMax}
+        onChange={(event) => handleDateChange(event.target.value)}
+        className="field min-h-[3rem] px-3.5 font-semibold"
+      />
+    ) : (
+      <input
+        id="report-date"
+        type="date"
+        value={dateInputValue}
+        max={dateInputMax}
+        onChange={(event) => handleDateChange(event.target.value)}
+        className="field min-h-[3rem] px-3.5 font-semibold"
+      />
+    );
+
+  return (
+    <div className="pb-1">
+      <PageHeader
+        eyebrow="Informes visuales"
+        title={
+          <>
+            Tu rendimiento, <span className="text-mint">listo para compartir.</span>
+          </>
+        }
+        description="Convierte el período que elijas en una infografía nítida de Racha: resultado neto, KPIs, desglose y balance, lista para consultar en pantalla o descargar en PNG de alta resolución. Se calcula en vivo con los datos ya cargados de tu cuenta activa, sin tocar Supabase."
+        action={portfolios.length > 0 ? <AccountSwitcher /> : undefined}
+      />
+
+      {!reportingPortfolio || !report ? (
+        <section
+          className="surface-card rise-late mt-7 overflow-hidden"
+          aria-labelledby="reports-no-account-title"
+        >
+          <div className="hairline-top" aria-hidden="true" />
+          <div className="flex flex-col items-start gap-5 p-6 sm:p-8">
+            <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
+              <WalletCards className="size-5" strokeWidth={1.7} aria-hidden="true" />
+            </span>
+            <div>
+              <p className="eyebrow text-mint">Cuenta pendiente</p>
+              <h2
+                id="reports-no-account-title"
+                className="mt-2.5 text-[22px] font-semibold tracking-[-0.035em] text-ink"
+              >
+                Los informes necesitan una cuenta activa
+              </h2>
+              <p className="mt-2 max-w-xl text-sm leading-relaxed text-mist">
+                No encontramos un portafolio para tu usuario. Crea una cuenta en Cuentas y
+                registra tus operaciones para generar tu primera infografía. No hace falta
+                cambiar nada en la base de datos.
+              </p>
+            </div>
+            <Link href="/cuentas" className="btn-ghost px-4">
+              <WalletCards className="size-4" strokeWidth={1.8} aria-hidden="true" />
+              Ir a Cuentas
+            </Link>
+          </div>
+        </section>
+      ) : (
+        <div className="mt-6 grid items-start gap-6 xl:mt-8 xl:grid-cols-[minmax(0,390px)_minmax(0,430px)] xl:justify-center xl:gap-9">
+          {/* Controles del informe */}
+          <section
+            className="surface-card overflow-hidden"
+            aria-labelledby="report-controls-title"
+          >
+            <div className="hairline-top" aria-hidden="true" />
+            <div className="p-4 sm:p-5">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <p className="eyebrow text-mint">Configura tu informe</p>
+                  <h2
+                    id="report-controls-title"
+                    className="mt-2 text-[21px] font-semibold tracking-[-0.035em] text-ink"
+                  >
+                    Elige el período
+                  </h2>
+                </div>
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
+                  <FileChartColumnIncreasing className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
+                </span>
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Temporalidad del informe"
+                className="mt-4 grid grid-cols-3 gap-1.5 rounded-[18px] border border-line bg-inset p-1.5"
+              >
+                {PERIOD_TABS.map((tab, index) => {
+                  const Icon = tab.icon;
+                  const selected = period === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      id={`report-tab-${tab.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      aria-controls="report-period-panel"
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => selectPeriod(tab.id)}
+                      onKeyDown={(event) => handleTabKeyDown(event, index)}
+                      className={cn(
+                        "flex min-h-[3.35rem] flex-col items-center justify-center gap-1.5 rounded-[13px] border px-2 py-2.5",
+                        "text-[12.5px] font-semibold tracking-[-0.01em] transition-colors duration-150",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                        selected
+                          ? "border-mint/25 bg-mint/[0.09] text-ink shadow-glow"
+                          : "border-transparent text-mist hover:bg-veil hover:text-ink",
+                      )}
+                    >
+                      <Icon
+                        className={cn("size-[17px]", selected ? "text-mint" : "text-dim")}
+                        strokeWidth={selected ? 2.1 : 1.75}
+                        aria-hidden="true"
+                      />
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                id="report-period-panel"
+                role="tabpanel"
+                aria-labelledby={`report-tab-${period}`}
+                className="mt-4"
+              >
+                <label
+                  htmlFor="report-date"
+                  className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim"
+                >
+                  {dateInputLabel}
+                </label>
+                <div className="mt-2">{dateField}</div>
+                <p className="mt-2 text-[12px] font-semibold text-mist" aria-live="polite">
+                  {reportPeriodLabel(period, anchorDate)}
+                </p>
+                <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
+                  Calendario en hora Bogotá (UTC−5). Semana de lunes a domingo.
+                </p>
+
+                <div className="mt-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAnchorDate(shiftReportAnchor(period, anchorDate, -1))}
+                    aria-label={`${period === "daily" ? "Día" : period === "weekly" ? "Semana" : "Mes"} anterior`}
+                    className="btn-ghost min-h-11 justify-center gap-1.5 px-2.5 text-[11.5px]"
+                  >
+                    <ChevronLeft className="size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                    Anterior
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnchorDate(middleAnchor)}
+                    disabled={isOnMiddleAnchor}
+                    title={
+                      middleLabel === "Último con datos"
+                        ? "El período actual no tiene operaciones: ir al último período con datos"
+                        : "Ir al período actual"
+                    }
+                    className={cn(
+                      "inline-flex min-h-11 items-center justify-center whitespace-nowrap rounded-xl border px-3.5",
+                      "text-[11.5px] font-bold tracking-[-0.01em] transition-colors duration-150",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                      isOnMiddleAnchor
+                        ? "cursor-default border-mint/20 bg-mint/[0.08] text-mint"
+                        : "border-mint/30 bg-mint/[0.05] text-mint hover:bg-mint/[0.11]",
+                    )}
+                  >
+                    {middleLabel}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnchorDate(shiftReportAnchor(period, anchorDate, 1))}
+                    disabled={!canGoNext}
+                    aria-label={`${period === "daily" ? "Día" : period === "weekly" ? "Semana" : "Mes"} siguiente`}
+                    className="btn-ghost min-h-11 justify-center gap-1.5 px-2.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    Siguiente
+                    <ChevronRight className="size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-5 border-t border-line pt-4">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
+                    Resultados principales
+                  </p>
+                  <span className="rounded-full border border-line px-2 py-1 font-mono text-[8px] uppercase tracking-[0.12em] text-dim">
+                    {report.currency}
+                  </span>
+                </div>
+                <div
+                  role="group"
+                  aria-label="Formato de los resultados principales"
+                  className="mt-2 grid grid-cols-3 gap-1.5 rounded-[16px] border border-line bg-inset p-1.5"
+                >
+                  {DISPLAY_MODES.map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      aria-pressed={displayMode === mode.id}
+                      title={mode.title}
+                      onClick={() => setDisplayMode(mode.id)}
+                      className={cn(
+                        "min-h-11 rounded-xl border px-2 py-2 text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                        displayMode === mode.id
+                          ? "border-mint/25 bg-mint/[0.1] text-mint"
+                          : "border-transparent text-mist hover:bg-veil hover:text-ink",
+                      )}
+                    >
+                      {mode.id === "USD"
+                        ? `${report.currency} (${reportCurrencySymbol(report.currency)})`
+                        : mode.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
+                  El hero y el desglose cambian de moneda. Los KPIs de ganancias y pérdidas y el
+                  balance del pie siempre se expresan en R.
+                </p>
+              </div>
+
+              <div className="mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5">
+                <div className="flex items-center gap-2">
+                  <WalletCards className="size-3.5 text-mint" strokeWidth={1.8} aria-hidden="true" />
+                  <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
+                    Cuenta activa
+                  </p>
+                </div>
+                <p className="mt-2 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
+                  {reportingPortfolio.nombre}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist">
+                  Riesgo {formatPercent(reportingPortfolio.riesgo_por_operacion, { fraction: true, decimals: 2 })} por operación ·{" "}
+                  {reportingPortfolio.interes_compuesto ? "interés compuesto" : "riesgo fijo"} ·{" "}
+                  {report.currency}
+                </p>
+                <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
+                  La infografía usa las operaciones y los ajustes de riesgo en vivo de esta cuenta.
+                  No modifica ni guarda datos en Supabase.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Lienzo y descarga */}
+          <div className="mx-auto w-full max-w-[430px]">
+            <ReportInfographicCanvas report={report} displayMode={displayMode} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

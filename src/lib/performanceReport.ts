@@ -1,0 +1,685 @@
+import type { Portfolio, Trade } from "@/types/trading";
+import { MONTH_NAMES_ES, WEEKDAY_NAMES_ES } from "./calendar";
+import { getBogotaDateTime, isValidIsoDate } from "./tradingAnalytics";
+
+/**
+ * RACHA · INFORMES DE RENDIMIENTO
+ * ============================================================================
+ * Funciones puras para /informes. No consultan Supabase: reciben las
+ * operaciones que ya carga WorkspaceProvider para la cuenta activa.
+ *
+ * Decisiones:
+ *  · Los períodos se calculan con fechas ISO y UTC, sin depender de la zona
+ *    horaria del dispositivo. La semana siempre va de lunes a domingo.
+ *  · El equivalente en dinero reproduce la curva de equity de la cuenta:
+ *    1R = base × riesgo (sin interés compuesto) o equity × riesgo (con interés
+ *    compuesto). Se recorre TODO el historial de la cuenta para que una
+ *    operación de una semana o mes anterior afecte correctamente al equity
+ *    disponible al inicio del período consultado.
+ *  · Los trades se ordenan con la misma secuencia canónica del motor:
+ *    fecha, orden intradía del activo, created_at e id.
+ *  · Los importes en dinero usan la moneda de la cuenta; R y USD se muestran
+ *    con la convención es-CO de Racha.
+ */
+
+const DAY_MS = 86_400_000;
+const RESULT_EPSILON = 1e-9;
+const REPORT_LOCALE = "es-CO";
+const MINUS = "\u2212";
+
+export const PERFORMANCE_REPORT_PERIODS = ["daily", "weekly", "monthly"] as const;
+export type PerformanceReportPeriod = (typeof PERFORMANCE_REPORT_PERIODS)[number];
+
+export const PERFORMANCE_REPORT_DISPLAY_MODES = ["R", "USD", "BOTH"] as const;
+export type PerformanceReportDisplayMode = (typeof PERFORMANCE_REPORT_DISPLAY_MODES)[number];
+
+export type PerformanceReportSign = "positive" | "negative" | "flat";
+export type PerformanceReportStatus = "current" | "closed" | "future";
+
+/** Entrada mínima de una operación; un Trade completo del workspace la cumple. */
+export type PerformanceReportTrade = Pick<
+  Trade,
+  "id" | "fecha_operativa" | "resultado_r" | "created_at"
+> & {
+  system_asset_id?: number | null;
+  sesion?: string | null;
+  asset: { simbolo?: string | null; orden_intradia?: number | null } | null;
+};
+
+export type PerformanceReportPortfolio = Pick<
+  Portfolio,
+  "nombre" | "capital_base" | "riesgo_por_operacion" | "interes_compuesto" | "moneda"
+>;
+
+export type PerformanceReportInput = {
+  trades: readonly PerformanceReportTrade[];
+  portfolio: PerformanceReportPortfolio;
+  period: PerformanceReportPeriod;
+  /** Cualquier fecha ISO del período que se quiere consultar. */
+  anchorDate: string;
+  /** Inyectable para pruebas; por defecto, el instante actual. */
+  now?: Date | string | number;
+};
+
+export type PerformanceReportRange = {
+  period: PerformanceReportPeriod;
+  /** Inicio normalizado: fecha, lunes de la semana o día 1 del mes. */
+  anchorDate: string;
+  startDate: string;
+  endDate: string;
+};
+
+export type PerformanceReportRow = {
+  key: string;
+  label: string;
+  symbol: string;
+  session: string;
+  /** «Operación Ganadora» en diario; «4 trades · Win rate 75%» en agrupados. */
+  detailLabel: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  breakEven: number;
+  winRatePct: number | null;
+  resultR: number;
+  resultUsd: number;
+  sign: PerformanceReportSign;
+};
+
+export type PerformanceReportSummary = {
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  breakEven: number;
+  totalR: number;
+  totalUsd: number;
+  /** Ganancias brutas en R (suma de trades positivos), siempre positivas. */
+  grossProfitR: number;
+  /** Pérdidas brutas en R (magnitud de la suma de trades negativos). */
+  grossLossR: number;
+  grossProfitUsd: number;
+  /** Pérdidas brutas en dinero, en magnitud positiva. */
+  grossLossUsd: number;
+  /** 0–100, o null si no hay operaciones. */
+  winRatePct: number | null;
+  winRateLabel: string;
+  proportionLabel: string;
+};
+
+export type PerformanceReport = {
+  period: PerformanceReportPeriod;
+  anchorDate: string;
+  startDate: string;
+  endDate: string;
+  reportLabel: string;
+  title: string;
+  /** Fecha o rango exacto en español (sin la coletilla de zona horaria). */
+  periodLabel: string;
+  accountName: string;
+  currency: string;
+  capitalBase: number;
+  riskPerOperation: number;
+  compounding: boolean;
+  hasActivity: boolean;
+  operatedAssets: string[];
+  summary: PerformanceReportSummary;
+  /** Ordenadas por resultado R descendente en semanal/mensual. */
+  breakdown: PerformanceReportRow[];
+  breakdownLabel: string;
+  sign: PerformanceReportSign;
+  status: PerformanceReportStatus;
+  /** «Jornada cerrada», «Semana en curso», «Mes futuro»… */
+  statusLabel: string;
+  todayBogota: string;
+  generatedAtBogota: ReturnType<typeof getBogotaDateTime>;
+};
+
+/* ========================================================================== */
+/*  Fechas de calendario (ISO, UTC, independientes del dispositivo)           */
+/* ========================================================================== */
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function utcDateFromIso(date: string): Date {
+  const [year, month, day] = date.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function isoFromUtcDate(date: Date): string {
+  return `${String(date.getUTCFullYear()).padStart(4, "0")}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
+function assertPeriod(period: PerformanceReportPeriod): void {
+  if (!(PERFORMANCE_REPORT_PERIODS as readonly string[]).includes(period)) {
+    throw new RangeError(`Período de informe inválido: «${String(period)}».`);
+  }
+}
+
+function assertAnchorDate(anchorDate: string): void {
+  if (!isValidIsoDate(anchorDate)) {
+    throw new RangeError(`Fecha de informe inválida: «${anchorDate}». Usa YYYY-MM-DD.`);
+  }
+}
+
+/** Suma o resta días a una fecha ISO sin construir fechas en hora local. */
+export function addReportDays(date: string, delta: number): string {
+  assertAnchorDate(date);
+  const base = utcDateFromIso(date);
+  return isoFromUtcDate(new Date(base.getTime() + Math.trunc(delta) * DAY_MS));
+}
+
+/**
+ * Devuelve la ventana exacta del informe. Semanal = lunes a domingo; mensual =
+ * primer y último día del mes calendario.
+ */
+export function reportPeriodRange(
+  period: PerformanceReportPeriod,
+  anchorDate: string,
+): PerformanceReportRange {
+  assertPeriod(period);
+  assertAnchorDate(anchorDate);
+
+  if (period === "daily") {
+    return { period, anchorDate, startDate: anchorDate, endDate: anchorDate };
+  }
+
+  if (period === "weekly") {
+    const date = utcDateFromIso(anchorDate);
+    const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+    const startDate = addReportDays(anchorDate, -daysSinceMonday);
+    return { period, anchorDate: startDate, startDate, endDate: addReportDays(startDate, 6) };
+  }
+
+  const year = Number(anchorDate.slice(0, 4));
+  const month = Number(anchorDate.slice(5, 7));
+  const startDate = `${String(year).padStart(4, "0")}-${pad2(month)}-01`;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return { period, anchorDate: startDate, startDate, endDate: `${startDate.slice(0, 8)}${pad2(lastDay)}` };
+}
+
+/** Inicio normalizado del período: fecha, lunes o día 1. */
+export function normalizeReportAnchor(
+  period: PerformanceReportPeriod,
+  anchorDate: string,
+): string {
+  return reportPeriodRange(period, anchorDate).anchorDate;
+}
+
+/** Mueve el ancla al período anterior o siguiente (delta negativo o positivo). */
+export function shiftReportAnchor(
+  period: PerformanceReportPeriod,
+  anchorDate: string,
+  delta: number,
+): string {
+  const range = reportPeriodRange(period, anchorDate);
+  const steps = Math.trunc(delta);
+  if (period === "daily") return addReportDays(range.startDate, steps);
+  if (period === "weekly") return addReportDays(range.startDate, steps * 7);
+
+  const base = utcDateFromIso(range.startDate);
+  return isoFromUtcDate(
+    new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + steps, 1)),
+  );
+}
+
+/**
+ * Fecha o rango legible en español. Ejemplos:
+ *  · «Miércoles, 23 de diciembre de 2026»
+ *  · «21–27 de diciembre de 2026»
+ *  · «28 de diciembre de 2026 – 3 de enero de 2027»
+ *  · «Diciembre de 2026»
+ */
+export function reportPeriodLabel(
+  period: PerformanceReportPeriod,
+  anchorDate: string,
+): string {
+  const range = reportPeriodRange(period, anchorDate);
+  const { startDate, endDate } = range;
+
+  if (period === "daily") {
+    const date = utcDateFromIso(startDate);
+    const weekday = WEEKDAY_NAMES_ES[(date.getUTCDay() + 6) % 7];
+    const day = date.getUTCDate();
+    const month = MONTH_NAMES_ES[date.getUTCMonth()].toLowerCase();
+    return `${weekday}, ${day} de ${month} de ${date.getUTCFullYear()}`;
+  }
+
+  if (period === "monthly") {
+    const month = MONTH_NAMES_ES[Number(startDate.slice(5, 7)) - 1];
+    return `${month} de ${startDate.slice(0, 4)}`;
+  }
+
+  const start = utcDateFromIso(startDate);
+  const end = utcDateFromIso(endDate);
+  const startYear = start.getUTCFullYear();
+  const endYear = end.getUTCFullYear();
+  const startMonth = MONTH_NAMES_ES[start.getUTCMonth()].toLowerCase();
+  const endMonth = MONTH_NAMES_ES[end.getUTCMonth()].toLowerCase();
+  const startDay = start.getUTCDate();
+  const endDay = end.getUTCDate();
+
+  if (startYear === endYear && start.getUTCMonth() === end.getUTCMonth()) {
+    return `${startDay}–${endDay} de ${startMonth} de ${startYear}`;
+  }
+  if (startYear === endYear) {
+    return `${startDay} de ${startMonth} – ${endDay} de ${endMonth} de ${startYear}`;
+  }
+  return `${startDay} de ${startMonth} de ${startYear} – ${endDay} de ${endMonth} de ${endYear}`;
+}
+
+/** ¿Hay alguna operación válida dentro de la ventana indicada? */
+export function hasTradesInReportPeriod(
+  trades: readonly PerformanceReportTrade[],
+  period: PerformanceReportPeriod,
+  anchorDate: string,
+): boolean {
+  const range = reportPeriodRange(period, anchorDate);
+  return trades.some((trade) => {
+    const date = String(trade.fecha_operativa ?? "");
+    return (
+      isValidIsoDate(date) &&
+      Number.isFinite(Number(trade.resultado_r)) &&
+      date >= range.startDate &&
+      date <= range.endDate
+    );
+  });
+}
+
+/** Ancla normalizada del período más reciente con datos, o null si no hay. */
+export function latestReportAnchor(
+  trades: readonly PerformanceReportTrade[],
+  period: PerformanceReportPeriod,
+): string | null {
+  assertPeriod(period);
+  let latestDate: string | null = null;
+  for (const trade of trades) {
+    const date = String(trade.fecha_operativa ?? "");
+    if (!isValidIsoDate(date) || !Number.isFinite(Number(trade.resultado_r))) continue;
+    if (latestDate === null || date > latestDate) latestDate = date;
+  }
+  return latestDate ? normalizeReportAnchor(period, latestDate) : null;
+}
+
+/**
+ * Ancla del botón central «Actual / Último con datos»: el período actual si
+ * tiene operaciones; si está vacío, el último período con datos; si la cuenta
+ * aún no tiene historial, el actual.
+ */
+export function resolveCurrentOrLatestReportAnchor(
+  period: PerformanceReportPeriod,
+  trades: readonly PerformanceReportTrade[],
+  now: Date | string | number = new Date(),
+): string {
+  const today = getBogotaDateTime(now).date;
+  const current = normalizeReportAnchor(period, today);
+  if (hasTradesInReportPeriod(trades, period, current)) return current;
+  return latestReportAnchor(trades, period) ?? current;
+}
+
+/* ========================================================================== */
+/*  Formato de números para la infografía                                     */
+/* ========================================================================== */
+
+function finiteValue(value: number): number {
+  return Number.isFinite(value) ? value : 0;
+}
+
+function formatDecimal(value: number, decimals: number): string {
+  return new Intl.NumberFormat(REPORT_LOCALE, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(value);
+}
+
+function normalizedForDecimals(value: number, decimals: number): number {
+  const safe = finiteValue(value);
+  const threshold = 0.5 * 10 ** -decimals;
+  return Math.abs(safe) < threshold ? 0 : safe;
+}
+
+/** +0,50 R · −1,25 R · 0,00 R */
+export function formatReportR(value: number, decimals = 2): string {
+  const safe = normalizedForDecimals(value, decimals);
+  if (safe === 0) return `${formatDecimal(0, decimals)} R`;
+  return `${safe > 0 ? "+" : MINUS}${formatDecimal(Math.abs(safe), decimals)} R`;
+}
+
+const currencySymbolCache = new Map<string, string>();
+
+export function reportCurrencySymbol(currency: string): string {
+  const code = String(currency || "USD").trim().toUpperCase() || "USD";
+  const cached = currencySymbolCache.get(code);
+  if (cached) return cached;
+
+  try {
+    const parts = new Intl.NumberFormat(REPORT_LOCALE, {
+      style: "currency",
+      currency: code,
+      currencyDisplay: "narrowSymbol",
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).formatToParts(0);
+    const symbol = parts.find((part) => part.type === "currency")?.value ?? `${code} `;
+    currencySymbolCache.set(code, symbol);
+    return symbol;
+  } catch {
+    const fallback = `${code} `;
+    currencySymbolCache.set(code, fallback);
+    return fallback;
+  }
+}
+
+/** +$10,00 · −$100,00 · $0,00 (signo antes del símbolo, como en la interfaz). */
+export function formatReportMoney(value: number, currency = "USD"): string {
+  const safe = normalizedForDecimals(value, 2);
+  const symbol = reportCurrencySymbol(currency);
+  const amount = formatDecimal(Math.abs(safe), 2);
+  if (safe === 0) return `${symbol}${amount}`;
+  return `${safe > 0 ? "+" : MINUS}${symbol}${amount}`;
+}
+
+/** 75% · 66,7% · 0% · «—» cuando todavía no hay muestra. */
+export function formatReportPercent(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  const safe = Math.min(100, Math.max(0, value));
+  const rounded = Math.round(safe * 10) / 10;
+  return `${formatDecimal(rounded, Number.isInteger(rounded) ? 0 : 1)}%`;
+}
+
+/** Nombre descriptivo y seguro para el PNG descargado. */
+export function buildPerformanceReportFilename(
+  period: PerformanceReportPeriod,
+  anchorDate: string,
+): string {
+  const range = reportPeriodRange(period, anchorDate);
+  if (period === "daily") return `racha-informe-diario-${range.startDate}.png`;
+  if (period === "weekly") {
+    return `racha-informe-semanal-${range.startDate}_a_${range.endDate}.png`;
+  }
+  return `racha-informe-mensual-${range.startDate.slice(0, 7)}.png`;
+}
+
+/* ========================================================================== */
+/*  Agregación                                                                */
+/* ========================================================================== */
+
+function signOfResult(value: number): PerformanceReportSign {
+  if (Math.abs(value) <= RESULT_EPSILON) return "flat";
+  return value > 0 ? "positive" : "negative";
+}
+
+const REPORT_LABELS: Record<PerformanceReportPeriod, string> = {
+  daily: "INFORME DIARIO",
+  weekly: "INFORME SEMANAL",
+  monthly: "INFORME MENSUAL",
+};
+
+const REPORT_TITLES: Record<PerformanceReportPeriod, string> = {
+  daily: "Tu jornada, en una mirada.",
+  weekly: "Tu semana, en una mirada.",
+  monthly: "Tu mes, en una mirada.",
+};
+
+const STATUS_LABELS: Record<
+  PerformanceReportPeriod,
+  Record<PerformanceReportStatus, string>
+> = {
+  daily: { current: "Jornada en curso", closed: "Jornada cerrada", future: "Jornada futura" },
+  weekly: { current: "Semana en curso", closed: "Semana cerrada", future: "Semana futura" },
+  monthly: { current: "Mes en curso", closed: "Mes cerrado", future: "Mes futuro" },
+};
+
+type PreparedTrade = {
+  id: string;
+  date: string;
+  resultR: number;
+  assetOrder: number;
+  createdAt: string;
+  originalIndex: number;
+  symbol: string;
+  session: string;
+};
+
+type PeriodTrade = PreparedTrade & { resultUsd: number };
+
+function tradeSignLabel(sign: PerformanceReportSign): string {
+  if (sign === "positive") return "Operación Ganadora";
+  if (sign === "negative") return "Operación Perdedora";
+  return "Break Even";
+}
+
+function groupedRowLabel(trades: number, winRatePct: number | null): string {
+  const noun = trades === 1 ? "trade" : "trades";
+  return `${trades} ${noun} · Win rate ${formatReportPercent(winRatePct)}`;
+}
+
+/**
+ * Construye el informe de rendimiento del período. Lanza RangeError si el
+ * período o la fecha no son válidos. Un período sin actividad devuelve un
+ * informe válido con ceros, winRate null y desglose vacío.
+ */
+export function buildPerformanceReport(input: PerformanceReportInput): PerformanceReport {
+  const range = reportPeriodRange(input.period, input.anchorDate);
+  const generatedAtBogota = getBogotaDateTime(input.now);
+  const todayBogota = generatedAtBogota.date;
+
+  const capitalBase = Math.max(0, finiteValue(Number(input.portfolio.capital_base)));
+  const riskPerOperation = Math.min(
+    1,
+    Math.max(0, finiteValue(Number(input.portfolio.riesgo_por_operacion))),
+  );
+  const compounding = Boolean(input.portfolio.interes_compuesto);
+  const currency =
+    String(input.portfolio.moneda || "USD").trim().toUpperCase() || "USD";
+  const accountName = String(input.portfolio.nombre || "").trim() || "Cuenta";
+
+  // 1) Normalizar y ordenar con la secuencia canónica del diario.
+  const prepared: PreparedTrade[] = [];
+  input.trades.forEach((rawTrade, originalIndex) => {
+    const date = String(rawTrade.fecha_operativa ?? "");
+    const resultR = Number(rawTrade.resultado_r);
+    if (!isValidIsoDate(date) || !Number.isFinite(resultR)) return;
+
+    const rawOrder = Number(rawTrade.asset?.orden_intradia);
+    const symbol = String(rawTrade.asset?.simbolo ?? "").trim() || "Activo";
+    const session = String(rawTrade.sesion ?? "").trim() || "Única";
+    prepared.push({
+      id: String(rawTrade.id ?? `trade-${originalIndex}`),
+      date,
+      resultR,
+      assetOrder: Number.isFinite(rawOrder) ? rawOrder : 0,
+      createdAt: String(rawTrade.created_at ?? ""),
+      originalIndex,
+      symbol,
+      session,
+    });
+  });
+
+  prepared.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.assetOrder - b.assetOrder ||
+      a.createdAt.localeCompare(b.createdAt) ||
+      a.id.localeCompare(b.id) ||
+      a.originalIndex - b.originalIndex,
+  );
+
+  // 2) Reproducir el equity de la cuenta completa y retener solo el período.
+  let equity = capitalBase;
+  const periodTrades: PeriodTrade[] = [];
+  for (const trade of prepared) {
+    const riskBase = compounding ? Math.max(0, equity) : capitalBase;
+    const resultUsd = trade.resultR * riskBase * riskPerOperation;
+    equity += resultUsd;
+    if (trade.date >= range.startDate && trade.date <= range.endDate) {
+      periodTrades.push({ ...trade, resultUsd });
+    }
+  }
+
+  // 3) Totales, ganancias/pérdidas brutas y proporciones.
+  let wins = 0;
+  let losses = 0;
+  let breakEven = 0;
+  let totalR = 0;
+  let totalUsd = 0;
+  let grossProfitR = 0;
+  let grossLossR = 0;
+  let grossProfitUsd = 0;
+  let grossLossUsd = 0;
+
+  for (const trade of periodTrades) {
+    totalR += trade.resultR;
+    totalUsd += trade.resultUsd;
+    if (trade.resultR > 0) {
+      wins += 1;
+      grossProfitR += trade.resultR;
+      grossProfitUsd += trade.resultUsd;
+    } else if (trade.resultR < 0) {
+      losses += 1;
+      grossLossR += Math.abs(trade.resultR);
+      grossLossUsd += Math.abs(trade.resultUsd);
+    } else {
+      breakEven += 1;
+    }
+  }
+
+  const totalTrades = periodTrades.length;
+  const winRatePct = totalTrades > 0 ? (wins / totalTrades) * 100 : null;
+  const summary: PerformanceReportSummary = {
+    totalTrades,
+    wins,
+    losses,
+    breakEven,
+    totalR,
+    totalUsd,
+    grossProfitR,
+    grossLossR,
+    grossProfitUsd,
+    grossLossUsd,
+    winRatePct,
+    winRateLabel: formatReportPercent(winRatePct),
+    proportionLabel: `${wins} / ${totalTrades} trades`,
+  };
+
+  // 4) Desglose: cada operación en diario; activo + sesión en semanal/mensual.
+  let breakdown: PerformanceReportRow[];
+  if (range.period === "daily") {
+    breakdown = periodTrades.map((trade, index) => {
+      const sign = signOfResult(trade.resultR);
+      return {
+        key: `trade:${trade.id}:${trade.originalIndex}:${index}`,
+        label: `${trade.symbol} · ${trade.session}`,
+        symbol: trade.symbol,
+        session: trade.session,
+        detailLabel: tradeSignLabel(sign),
+        trades: 1,
+        wins: trade.resultR > 0 ? 1 : 0,
+        losses: trade.resultR < 0 ? 1 : 0,
+        breakEven: trade.resultR === 0 ? 1 : 0,
+        winRatePct: trade.resultR > 0 ? 100 : trade.resultR < 0 ? 0 : null,
+        resultR: trade.resultR,
+        resultUsd: trade.resultUsd,
+        sign,
+      };
+    });
+  } else {
+    type Group = {
+      symbol: string;
+      session: string;
+      trades: number;
+      wins: number;
+      losses: number;
+      breakEven: number;
+      resultR: number;
+      resultUsd: number;
+    };
+    const groups = new Map<string, Group>();
+    for (const trade of periodTrades) {
+      const key = `${trade.symbol}\u0000${trade.session}`;
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          symbol: trade.symbol,
+          session: trade.session,
+          trades: 0,
+          wins: 0,
+          losses: 0,
+          breakEven: 0,
+          resultR: 0,
+          resultUsd: 0,
+        };
+        groups.set(key, group);
+      }
+      group.trades += 1;
+      group.resultR += trade.resultR;
+      group.resultUsd += trade.resultUsd;
+      if (trade.resultR > 0) group.wins += 1;
+      else if (trade.resultR < 0) group.losses += 1;
+      else group.breakEven += 1;
+    }
+
+    breakdown = [...groups.values()]
+      .map((group) => {
+        const groupWinRate = group.trades > 0 ? (group.wins / group.trades) * 100 : null;
+        return {
+          key: `${group.symbol}::${group.session}`,
+          label: `${group.symbol} · ${group.session}`,
+          symbol: group.symbol,
+          session: group.session,
+          detailLabel: groupedRowLabel(group.trades, groupWinRate),
+          trades: group.trades,
+          wins: group.wins,
+          losses: group.losses,
+          breakEven: group.breakEven,
+          winRatePct: groupWinRate,
+          resultR: group.resultR,
+          resultUsd: group.resultUsd,
+          sign: signOfResult(group.resultR),
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.resultR - a.resultR ||
+          b.trades - a.trades ||
+          a.label.localeCompare(b.label, REPORT_LOCALE),
+      );
+  }
+
+  const status: PerformanceReportStatus =
+    range.endDate < todayBogota
+      ? "closed"
+      : range.startDate > todayBogota
+        ? "future"
+        : "current";
+  const operatedAssets = [...new Set(periodTrades.map((trade) => trade.symbol))].sort((a, b) =>
+    a.localeCompare(b, REPORT_LOCALE),
+  );
+
+  return {
+    period: range.period,
+    anchorDate: range.anchorDate,
+    startDate: range.startDate,
+    endDate: range.endDate,
+    reportLabel: REPORT_LABELS[range.period],
+    title: REPORT_TITLES[range.period],
+    periodLabel: reportPeriodLabel(range.period, range.anchorDate),
+    accountName,
+    currency,
+    capitalBase,
+    riskPerOperation,
+    compounding,
+    hasActivity: totalTrades > 0,
+    operatedAssets,
+    summary,
+    breakdown,
+    breakdownLabel:
+      range.period === "daily" ? "Por operación" : "Por activo y sesión",
+    sign: signOfResult(totalR),
+    status,
+    statusLabel: STATUS_LABELS[range.period][status],
+    todayBogota,
+    generatedAtBogota,
+  };
+}

@@ -1,0 +1,1155 @@
+import palette from "./reportPalette.json";
+import {
+  buildPerformanceReportFilename,
+  formatReportMoney,
+  formatReportPercent,
+  formatReportR,
+  type PerformanceReport,
+  type PerformanceReportDisplayMode,
+  type PerformanceReportRow,
+  type PerformanceReportSign,
+} from "./performanceReport";
+
+/**
+ * Renderizador nativo de la infografía de /informes.
+ *
+ * Todo se dibuja con primitivas de Canvas 2D (texto, degradados y formas): no
+ * hay imágenes remotas, SVG externos ni captura del DOM. Así la exportación no
+ * puede fallar por CORS ni por hojas de estilo, y las fuentes se cargan de
+ * forma explícita antes de pintar. El diseño lógico mide 400 px de ancho y la
+ * exportación usa 3× (o 2× en informes extraordinariamente altos).
+ */
+
+export const REPORT_INFOGRAPHIC_WIDTH = 400;
+export const REPORT_INFOGRAPHIC_MIN_HEIGHT = 720;
+export const REPORT_INFOGRAPHIC_HORIZONTAL_PADDING = 22;
+const CONTENT_WIDTH = REPORT_INFOGRAPHIC_WIDTH - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING * 2;
+const MAX_EXPORT_CANVAS_HEIGHT = 16_000;
+const DEFAULT_EXPORT_PIXEL_RATIO = 3;
+
+const SANS_FONT = '"Manrope Variable", "Manrope", ui-sans-serif, system-ui, sans-serif';
+const MONO_FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
+const DATE_LINE_HEIGHT = 17;
+const KPI_HEIGHT = 82;
+const KPI_GAP = 7;
+const ROW_GAP = 6;
+const SINGLE_ROW_HEIGHT = 50;
+const BOTH_ROW_HEIGHT = 62;
+const EMPTY_ROW_HEIGHT = 66;
+const FOOTER_PILL_HEIGHT = 37;
+const FOOTER_PILL_GAP = 5;
+const FOOTER_BRAND_HEIGHT = 24;
+
+type FontFamily = "sans" | "mono";
+
+type TextStyle = {
+  size: number;
+  weight: number;
+  family?: FontFamily;
+  color?: string;
+  tracking?: number;
+};
+
+type SignStyle = {
+  accent: string;
+  glow: string;
+  fill: string;
+  border: string;
+};
+
+type KpiScene = {
+  label: string;
+  value: string;
+  sub: string;
+  valueSize: number;
+  subSize: number;
+  subColor: string;
+};
+
+export type ReportInfographicRowLayout = {
+  top: number;
+  height: number;
+  row: PerformanceReportRow;
+};
+
+export type ReportInfographicLayout = {
+  width: number;
+  height: number;
+  topRowTop: number;
+  titleY: number;
+  titleFontSize: number;
+  dateText: string;
+  dateLines: string[];
+  dateY: number;
+  dateFontSize: number;
+  metaTop: number;
+  metaHeight: number;
+  accountLines: string[];
+  heroTop: number;
+  heroHeight: number;
+  heroEyebrowY: number;
+  heroMainTop: number;
+  heroMainSize: number;
+  heroSecondaryTop: number | null;
+  heroSecondarySize: number | null;
+  heroAssetsLabelY: number;
+  heroAssetsY: number;
+  heroAssetLines: string[];
+  heroAssetLineHeight: number;
+  kpiTop: number;
+  kpiWidth: number;
+  kpiItems: KpiScene[];
+  sectionTitleY: number;
+  rows: ReportInfographicRowLayout[];
+  emptyTop: number;
+  emptyHeight: number;
+  footerTop: number;
+  efficiencyPillTop: number;
+  balancePillTop: number;
+  footerBrandTop: number;
+};
+
+export type ReportInfographicRenderOptions = {
+  displayMode: PerformanceReportDisplayMode;
+  pixelRatio: number;
+};
+
+function fontFor(family: FontFamily): string {
+  return family === "mono" ? MONO_FONT : SANS_FONT;
+}
+
+function setText(ctx: CanvasRenderingContext2D, style: TextStyle): void {
+  const family = style.family ?? "sans";
+  ctx.font = `${style.weight} ${style.size}px ${fontFor(family)}`;
+  ctx.fillStyle = style.color ?? palette.ink;
+  ctx.letterSpacing = style.tracking ? `${style.tracking}px` : "0px";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+}
+
+function measureWithStyle(ctx: CanvasRenderingContext2D, text: string, style: TextStyle): number {
+  setText(ctx, style);
+  return ctx.measureText(text).width;
+}
+
+function fitTextSize(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  startSize: number,
+  minSize: number,
+  weight: number,
+  family: FontFamily = "sans",
+  tracking = 0,
+): number {
+  let size = startSize;
+  while (size > minSize) {
+    setText(ctx, { size, weight, family, tracking });
+    if (ctx.measureText(text).width <= maxWidth) break;
+    size = Math.max(minSize, size - 0.5);
+  }
+  setText(ctx, { size, weight, family, tracking });
+  return size;
+}
+
+function truncateText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  style: TextStyle,
+): string {
+  setText(ctx, style);
+  if (ctx.measureText(text).width <= maxWidth) return text;
+
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    const candidate = `${text.slice(0, middle)}…`;
+    setText(ctx, style);
+    if (ctx.measureText(candidate).width <= maxWidth) low = middle;
+    else high = middle - 1;
+  }
+  return `${text.slice(0, Math.max(0, low)).trimEnd()}…`;
+}
+
+function wrapText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  style: TextStyle,
+): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const lines: string[] = [];
+  let current = words[0];
+  for (let index = 1; index < words.length; index += 1) {
+    const candidate = `${current} ${words[index]}`;
+    if (measureWithStyle(ctx, candidate, style) <= maxWidth) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = words[index];
+    }
+  }
+  lines.push(current);
+  return lines;
+}
+
+function roundedPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + width, y, x + width, y + height, r);
+  ctx.arcTo(x + width, y + height, x, y + height, r);
+  ctx.arcTo(x, y + height, x, y, r);
+  ctx.arcTo(x, y, x + width, y, r);
+  ctx.closePath();
+}
+
+function drawPanel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+  fill: string,
+  border?: string,
+  lineWidth = 1,
+): void {
+  roundedPath(ctx, x, y, width, height, radius);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (border) {
+    ctx.strokeStyle = border;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+}
+
+function drawFill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+  color: string,
+): void {
+  if (width <= 0 || height <= 0) return;
+  roundedPath(ctx, x, y, width, height, radius);
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function signStyle(sign: PerformanceReportSign): SignStyle {
+  if (sign === "positive") {
+    return {
+      accent: palette.mintBright,
+      glow: palette.glowPositive,
+      fill: palette.heroPositiveFill,
+      border: palette.heroPositiveBorder,
+    };
+  }
+  if (sign === "negative") {
+    return {
+      accent: palette.coral,
+      glow: palette.glowNegative,
+      fill: palette.heroNegativeFill,
+      border: palette.heroNegativeBorder,
+    };
+  }
+  return {
+    accent: palette.gold,
+    glow: palette.glowFlat,
+    fill: palette.heroFlatFill,
+    border: palette.heroFlatBorder,
+  };
+}
+
+function rowColor(sign: PerformanceReportSign): string {
+  if (sign === "positive") return palette.mint;
+  if (sign === "negative") return palette.coral;
+  return palette.gold;
+}
+
+function signOfValue(value: number): PerformanceReportSign {
+  if (Math.abs(value) <= 1e-9) return "flat";
+  return value > 0 ? "positive" : "negative";
+}
+
+function drawBrandMark(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+): void {
+  const scale = size / 48;
+  roundedPath(ctx, x, y, size, size, 13.5 * scale);
+  ctx.fillStyle = palette.brandTile;
+  ctx.fill();
+  ctx.strokeStyle = palette.brandBorder;
+  ctx.lineWidth = Math.max(0.8, 1.1 * scale);
+  ctx.stroke();
+
+  drawFill(ctx, x + 11 * scale, y + 27 * scale, 7.25 * scale, 11 * scale, 3 * scale, palette.brandBarLow);
+  drawFill(ctx, x + 20.5 * scale, y + 20 * scale, 7.25 * scale, 18 * scale, 3 * scale, palette.brandBarMid);
+  drawFill(ctx, x + 30 * scale, y + 11.5 * scale, 7.25 * scale, 26.5 * scale, 3 * scale, palette.brandBarHigh);
+
+  ctx.beginPath();
+  ctx.arc(x + 33.6 * scale, y + 8 * scale, 1.8 * scale, 0, Math.PI * 2);
+  ctx.fillStyle = palette.gold;
+  ctx.fill();
+}
+
+function drawBrandLockup(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  markSize: number,
+  textSize: number,
+): void {
+  drawBrandMark(ctx, x, y, markSize);
+  const textX = x + markSize + 8;
+  const textY = y + (markSize - textSize * 1.16) / 2;
+  const style: TextStyle = { size: textSize, weight: 800, tracking: -textSize * 0.045 };
+  setText(ctx, { ...style, color: palette.ink });
+  ctx.fillText("racha", textX, textY);
+  const width = ctx.measureText("racha").width;
+  setText(ctx, { ...style, color: palette.mint });
+  ctx.fillText(".", textX + width, textY);
+}
+
+function drawTrackedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  style: TextStyle,
+  align: CanvasTextAlign = "left",
+): void {
+  setText(ctx, style);
+  ctx.textAlign = align;
+  ctx.fillText(text, x, y);
+  ctx.textAlign = "left";
+}
+
+/* ========================================================================== */
+/*  Escena / medición                                                         */
+/* ========================================================================== */
+
+/**
+ * Calcula todos los puntos de la composición. Se usa tanto para reservar el
+ * canvas como para pintar, de modo que la altura descargada coincide siempre
+ * con el contenido real (incluida una lista diaria larga).
+ */
+export function computeReportInfographicLayout(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  options: { displayMode: PerformanceReportDisplayMode },
+): ReportInfographicLayout {
+  const { displayMode } = options;
+  const summary = report.summary;
+  let cursor = 22;
+
+  /* Cabecera --------------------------------------------------------------- */
+  const topRowTop = cursor;
+  cursor += 24 + 17;
+
+  const titleY = cursor;
+  const titleFontSize = fitTextSize(ctx, report.title, CONTENT_WIDTH, 29, 23, 700, "sans", -0.9);
+  cursor += titleFontSize * 1.16 + 6;
+
+  const dateText = `${report.periodLabel} · Hora Bogotá (UTC−5)`;
+  const dateFontSize = 12.3;
+  const dateStyle: TextStyle = { size: dateFontSize, weight: 500, color: palette.mist };
+  const dateLines = wrapText(ctx, dateText, CONTENT_WIDTH, dateStyle);
+  const dateY = cursor;
+  cursor += dateLines.length * DATE_LINE_HEIGHT + 11;
+
+  const accountStyle: TextStyle = { size: 10.2, weight: 650, color: palette.ink };
+  const wrappedAccount = wrapText(ctx, report.accountName, 208, accountStyle);
+  const accountLines = wrappedAccount.slice(0, 3);
+  if (wrappedAccount.length > 3) {
+    accountLines[2] = truncateText(ctx, wrappedAccount.slice(2).join(" "), 208, accountStyle);
+  }
+  const metaTop = cursor;
+  const metaHeight = 42 + (accountLines.length - 1) * 13;
+  cursor += metaHeight + 16;
+
+  /* Hero ------------------------------------------------------------------ */
+  const heroTop = cursor;
+  const heroInnerX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING + 18;
+  const heroInnerWidth = CONTENT_WIDTH - 36;
+  let heroY = heroTop + 15;
+
+  const heroEyebrowY = heroY;
+  heroY += 11 + 5;
+
+  const heroMainTop = heroY;
+  let heroMainSize: number;
+  let heroSecondaryTop: number | null = null;
+  let heroSecondarySize: number | null = null;
+
+  if (displayMode === "BOTH") {
+    heroMainSize = fitTextSize(
+      ctx,
+      formatReportR(summary.totalR),
+      heroInnerWidth,
+      48,
+      31,
+      750,
+      "sans",
+      -1.3,
+    );
+    heroY += heroMainSize * 1.04 + 2;
+    heroSecondaryTop = heroY;
+
+    const secondaryText = formatReportMoney(summary.totalUsd, report.currency);
+    heroSecondarySize = fitTextSize(
+      ctx,
+      secondaryText,
+      heroInnerWidth,
+      25,
+      17,
+      650,
+      "sans",
+      -0.35,
+    );
+    heroY += heroSecondarySize * 1.14;
+  } else {
+    const primaryText =
+      displayMode === "R"
+        ? formatReportR(summary.totalR)
+        : formatReportMoney(summary.totalUsd, report.currency);
+    heroMainSize = fitTextSize(ctx, primaryText, heroInnerWidth, 60, 36, 750, "sans", -1.8);
+    heroY += heroMainSize * 1.04;
+  }
+
+  heroY += 12;
+  const heroAssetsLabelY = heroY;
+  heroY += 10 + 5;
+
+  const assetText =
+    report.operatedAssets.length > 0
+      ? report.operatedAssets.join(" · ")
+      : "Sin activos operados";
+  const heroAssetLineHeight = 14;
+  const heroAssetLines = wrapText(ctx, assetText, heroInnerWidth, {
+    size: 10.2,
+    weight: 600,
+    color: palette.ink,
+  });
+  const heroAssetsY = heroY;
+  heroY += heroAssetLines.length * heroAssetLineHeight + 15;
+  const heroHeight = heroY - heroTop;
+  cursor = heroTop + heroHeight + 14;
+
+  /* KPI ------------------------------------------------------------------- */
+  const kpiTop = cursor;
+  const kpiWidth = (CONTENT_WIDTH - KPI_GAP * 3) / 4;
+  const kpiInnerWidth = kpiWidth - 18;
+
+  const kpiRaw: Array<{
+    label: string;
+    value: string;
+    sub: string;
+    valueStart: number;
+    subColor: string;
+  }> = [
+    {
+      label: "TRADES",
+      value: String(summary.totalTrades),
+      sub: summary.totalTrades === 1 ? "operación" : "operaciones",
+      valueStart: 21,
+      subColor: palette.mist,
+    },
+    {
+      label: "GANADOS",
+      value: String(summary.wins),
+      sub: formatReportR(summary.grossProfitR),
+      valueStart: 21,
+      subColor: summary.wins > 0 ? palette.mint : palette.dim,
+    },
+    {
+      label: "PERDIDOS",
+      value: String(summary.losses),
+      sub: formatReportR(-summary.grossLossR),
+      valueStart: 21,
+      subColor: summary.losses > 0 ? palette.coral : palette.dim,
+    },
+    {
+      label: "WIN RATE",
+      value: summary.winRateLabel,
+      sub: summary.proportionLabel,
+      valueStart: 17.5,
+      subColor: palette.dim,
+    },
+  ];
+  const kpiItems: KpiScene[] = kpiRaw.map((item) => ({
+    label: item.label,
+    value: item.value,
+    sub: item.sub,
+    valueSize: fitTextSize(ctx, item.value, kpiInnerWidth, item.valueStart, 11.5, 700, "sans", -0.45),
+    subSize: fitTextSize(ctx, item.sub, kpiInnerWidth, 8.6, 6.8, 600, "sans"),
+    subColor: item.subColor,
+  }));
+  cursor += KPI_HEIGHT + 21;
+
+  /* Desglose -------------------------------------------------------------- */
+  const sectionTitleY = cursor;
+  cursor += 12 + 9;
+
+  const rowHeight = displayMode === "BOTH" ? BOTH_ROW_HEIGHT : SINGLE_ROW_HEIGHT;
+  const rows: ReportInfographicRowLayout[] = [];
+  for (let index = 0; index < report.breakdown.length; index += 1) {
+    rows.push({
+      top: cursor,
+      height: rowHeight,
+      row: report.breakdown[index],
+    });
+    cursor += rowHeight;
+    if (index < report.breakdown.length - 1) cursor += ROW_GAP;
+  }
+
+  if (rows.length > 0) {
+    cursor += 17;
+  } else {
+    const emptyTop = cursor;
+    cursor += EMPTY_ROW_HEIGHT + 17;
+    return finishLayout({
+      topRowTop,
+      titleY,
+      titleFontSize,
+      dateText,
+      dateLines,
+      dateY,
+      dateFontSize,
+      metaTop,
+      metaHeight,
+      accountLines,
+      heroTop,
+      heroHeight,
+      heroEyebrowY,
+      heroMainTop,
+      heroMainSize,
+      heroSecondaryTop,
+      heroSecondarySize,
+      heroAssetsLabelY,
+      heroAssetsY,
+      heroAssetLines,
+      heroAssetLineHeight,
+      kpiTop,
+      kpiWidth,
+      kpiItems,
+      sectionTitleY,
+      rows,
+      emptyTop,
+      emptyHeight: EMPTY_ROW_HEIGHT,
+      contentBottom: cursor,
+    });
+  }
+
+  return finishLayout({
+    topRowTop,
+    titleY,
+    titleFontSize,
+    dateText,
+    dateLines,
+    dateY,
+    dateFontSize,
+    metaTop,
+    metaHeight,
+    accountLines,
+    heroTop,
+    heroHeight,
+    heroEyebrowY,
+    heroMainTop,
+    heroMainSize,
+    heroSecondaryTop,
+    heroSecondarySize,
+    heroAssetsLabelY,
+    heroAssetsY,
+    heroAssetLines,
+    heroAssetLineHeight,
+    kpiTop,
+    kpiWidth,
+    kpiItems,
+    sectionTitleY,
+    rows,
+    emptyTop: cursor,
+    emptyHeight: 0,
+    contentBottom: cursor,
+  });
+}
+
+function finishLayout(
+  partial: Omit<
+    ReportInfographicLayout,
+    | "width"
+    | "height"
+    | "footerTop"
+    | "efficiencyPillTop"
+    | "balancePillTop"
+    | "footerBrandTop"
+  > & { contentBottom: number },
+): ReportInfographicLayout {
+  const footerHeight =
+    FOOTER_PILL_HEIGHT * 2 + FOOTER_PILL_GAP + 14 + FOOTER_BRAND_HEIGHT;
+  const height = Math.max(
+    REPORT_INFOGRAPHIC_MIN_HEIGHT,
+    partial.contentBottom + footerHeight + 20,
+  );
+  const footerTop = Math.max(partial.contentBottom, height - 20 - footerHeight);
+  const efficiencyPillTop = footerTop;
+  const balancePillTop = efficiencyPillTop + FOOTER_PILL_HEIGHT + FOOTER_PILL_GAP;
+  const footerBrandTop = balancePillTop + FOOTER_PILL_HEIGHT + 14;
+
+  const { contentBottom: _contentBottom, ...rest } = partial;
+  void _contentBottom;
+
+  return {
+    width: REPORT_INFOGRAPHIC_WIDTH,
+    height,
+    ...rest,
+    footerTop,
+    efficiencyPillTop,
+    balancePillTop,
+    footerBrandTop,
+  };
+}
+
+/** Única fuente de verdad de la altura: útil también para reservar el canvas. */
+export function measurePerformanceReportInfographic(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  displayMode: PerformanceReportDisplayMode,
+): ReportInfographicLayout {
+  return computeReportInfographicLayout(ctx, report, { displayMode });
+}
+
+/* ========================================================================== */
+/*  Pintura                                                                   */
+/* ========================================================================== */
+
+/** Pinta la infografía completa. El canvas debe medir width×ratio por height×ratio. */
+export function drawPerformanceReportInfographic(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  options: ReportInfographicRenderOptions,
+): ReportInfographicLayout {
+  const { displayMode, pixelRatio } = options;
+  const layout = computeReportInfographicLayout(ctx, report, { displayMode });
+  const width = layout.width;
+  const height = layout.height;
+  const summary = report.summary;
+  // En modo USD el color y el brillo siguen al importe mostrado; con interés
+  // compuesto puede existir una diferencia mínima respecto al signo en R.
+  const style = signStyle(displayMode === "USD" ? signOfValue(summary.totalUsd) : report.sign);
+
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+
+  /* Fondo abisal + brillo radial según el resultado ----------------------- */
+  ctx.fillStyle = palette.background;
+  ctx.fillRect(0, 0, width, height);
+
+  const glow = ctx.createRadialGradient(width * 0.84, 6, 0, width * 0.84, 6, width * 0.9);
+  glow.addColorStop(0, style.glow);
+  glow.addColorStop(0.55, style.glow);
+  glow.addColorStop(1, palette.transparent);
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, Math.min(height, 500));
+
+  const glowSecondary = ctx.createRadialGradient(
+    width * 0.08,
+    height * 0.73,
+    0,
+    width * 0.08,
+    height * 0.73,
+    width * 0.95,
+  );
+  glowSecondary.addColorStop(0, palette.glowSecondary);
+  glowSecondary.addColorStop(1, palette.transparent);
+  ctx.fillStyle = glowSecondary;
+  ctx.fillRect(0, Math.max(0, height * 0.73 - 380), width, 760);
+
+  /* Cabecera -------------------------------------------------------------- */
+  drawBrandLockup(ctx, REPORT_INFOGRAPHIC_HORIZONTAL_PADDING, layout.topRowTop, 24, 19);
+
+  const labelStyle: TextStyle = {
+    size: 8.5,
+    weight: 600,
+    family: "mono",
+    color: palette.mint,
+    tracking: 0.8,
+  };
+  setText(ctx, labelStyle);
+  const labelWidth = ctx.measureText(report.reportLabel).width;
+  const labelPillWidth = labelWidth + 18;
+  const labelPillX = width - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING - labelPillWidth;
+  drawPanel(
+    ctx,
+    labelPillX,
+    layout.topRowTop,
+    labelPillWidth,
+    24,
+    12,
+    palette.pillFill,
+    palette.cardBorderStrong,
+  );
+  drawTrackedText(ctx, report.reportLabel, labelPillX + 9, layout.topRowTop + 7, labelStyle);
+
+  drawTrackedText(ctx, report.title, REPORT_INFOGRAPHIC_HORIZONTAL_PADDING, layout.titleY, {
+    size: layout.titleFontSize,
+    weight: 700,
+    color: palette.ink,
+    tracking: -0.9,
+  });
+
+  layout.dateLines.forEach((line, index) => {
+    drawTrackedText(
+      ctx,
+      line,
+      REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
+      layout.dateY + index * DATE_LINE_HEIGHT,
+      { size: layout.dateFontSize, weight: 500, color: palette.mist },
+    );
+  });
+
+  const metaX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
+  drawPanel(ctx, metaX, layout.metaTop, CONTENT_WIDTH, layout.metaHeight, 12, palette.cardFill, palette.cardBorder);
+  drawTrackedText(ctx, "CUENTA", metaX + 12, layout.metaTop + 7, {
+    size: 7.2,
+    weight: 600,
+    family: "mono",
+    color: palette.dim,
+    tracking: 0.7,
+  });
+  layout.accountLines.forEach((line, index) => {
+    drawTrackedText(ctx, line, metaX + 12, layout.metaTop + 20 + index * 13, {
+      size: 10.2,
+      weight: 650,
+      color: palette.ink,
+    });
+  });
+
+  const operationsCount = `${summary.totalTrades} ${summary.totalTrades === 1 ? "operación" : "operaciones"}`;
+  drawTrackedText(ctx, "OPERACIONES", metaX + CONTENT_WIDTH - 12, layout.metaTop + 7, {
+    size: 7.2,
+    weight: 600,
+    family: "mono",
+    color: palette.dim,
+    tracking: 0.7,
+  }, "right");
+  drawTrackedText(ctx, operationsCount, metaX + CONTENT_WIDTH - 12, layout.metaTop + 20, {
+    size: 10.2,
+    weight: 650,
+    color: palette.ink,
+  }, "right");
+
+  /* Hero ------------------------------------------------------------------ */
+  const heroX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
+  drawPanel(ctx, heroX, layout.heroTop, CONTENT_WIDTH, layout.heroHeight, 20, style.fill, style.border, 1.1);
+
+  const heroInnerX = heroX + 18;
+  drawTrackedText(ctx, "RESULTADO NETO DEL PERÍODO", heroInnerX, layout.heroEyebrowY, {
+    size: 8.4,
+    weight: 600,
+    family: "mono",
+    color: palette.mist,
+    tracking: 0.75,
+  });
+
+  if (displayMode === "BOTH" && layout.heroSecondaryTop !== null && layout.heroSecondarySize !== null) {
+    drawTrackedText(ctx, formatReportR(summary.totalR), heroInnerX, layout.heroMainTop, {
+      size: layout.heroMainSize,
+      weight: 750,
+      color: style.accent,
+      tracking: -1.3,
+    });
+    drawTrackedText(
+      ctx,
+      formatReportMoney(summary.totalUsd, report.currency),
+      heroInnerX,
+      layout.heroSecondaryTop,
+      { size: layout.heroSecondarySize, weight: 650, color: palette.ink, tracking: -0.35 },
+    );
+  } else {
+    const primaryText =
+      displayMode === "R"
+        ? formatReportR(summary.totalR)
+        : formatReportMoney(summary.totalUsd, report.currency);
+    drawTrackedText(ctx, primaryText, heroInnerX, layout.heroMainTop, {
+      size: layout.heroMainSize,
+      weight: 750,
+      color: style.accent,
+      tracking: displayMode === "R" ? -1.8 : -1.1,
+    });
+  }
+
+  drawTrackedText(ctx, "ACTIVOS OPERADOS", heroInnerX, layout.heroAssetsLabelY, {
+    size: 7.4,
+    weight: 600,
+    family: "mono",
+    color: palette.dim,
+    tracking: 0.7,
+  });
+  layout.heroAssetLines.forEach((line, index) => {
+    drawTrackedText(
+      ctx,
+      line,
+      heroInnerX,
+      layout.heroAssetsY + index * layout.heroAssetLineHeight,
+      { size: 10.2, weight: 600, color: palette.ink },
+    );
+  });
+
+  /* KPI ------------------------------------------------------------------- */
+  layout.kpiItems.forEach((item, index) => {
+    const x = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING + index * (layout.kpiWidth + KPI_GAP);
+    const y = layout.kpiTop;
+    drawPanel(ctx, x, y, layout.kpiWidth, KPI_HEIGHT, 14, palette.cardFill, palette.cardBorder);
+    const innerX = x + 9;
+
+    drawTrackedText(ctx, item.label, innerX, y + 10, {
+      size: 7.5,
+      weight: 600,
+      family: "mono",
+      color: palette.dim,
+      tracking: 0.5,
+    });
+    drawTrackedText(ctx, item.value, innerX, y + 25, {
+      size: item.valueSize,
+      weight: 700,
+      color: palette.ink,
+      tracking: -0.45,
+    });
+    drawTrackedText(ctx, item.sub, innerX, y + 57, {
+      size: item.subSize,
+      weight: 600,
+      color: item.subColor,
+    });
+  });
+
+  /* Desglose -------------------------------------------------------------- */
+  drawTrackedText(
+    ctx,
+    "DESGLOSE OPERATIVO",
+    REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
+    layout.sectionTitleY,
+    { size: 8.6, weight: 600, family: "mono", color: palette.mist, tracking: 0.9 },
+  );
+  drawTrackedText(
+    ctx,
+    report.breakdownLabel,
+    width - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
+    layout.sectionTitleY + 0.3,
+    { size: 8.5, weight: 500, color: palette.dim },
+    "right",
+  );
+
+  if (layout.rows.length === 0) {
+    drawPanel(
+      ctx,
+      REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
+      layout.emptyTop,
+      CONTENT_WIDTH,
+      layout.emptyHeight,
+      16,
+      palette.cardFill,
+      palette.cardBorder,
+    );
+    drawTrackedText(
+      ctx,
+      "Sin operaciones registradas",
+      width / 2,
+      layout.emptyTop + 17,
+      { size: 11.5, weight: 650, color: palette.mist },
+      "center",
+    );
+    drawTrackedText(
+      ctx,
+      "No hay actividad para este período.",
+      width / 2,
+      layout.emptyTop + 37,
+      { size: 8.8, weight: 500, color: palette.dim },
+      "center",
+    );
+  } else {
+    const basisForRow = (row: PerformanceReportRow): number =>
+      displayMode === "USD" ? row.resultUsd : row.resultR;
+    const maxAbs = layout.rows.reduce(
+      (max, entry) => Math.max(max, Math.abs(basisForRow(entry.row))),
+      0,
+    );
+
+    layout.rows.forEach(({ top, height, row }) => {
+      const x = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
+      const innerX = x + 11;
+      const innerWidth = CONTENT_WIDTH - 22;
+      const rightWidth = displayMode === "BOTH" ? 103 : 91;
+      const leftWidth = innerWidth - rightWidth - 8;
+      const displayedSign =
+        displayMode === "USD" ? signOfValue(row.resultUsd) : row.sign;
+      const accent = rowColor(displayedSign);
+
+      drawPanel(ctx, x, top, CONTENT_WIDTH, height, 12, palette.rowFill, palette.rowBorder);
+      const title = truncateText(ctx, row.label, leftWidth, {
+        size: 10.7,
+        weight: 650,
+        color: palette.ink,
+      });
+      drawTrackedText(ctx, title, innerX, top + 9, {
+        size: 10.7,
+        weight: 650,
+        color: palette.ink,
+      });
+      drawTrackedText(
+        ctx,
+        row.detailLabel,
+        innerX,
+        top + 24,
+        { size: 8.4, weight: 550, color: report.period === "daily" ? accent : palette.dim },
+      );
+
+      const rightX = x + CONTENT_WIDTH - 11;
+      if (displayMode === "BOTH") {
+        const rText = formatReportR(row.resultR);
+        const usdText = formatReportMoney(row.resultUsd, report.currency);
+        const rSize = fitTextSize(ctx, rText, rightWidth, 10.8, 8.7, 700, "sans", -0.2);
+        const usdSize = fitTextSize(ctx, usdText, rightWidth, 9.6, 8, 650, "sans", -0.1);
+        drawTrackedText(ctx, rText, rightX, top + 8, {
+          size: rSize,
+          weight: 700,
+          color: accent,
+          tracking: -0.2,
+        }, "right");
+        drawTrackedText(ctx, usdText, rightX, top + 23, {
+          size: usdSize,
+          weight: 650,
+          color: accent,
+          tracking: -0.1,
+        }, "right");
+      } else {
+        const valueText =
+          displayMode === "R"
+            ? formatReportR(row.resultR)
+            : formatReportMoney(row.resultUsd, report.currency);
+        const valueSize = fitTextSize(ctx, valueText, rightWidth, 11.8, 9, 700, "sans", -0.25);
+        drawTrackedText(ctx, valueText, rightX, top + 11, {
+          size: valueSize,
+          weight: 700,
+          color: accent,
+          tracking: -0.25,
+        }, "right");
+      }
+
+      const trackX = innerX;
+      const trackY = top + height - 12;
+      drawFill(ctx, trackX, trackY, innerWidth, 4, 2, palette.track);
+      if (maxAbs > 0) {
+        const ratio = Math.min(1, Math.abs(basisForRow(row)) / maxAbs);
+        if (ratio > 0) drawFill(ctx, trackX, trackY, innerWidth * ratio, 4, 2, accent);
+      }
+    });
+  }
+
+  /* Pie ------------------------------------------------------------------- */
+  const efficiencyText =
+    summary.totalTrades > 0
+      ? `${summary.wins} de ${summary.totalTrades} ganados (${formatReportPercent(summary.winRatePct)})`
+      : "0 de 0 ganados (—)";
+  const balanceText = `Ganado ${formatReportR(summary.grossProfitR)}  |  Perdido ${formatReportR(-summary.grossLossR)}`;
+
+  const drawSummaryPill = (
+    top: number,
+    label: string,
+    value: string,
+    maxValueWidth: number,
+  ): void => {
+    drawPanel(
+      ctx,
+      REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
+      top,
+      CONTENT_WIDTH,
+      FOOTER_PILL_HEIGHT,
+      18.5,
+      palette.pillFill,
+      palette.cardBorder,
+    );
+    const labelX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING + 14;
+    const valueX = labelX + 65;
+    drawTrackedText(ctx, label, labelX, top + 13, {
+      size: 7.2,
+      weight: 600,
+      family: "mono",
+      color: palette.dim,
+      tracking: 0.65,
+    });
+    const valueSize = fitTextSize(ctx, value, maxValueWidth, 9.35, 7.2, 600);
+    drawTrackedText(ctx, value, valueX, top + 12.5, {
+      size: valueSize,
+      weight: 600,
+      color: palette.ink,
+    });
+  };
+
+  const summaryValueWidth =
+    CONTENT_WIDTH - 14 - 65 - 14;
+  drawSummaryPill(layout.efficiencyPillTop, "EFICIENCIA", efficiencyText, summaryValueWidth);
+  drawSummaryPill(layout.balancePillTop, "BALANCE", balanceText, summaryValueWidth);
+
+  drawBrandLockup(ctx, REPORT_INFOGRAPHIC_HORIZONTAL_PADDING, layout.footerBrandTop, 21, 15.5);
+
+  const statusColor =
+    report.status === "current"
+      ? palette.mint
+      : report.status === "future"
+        ? palette.gold
+        : palette.mist;
+  const statusStyle: TextStyle = { size: 8.5, weight: 650, color: statusColor };
+  setText(ctx, statusStyle);
+  const statusWidth = ctx.measureText(report.statusLabel).width;
+  const statusPillWidth = statusWidth + 30;
+  const statusPillX = width - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING - statusPillWidth;
+  drawPanel(
+    ctx,
+    statusPillX,
+    layout.footerBrandTop,
+    statusPillWidth,
+    24,
+    12,
+    palette.pillFill,
+    palette.cardBorder,
+  );
+  ctx.beginPath();
+  ctx.arc(statusPillX + 12, layout.footerBrandTop + 12, 2.6, 0, Math.PI * 2);
+  ctx.fillStyle = statusColor;
+  ctx.fill();
+  drawTrackedText(ctx, report.statusLabel, statusPillX + 19, layout.footerBrandTop + 7, statusStyle);
+
+  return layout;
+}
+
+/* ========================================================================== */
+/*  Canvas, fuentes y descarga                                                */
+/* ========================================================================== */
+
+/** Carga explícita de las dos fuentes variables antes de medir o exportar. */
+export async function ensureReportFonts(): Promise<void> {
+  if (typeof document === "undefined" || !("fonts" in document)) return;
+
+  const samples = [
+    '500 12px "Manrope Variable"',
+    '600 14px "Manrope Variable"',
+    '700 24px "Manrope Variable"',
+    '750 48px "Manrope Variable"',
+    '600 10px "JetBrains Mono Variable"',
+  ];
+  await Promise.all(
+    samples.map((font) =>
+      document.fonts.load(font, "Racha 0123456789 áéíóúñ (%) +−$").catch(() => []),
+    ),
+  );
+  await document.fonts.ready.catch(() => undefined);
+}
+
+/** 3× para informes normales; 2× si la lista es tan larga que 3× excede el canvas. */
+export function chooseReportExportPixelRatio(logicalHeight: number): number {
+  const height = Math.max(1, logicalHeight);
+  if (height * DEFAULT_EXPORT_PIXEL_RATIO <= MAX_EXPORT_CANVAS_HEIGHT) {
+    return DEFAULT_EXPORT_PIXEL_RATIO;
+  }
+  if (height * 2 <= MAX_EXPORT_CANVAS_HEIGHT) return 2;
+  return Math.max(1, Math.floor(MAX_EXPORT_CANVAS_HEIGHT / height));
+}
+
+/** Crea un canvas fuera de pantalla a la resolución solicitada. */
+export function renderPerformanceReportToCanvas(
+  report: PerformanceReport,
+  displayMode: PerformanceReportDisplayMode,
+  pixelRatio: number,
+): { canvas: HTMLCanvasElement; layout: ReportInfographicLayout } {
+  const measureCanvas = document.createElement("canvas");
+  const measureCtx = measureCanvas.getContext("2d");
+  if (!measureCtx) throw new Error("Canvas 2D no está disponible en este navegador.");
+
+  const measured = computeReportInfographicLayout(measureCtx, report, { displayMode });
+  const ratio = Math.max(1, pixelRatio);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(measured.width * ratio);
+  canvas.height = Math.round(measured.height * ratio);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D no está disponible en este navegador.");
+
+  const layout = drawPerformanceReportInfographic(ctx, report, { displayMode, pixelRatio: ratio });
+  return { canvas, layout };
+}
+
+export type ReportPngDownload = {
+  filename: string;
+  width: number;
+  height: number;
+  pixelRatio: number;
+  bytes: number;
+};
+
+/**
+ * Genera el PNG en memoria, lo descarga con un nombre descriptivo y devuelve
+ * las dimensiones reales para el aviso de éxito. Sin peticiones de red.
+ */
+export async function downloadPerformanceReportPng(
+  report: PerformanceReport,
+  displayMode: PerformanceReportDisplayMode,
+): Promise<ReportPngDownload> {
+  await ensureReportFonts();
+
+  const measureCanvas = document.createElement("canvas");
+  const measureCtx = measureCanvas.getContext("2d");
+  if (!measureCtx) throw new Error("Canvas 2D no está disponible en este navegador.");
+  const logical = computeReportInfographicLayout(measureCtx, report, { displayMode });
+  const pixelRatio = chooseReportExportPixelRatio(logical.height);
+  const { canvas } = renderPerformanceReportToCanvas(report, displayMode, pixelRatio);
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (result) => {
+        if (result) resolve(result);
+        else reject(new Error("El navegador no pudo codificar la infografía en PNG."));
+      },
+      "image/png",
+    );
+  });
+
+  const filename = buildPerformanceReportFilename(report.period, report.anchorDate);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.rel = "noopener";
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+  return {
+    filename,
+    width: canvas.width,
+    height: canvas.height,
+    pixelRatio,
+    bytes: blob.size,
+  };
+}
