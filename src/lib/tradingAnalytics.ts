@@ -1,4 +1,4 @@
-import type { Asset, DrawdownType, Portfolio, Trade } from "@/types/trading";
+import type { Asset, DrawdownType, Portfolio, System, Trade } from "@/types/trading";
 
 /**
  * RACHA · MOTOR ESTADÍSTICO (Fase 2)
@@ -1592,6 +1592,674 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
     nextDay,
   };
 }
+
+/* ========================================================================== */
+/*  Comparador de sistemas R:R lado a lado                                    */
+/* ========================================================================== */
+
+/**
+ * RACHA · COMPARADOR DE SISTEMAS
+ * ============================================================================
+ * Compara dos sistemas (p. ej. 1:0.5 vs 1:0.75) con la misma ventana temporal
+ * y el mismo universo de activos. Es una función pura: no consulta Supabase ni
+ * modifica el esquema; recibe las operaciones ya cargadas en WorkspaceProvider.
+ *
+ * Decisiones:
+ *
+ *  · Universo: TODAS las operaciones de la Bitácora Maestra cuyo system_id sea
+ *    el de alguno de los dos sistemas elegidos (la audiencia real/demo la
+ *    decide quien llama, igual que en el resto de la app). No se limita a los
+ *    pares activos de una cuenta: así la auditoría no queda sesgada por las
+ *    reglas de simulación de esa cuenta. Las operaciones con fecha o resultado
+ *    inválidos se descartan.
+ *
+ *  · Filtro de activos: por defecto se comparan solo los activos EN COMÚN, es
+ *    decir, los símbolos con al menos una operación en cada sistema dentro del
+ *    rango de fechas. También se puede pedir "all" (unión de ambos), un símbolo
+ *    concreto o una lista de símbolos. El filtro se aplica por símbolo; los
+ *    ids de activo son globales, pero el par sistema + activo es el que
+ *    identifica cada instrumento.
+ *
+ *  · Rango de fechas: inclusivo en ambos extremos (YYYY-MM-DD). Si se omite un
+ *    extremo, ese lado queda abierto. Un rango invertido simplemente no
+ *    incluye operaciones (no lanza error).
+ *
+ *  · Métricas en R: cada lado se calcula con el MISMO motor estadístico
+ *    (`calculateTradingAnalytics`) sobre sus operaciones filtradas. Por eso
+ *    Expectativa, Profit Factor, Kelly, Sharpe, Sortino, drawdown máximo y
+ *    racha perdedora coinciden con la definición del Análisis de Cuenta. Los
+ *    importes en dinero no forman parte de la comparación: todo se expresa en
+ *    R para que ambos sistemas sean comparables sea cual sea su capital.
+ *
+ *  · Acierto de equilibrio requerido: 1 / (1 + R:R objetivo) del sistema. Para
+ *    1:0.5 es 66,7 % y para 1:0.75 es 57,1 %. Es un umbral TEÓRICO basado en el
+ *    objetivo; el margen real (acierto real − umbral) indica si el sistema
+ *    supera ese equilibrio.
+ *
+ *  · Curva superpuesta: unión ordenada de las fechas operativas de ambos
+ *    sistemas. El acumulado de cada lado se arrastra (forward-fill) en las
+ *    fechas en las que ese sistema no operó, de modo que ambas curvas avanzan
+ *    en el mismo eje X sin inventar operaciones. Antes de la primera operación
+ *    de un sistema su acumulado es 0.
+ *
+ *  · Ganadores: solo se marca un ganador cuando AMBOS sistemas tienen muestra
+ *    en esa métrica y la diferencia supera la tolerancia numérica. Un empate o
+ *    una métrica sin muestra devuelven "none". Para Profit Factor, un sistema
+ *    con ganancias y sin pérdidas se considera mejor que uno finito (sin
+ *    devolver Infinity: el campo numérico sigue siendo null).
+ *
+ *  · Todos los números devueltos son finitos o null; nunca NaN/Infinity.
+ */
+
+/** Sistema mínimo que necesita el comparador. */
+export type ComparisonSystem = Pick<System, "id" | "nombre" | "rr_objetivo">;
+
+/**
+ * Filtro de activos del comparador:
+ *  · undefined / null / "common" → activos con operaciones en ambos sistemas.
+ *  · "all" → todos los activos con operaciones en cualquiera de los dos.
+ *  · "XAUUSD" → un único símbolo (sin distinguir mayúsculas/minúsculas).
+ *  · ["XAUUSD", "UK100"] → lista exacta de símbolos.
+ */
+export type ComparisonAssetFilter =
+  | "common"
+  | "all"
+  | string
+  | readonly string[]
+  | null
+  | undefined;
+
+export type TradingSystemComparisonInput = {
+  trades: readonly AnalyticsTrade[];
+  systems: readonly ComparisonSystem[];
+  /**
+   * Ids de los sistemas a comparar. Si se omiten, se eligen por defecto los
+   * sistemas con R:R objetivo 0.5 (A) y 0.75 (B); si no existen, el primero y
+   * el siguiente sistema distinto disponible.
+   */
+  systemAId?: string;
+  systemBId?: string;
+  /** Catálogo de activos para resolver el símbolo si la operación no lo trae. */
+  assets?: readonly Pick<Asset, "id" | "simbolo">[];
+  /** Por defecto, activos en común. Ver `ComparisonAssetFilter`. */
+  assetFilter?: ComparisonAssetFilter;
+  /** Límite inferior inclusivo (YYYY-MM-DD). */
+  dateFrom?: string | null;
+  /** Límite superior inclusivo (YYYY-MM-DD). */
+  dateTo?: string | null;
+};
+
+export type ComparisonWinner = "a" | "b" | "tie" | "none";
+
+export type SystemComparisonMetricKey =
+  | "winRatePct"
+  | "winRateMarginPct"
+  | "payoffReal"
+  | "payoffVsTargetRR"
+  | "expectancyR"
+  | "totalR"
+  | "profitFactor"
+  | "kellyPct"
+  | "sharpeAnnualized"
+  | "sortinoAnnualized"
+  | "maxDrawdownR"
+  | "maxLosingStreak";
+
+export type SystemComparisonWinners = Record<SystemComparisonMetricKey, ComparisonWinner>;
+
+export type SystemComparisonMetrics = {
+  totalOps: number;
+  winningOps: number;
+  losingOps: number;
+  breakEvenOps: number;
+  /** Fechas operativas distintas con al menos una operación. */
+  tradingDays: number;
+  /** Acierto real: operaciones ganadoras / total, en 0–100. */
+  winRatePct: number | null;
+  /** Acierto de equilibrio requerido por el R:R objetivo: 100 / (1 + R:R). */
+  requiredWinRatePct: number | null;
+  /** winRatePct − requiredWinRatePct, en puntos porcentuales. */
+  winRateMarginPct: number | null;
+  averageWinR: number | null;
+  /** Pérdida media con signo negativo. */
+  averageLossR: number | null;
+  payoffReal: number | null;
+  /** R:R objetivo del sistema (0.5, 0.75…). */
+  targetRR: number | null;
+  /** payoffReal − targetRR. */
+  payoffVsTargetRR: number | null;
+  /** R medio por operación. */
+  expectancyR: number | null;
+  /** Resultado acumulado: suma de resultado_r. */
+  totalR: number;
+  grossProfitR: number;
+  grossLossR: number;
+  /** Ganancia bruta / pérdida bruta. null si no hay pérdidas brutas o muestra. */
+  profitFactor: number | null;
+  /** Kelly completo: p − (1 − p) / payoff. Puede ser negativo. */
+  kellyFraction: number | null;
+  kellyPct: number | null;
+  sharpeAnnualized: number | null;
+  sortinoAnnualized: number | null;
+  /** Caída máxima desde un máximo previo con cierres diarios, en R. */
+  maxDrawdownR: number;
+  maxLosingStreak: number;
+};
+
+export type SystemComparisonSide = {
+  id: string;
+  nombre: string;
+  rrObjetivo: number | null;
+  metrics: SystemComparisonMetrics;
+};
+
+/** Punto de la curva superpuesta. Las fechas sin operación de un lado se arrastran. */
+export type OverlayEquityPoint = {
+  date: string;
+  cumulativeA: number;
+  cumulativeB: number;
+  /** R del día del Sistema A (0 si no operó ese día). */
+  dailyA: number;
+  dailyB: number;
+  tradesA: number;
+  tradesB: number;
+  /** Ventaja acumulada de A sobre B: cumulativeA − cumulativeB. */
+  advantageR: number;
+};
+
+export type AssetComparisonMetrics = {
+  totalOps: number;
+  winRatePct: number | null;
+  expectancyR: number | null;
+  /** R neto del activo en este sistema. */
+  totalR: number;
+};
+
+export type AssetComparisonWinners = {
+  winRatePct: ComparisonWinner;
+  expectancyR: ComparisonWinner;
+  totalR: ComparisonWinner;
+};
+
+/** Fila del desglose por activo: Sistema A y B lado a lado. */
+export type AssetComparisonRow = {
+  simbolo: string;
+  a: AssetComparisonMetrics;
+  b: AssetComparisonMetrics;
+  winners: AssetComparisonWinners;
+  /** Ganador por R neto; "none" si falta muestra en algún lado. */
+  overallWinner: ComparisonWinner;
+};
+
+export type SystemComparisonAssetScope = "common" | "all" | "selected";
+
+export type SystemComparisonMeta = {
+  assetScope: SystemComparisonAssetScope;
+  /** Símbolos que realmente entraron en la comparación (tras aplicar el filtro). */
+  selectedAssets: string[];
+  /** Símbolos con operaciones en ambos sistemas dentro del rango de fechas. */
+  commonAssets: string[];
+  /** Unión de símbolos con operaciones en alguno de los dos sistemas en el rango. */
+  availableAssets: string[];
+  dateFrom: string | null;
+  dateTo: string | null;
+  /** Primera y última fecha operativa incluidas en la comparación. */
+  firstDate: string | null;
+  lastDate: string | null;
+};
+
+export type SystemComparison = {
+  systemA: SystemComparisonSide;
+  systemB: SystemComparisonSide;
+  /** Serie temporal unificada por fecha operativa, con ambos acumulados en R. */
+  curve: OverlayEquityPoint[];
+  /** Desglose cruzado por activo (solo los activos seleccionados). */
+  byAsset: AssetComparisonRow[];
+  /** Mejor sistema en cada métrica global; "none" si no son comparables. */
+  winners: SystemComparisonWinners;
+  meta: SystemComparisonMeta;
+};
+
+type ComparisonCandidate = {
+  trade: AnalyticsTrade;
+  side: "a" | "b";
+  symbol: string;
+  date: string;
+  result: number;
+  createdAt: string;
+  id: string;
+  assetId: number;
+};
+
+const COMPARISON_BASE_PORTFOLIO: AnalyticsPortfolio = {
+  id: "racha-comparador",
+  nombre: "Comparador de sistemas",
+  // La comparación es 100 % en R: el capital solo alimenta métricas en $ que
+  // el comparador no expone. Valores neutros para no arrastrar configuración.
+  capital_base: 1,
+  riesgo_por_operacion: 0.01,
+  interes_compuesto: false,
+  moneda: "USD",
+  max_daily_dd_pct: null,
+  max_total_dd_pct: null,
+  tipo_dd_total: "estatico",
+};
+
+// El comparador solo usa métricas en R (independientes del instante actual).
+const COMPARISON_NOW = "2000-01-01T00:00:00.000Z";
+
+function validComparisonDateBound(value: unknown): string | null {
+  return typeof value === "string" && isValidIsoDate(value) ? value : null;
+}
+
+function normalizeComparisonAssetFilter(filter: ComparisonAssetFilter): {
+  scope: SystemComparisonAssetScope;
+  requested: string[];
+} {
+  if (filter === "all") return { scope: "all", requested: [] };
+  if (filter === undefined || filter === null || filter === "common") {
+    return { scope: "common", requested: [] };
+  }
+
+  const raw = typeof filter === "string" ? [filter] : [...filter];
+  const requested = [...new Set(raw.map((value) => String(value).trim().toUpperCase()).filter(Boolean))].sort(
+    (a, b) => a.localeCompare(b),
+  );
+
+  return requested.length === 0
+    ? { scope: "common", requested: [] }
+    : { scope: "selected", requested };
+}
+
+function comparisonSymbol(
+  trade: AnalyticsTrade,
+  symbolById: ReadonlyMap<number, string>,
+  assetId: number,
+): string {
+  const embedded = String(trade.asset?.simbolo ?? "").trim();
+  if (embedded) return embedded.toUpperCase();
+  const fallback = symbolById.get(assetId);
+  if (fallback) return fallback.trim().toUpperCase();
+  return `ACTIVO ${assetId}`;
+}
+
+function requiredWinRatePctForTarget(targetRR: number | null): number | null {
+  return targetRR !== null && targetRR > 0 ? 100 / (1 + targetRR) : null;
+}
+
+function comparisonWinner(
+  a: number | null | undefined,
+  b: number | null | undefined,
+  higherIsBetter = true,
+): ComparisonWinner {
+  if (
+    a === null ||
+    a === undefined ||
+    b === null ||
+    b === undefined ||
+    !Number.isFinite(a) ||
+    !Number.isFinite(b)
+  ) {
+    return "none";
+  }
+  if (Math.abs(a - b) <= EPSILON) return "tie";
+  return (higherIsBetter ? a > b : a < b) ? "a" : "b";
+}
+
+function comparisonProfitFactorWinner(
+  a: SystemComparisonMetrics,
+  b: SystemComparisonMetrics,
+): ComparisonWinner {
+  if (a.totalOps <= 0 || b.totalOps <= 0) return "none";
+
+  const aProfitableWithoutLosses = a.grossLossR <= EPSILON && a.grossProfitR > EPSILON;
+  const bProfitableWithoutLosses = b.grossLossR <= EPSILON && b.grossProfitR > EPSILON;
+  if (aProfitableWithoutLosses && bProfitableWithoutLosses) return "tie";
+  if (aProfitableWithoutLosses) return "a";
+  if (bProfitableWithoutLosses) return "b";
+
+  return comparisonWinner(a.profitFactor, b.profitFactor, true);
+}
+
+function buildOverlayCurve(
+  seriesA: readonly DailyEquityPoint[],
+  seriesB: readonly DailyEquityPoint[],
+): OverlayEquityPoint[] {
+  const byDateA = new Map(seriesA.map((point) => [point.date, point]));
+  const byDateB = new Map(seriesB.map((point) => [point.date, point]));
+  const dates = [...new Set([...byDateA.keys(), ...byDateB.keys()])].sort((a, b) =>
+    a.localeCompare(b),
+  );
+
+  let cumulativeA = 0;
+  let cumulativeB = 0;
+
+  return dates.map((date) => {
+    const pointA = byDateA.get(date);
+    const pointB = byDateB.get(date);
+    if (pointA) cumulativeA = pointA.cumulativeR;
+    if (pointB) cumulativeB = pointB.cumulativeR;
+    const advantageR = cumulativeA - cumulativeB;
+
+    return {
+      date,
+      cumulativeA,
+      cumulativeB,
+      dailyA: pointA?.dailyR ?? 0,
+      dailyB: pointB?.dailyR ?? 0,
+      tradesA: pointA?.trades ?? 0,
+      tradesB: pointB?.trades ?? 0,
+      advantageR: advantageR === 0 ? 0 : advantageR,
+    };
+  });
+}
+
+function summarizeAssetCandidates(candidates: readonly ComparisonCandidate[]): AssetComparisonMetrics {
+  let totalR = 0;
+  let wins = 0;
+  for (const candidate of candidates) {
+    totalR += candidate.result;
+    if (candidate.result > 0) wins += 1;
+  }
+
+  const totalOps = candidates.length;
+  return {
+    totalOps,
+    winRatePct: totalOps > 0 ? (wins / totalOps) * 100 : null,
+    expectancyR: totalOps > 0 ? totalR / totalOps : null,
+    totalR,
+  };
+}
+
+type ComparisonSideResult = {
+  metrics: SystemComparisonMetrics;
+  dailySeries: DailyEquityPoint[];
+};
+
+function calculateComparisonSide(
+  system: ComparisonSystem,
+  targetRR: number | null,
+  candidates: readonly ComparisonCandidate[],
+): ComparisonSideResult {
+  const assetIds = new Set<number>();
+  const assets: SimulationAsset[] = [];
+  for (const candidate of candidates) {
+    if (assetIds.has(candidate.assetId)) continue;
+    assetIds.add(candidate.assetId);
+    assets.push({
+      id: candidate.assetId,
+      system_id: system.id,
+      simbolo: candidate.symbol,
+      rr_objetivo: targetRR ?? 0,
+      desplazamiento_dia: 0,
+      orden_intradia: 0,
+      activo_en_simulacion: true,
+    });
+  }
+
+  const analytics = calculateTradingAnalytics({
+    trades: candidates.map((candidate) => candidate.trade),
+    portfolio: COMPARISON_BASE_PORTFOLIO,
+    assets,
+    now: COMPARISON_NOW,
+  });
+  const { edge, daily } = analytics;
+
+  const winRatePct = edge.winRatePct;
+  const requiredWinRatePct = requiredWinRatePctForTarget(targetRR);
+  const rawWinRateMarginPct =
+    winRatePct !== null && requiredWinRatePct !== null
+      ? winRatePct - requiredWinRatePct
+      : null;
+  const winRateMarginPct =
+    rawWinRateMarginPct !== null && Math.abs(rawWinRateMarginPct) <= EPSILON
+      ? 0
+      : rawWinRateMarginPct;
+  const rawPayoffVsTargetRR =
+    edge.payoffReal !== null && targetRR !== null ? edge.payoffReal - targetRR : null;
+  const payoffVsTargetRR =
+    rawPayoffVsTargetRR !== null && Math.abs(rawPayoffVsTargetRR) <= EPSILON
+      ? 0
+      : rawPayoffVsTargetRR;
+
+  const metrics: SystemComparisonMetrics = {
+    totalOps: edge.totalOps,
+    winningOps: edge.winningOps,
+    losingOps: edge.losingOps,
+    breakEvenOps: edge.breakEvenOps,
+    tradingDays: daily.tradingDays,
+    winRatePct,
+    requiredWinRatePct,
+    winRateMarginPct,
+    averageWinR: edge.averageWinR,
+    averageLossR: edge.averageLossR,
+    payoffReal: edge.payoffReal,
+    targetRR,
+    payoffVsTargetRR,
+    expectancyR: edge.expectancyR,
+    totalR: edge.totalR,
+    grossProfitR: edge.grossProfitR,
+    grossLossR: edge.grossLossR,
+    profitFactor: edge.profitFactor,
+    kellyFraction: edge.kellyFraction,
+    kellyPct: edge.kellyPct,
+    sharpeAnnualized: daily.sharpeAnnualized,
+    sortinoAnnualized: daily.sortinoAnnualized,
+    maxDrawdownR: daily.maxDrawdownR,
+    maxLosingStreak: edge.maxLosingStreak,
+  };
+
+  return { metrics, dailySeries: daily.series };
+}
+
+/**
+ * Compara dos sistemas R:R con los mismos filtros y devuelve métricas, curva
+ * superpuesta, desglose por activo y ganadores por métrica.
+ *
+ * Si se omiten los ids, se eligen por defecto los sistemas 1:0.5 (A) y 1:0.75
+ * (B); si no existen, el primero y el siguiente sistema distinto. Devuelve
+ * `null` si un id explícito no existe en `systems` o si no hay dos sistemas.
+ * Si los dos ids son iguales, ambos lados se calculan con las mismas
+ * operaciones (todas las comparaciones quedan empatadas).
+ */
+export function compareTradingSystems(
+  input: TradingSystemComparisonInput,
+): SystemComparison | null {
+  const byTarget = (target: number): ComparisonSystem | null =>
+    input.systems.find((system) => Math.abs(Number(system.rr_objetivo) - target) < 0.0005) ?? null;
+
+  const systemA =
+    input.systemAId !== undefined
+      ? input.systems.find((system) => system.id === input.systemAId) ?? null
+      : (byTarget(0.5) ?? input.systems[0] ?? null);
+  const systemB =
+    input.systemBId !== undefined
+      ? input.systems.find((system) => system.id === input.systemBId) ?? null
+      : (byTarget(0.75) ??
+        input.systems.find((system) => system.id !== systemA?.id) ??
+        null);
+  if (!systemA || !systemB) return null;
+
+  const targetRRA = Number(systemA.rr_objetivo);
+  const targetRRB = Number(systemB.rr_objetivo);
+  const rrA = Number.isFinite(targetRRA) && targetRRA > 0 ? targetRRA : null;
+  const rrB = Number.isFinite(targetRRB) && targetRRB > 0 ? targetRRB : null;
+
+  const dateFrom = validComparisonDateBound(input.dateFrom);
+  const dateTo = validComparisonDateBound(input.dateTo);
+  const assetFilter = normalizeComparisonAssetFilter(input.assetFilter);
+
+  const symbolById = new Map<number, string>();
+  for (const asset of input.assets ?? []) {
+    const id = Number(asset.id);
+    if (Number.isFinite(id) && asset.simbolo && !symbolById.has(id)) {
+      symbolById.set(id, String(asset.simbolo));
+    }
+  }
+
+  const candidates: ComparisonCandidate[] = [];
+  for (const trade of input.trades) {
+    const sides: Array<"a" | "b"> = [];
+    if (trade.system_id === systemA.id) sides.push("a");
+    if (trade.system_id === systemB.id) sides.push("b");
+    if (sides.length === 0) continue;
+
+    const date = String(trade.fecha_operativa ?? "");
+    const result = Number(trade.resultado_r);
+    const assetId = Number(trade.asset_id);
+    if (!isValidIsoDate(date) || !Number.isFinite(result) || !Number.isFinite(assetId)) {
+      continue;
+    }
+    if (dateFrom !== null && date < dateFrom) continue;
+    if (dateTo !== null && date > dateTo) continue;
+
+    const symbol = comparisonSymbol(trade, symbolById, assetId);
+    for (const side of sides) {
+      candidates.push({
+        trade,
+        side,
+        symbol,
+        date,
+        result,
+        createdAt: String(trade.created_at ?? ""),
+        id: String(trade.id ?? ""),
+        assetId,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => {
+    const byDate = a.date.localeCompare(b.date);
+    if (byDate !== 0) return byDate;
+    const byCreation = a.createdAt.localeCompare(b.createdAt);
+    if (byCreation !== 0) return byCreation;
+    const byId = a.id.localeCompare(b.id);
+    if (byId !== 0) return byId;
+    return a.side.localeCompare(b.side);
+  });
+
+  const symbolsA = new Set(
+    candidates.filter((candidate) => candidate.side === "a").map((candidate) => candidate.symbol),
+  );
+  const symbolsB = new Set(
+    candidates.filter((candidate) => candidate.side === "b").map((candidate) => candidate.symbol),
+  );
+  const availableAssets = [...new Set([...symbolsA, ...symbolsB])].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  const commonAssets = availableAssets.filter(
+    (symbol) => symbolsA.has(symbol) && symbolsB.has(symbol),
+  );
+
+  let selectedAssets: string[];
+  if (assetFilter.scope === "common") {
+    selectedAssets = commonAssets;
+  } else if (assetFilter.scope === "all") {
+    selectedAssets = availableAssets;
+  } else {
+    const availableSet = new Set(availableAssets);
+    selectedAssets = assetFilter.requested
+      .filter((symbol) => availableSet.has(symbol))
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  const selectedSet = new Set(selectedAssets);
+  const scoped = candidates.filter((candidate) => selectedSet.has(candidate.symbol));
+  const scopedA = scoped.filter((candidate) => candidate.side === "a");
+  const scopedB = scoped.filter((candidate) => candidate.side === "b");
+
+  const sideA = calculateComparisonSide(systemA, rrA, scopedA);
+  const sideB = calculateComparisonSide(systemB, rrB, scopedB);
+  const metricsA = sideA.metrics;
+  const metricsB = sideB.metrics;
+  const bothHaveData = metricsA.totalOps > 0 && metricsB.totalOps > 0;
+
+  const pickWinner = (
+    a: number | null,
+    b: number | null,
+    higherIsBetter = true,
+  ): ComparisonWinner =>
+    bothHaveData ? comparisonWinner(a, b, higherIsBetter) : "none";
+
+  const winners: SystemComparisonWinners = {
+    winRatePct: pickWinner(metricsA.winRatePct, metricsB.winRatePct, true),
+    winRateMarginPct: pickWinner(metricsA.winRateMarginPct, metricsB.winRateMarginPct, true),
+    payoffReal: pickWinner(metricsA.payoffReal, metricsB.payoffReal, true),
+    payoffVsTargetRR: pickWinner(metricsA.payoffVsTargetRR, metricsB.payoffVsTargetRR, true),
+    expectancyR: pickWinner(metricsA.expectancyR, metricsB.expectancyR, true),
+    totalR: pickWinner(metricsA.totalR, metricsB.totalR, true),
+    profitFactor: comparisonProfitFactorWinner(metricsA, metricsB),
+    kellyPct: pickWinner(metricsA.kellyPct, metricsB.kellyPct, true),
+    sharpeAnnualized: pickWinner(metricsA.sharpeAnnualized, metricsB.sharpeAnnualized, true),
+    sortinoAnnualized: pickWinner(metricsA.sortinoAnnualized, metricsB.sortinoAnnualized, true),
+    maxDrawdownR: pickWinner(metricsA.maxDrawdownR, metricsB.maxDrawdownR, false),
+    maxLosingStreak: pickWinner(metricsA.maxLosingStreak, metricsB.maxLosingStreak, false),
+  };
+
+  const candidatesBySymbol = new Map<string, ComparisonCandidate[]>();
+  for (const candidate of scoped) {
+    const bucket = candidatesBySymbol.get(candidate.symbol);
+    if (bucket) bucket.push(candidate);
+    else candidatesBySymbol.set(candidate.symbol, [candidate]);
+  }
+
+  const byAsset: AssetComparisonRow[] = selectedAssets.map((simbolo) => {
+    const bucket = candidatesBySymbol.get(simbolo) ?? [];
+    const a = summarizeAssetCandidates(bucket.filter((candidate) => candidate.side === "a"));
+    const b = summarizeAssetCandidates(bucket.filter((candidate) => candidate.side === "b"));
+    const assetWinners: AssetComparisonWinners = {
+      winRatePct: comparisonWinner(a.winRatePct, b.winRatePct, true),
+      expectancyR: comparisonWinner(a.expectancyR, b.expectancyR, true),
+      totalR: comparisonWinner(
+        a.totalOps > 0 ? a.totalR : null,
+        b.totalOps > 0 ? b.totalR : null,
+        true,
+      ),
+    };
+
+    return {
+      simbolo,
+      a,
+      b,
+      winners: assetWinners,
+      overallWinner: assetWinners.totalR,
+    };
+  });
+
+  const firstDate = scoped.length > 0 ? scoped[0].date : null;
+  const lastDate = scoped.length > 0 ? scoped[scoped.length - 1].date : null;
+
+  return {
+    systemA: {
+      id: systemA.id,
+      nombre: String(systemA.nombre || systemA.id),
+      rrObjetivo: rrA,
+      metrics: metricsA,
+    },
+    systemB: {
+      id: systemB.id,
+      nombre: String(systemB.nombre || systemB.id),
+      rrObjetivo: rrB,
+      metrics: metricsB,
+    },
+    curve: buildOverlayCurve(sideA.dailySeries, sideB.dailySeries),
+    byAsset,
+    winners,
+    meta: {
+      assetScope: assetFilter.scope,
+      selectedAssets,
+      commonAssets,
+      availableAssets,
+      dateFrom,
+      dateTo,
+      firstDate,
+      lastDate,
+    },
+  };
+}
+
+/** Nombre en español del comparador, equivalente a `compareTradingSystems`. */
+export const compararSistemasTrading = compareTradingSystems;
 
 /**
  * Nombre alternativo en español para el punto de entrada principal.
