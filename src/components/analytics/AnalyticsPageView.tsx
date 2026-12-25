@@ -8,6 +8,7 @@ import { MonteCarloPanel } from "@/components/analytics/MonteCarloPanel";
 import { SystemComparator } from "@/components/analytics/SystemComparator";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { LiveRiskControl } from "@/components/simulation/LiveRiskControl";
 import { SimulationAssetChips } from "@/components/simulation/SimulationAssetChips";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { cn } from "@/lib/format";
@@ -21,6 +22,7 @@ export function AnalyticsPageView() {
     assignedPortfolioTrades,
     activeSimulationAssets,
     activePortfolio: selected,
+    simulationPortfolio,
   } = useWorkspace();
 
   const [mode, setMode] = useState<AnalyticsMode>("account");
@@ -36,7 +38,7 @@ export function AnalyticsPageView() {
   const analytics = selected
     ? calculateTradingAnalytics({
         trades: assignedPortfolioTrades,
-        portfolio: selected,
+        portfolio: simulationPortfolio ?? selected,
         assets: activeSimulationAssets,
         now: new Date(),
       })
@@ -54,6 +56,13 @@ export function AnalyticsPageView() {
         description="Salud de la cuenta, edge por operación, riesgo diario y patrones. Compara tus sistemas R:R lado a lado o simula 1.000 futuros con Montecarlo para medir la probabilidad de meta y de ruina. Calculado en vivo con tus datos y la Bitácora Maestra."
         action={portfolios.length > 0 ? <AccountSwitcher /> : undefined}
       />
+
+      {selected && analytics ? (
+        <>
+          <SimulationAssetChips key={`assets-${selected.id}`} />
+          <LiveRiskControl key={`live-risk-${selected.id}`} />
+        </>
+      ) : null}
 
       <div className="surface-card mt-6 p-1.5" role="group" aria-label="Vista de análisis">
         <div className="grid gap-1.5 sm:grid-cols-3">
@@ -203,10 +212,7 @@ export function AnalyticsPageView() {
             </div>
           </section>
         ) : (
-          <>
-            <SimulationAssetChips key={selected.id} />
-            <AnalyticsView analytics={analytics} />
-          </>
+          <AnalyticsView analytics={analytics} />
         )}
       </div>
 
@@ -223,7 +229,7 @@ export function AnalyticsPageView() {
               key={selected.id}
               analytics={analytics}
               trades={assignedPortfolioTrades}
-              portfolio={selected}
+              portfolio={simulationPortfolio ?? selected}
               assets={activeSimulationAssets}
             />
           ) : (

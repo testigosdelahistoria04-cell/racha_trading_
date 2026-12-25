@@ -437,6 +437,11 @@ export type DailyAnalytics = {
   /** Caída máxima desde un máximo previo usando cierres diarios, en R y $. */
   maxDrawdownR: number;
   maxDrawdownUsd: number;
+  /**
+   * Caída máxima desde un máximo previo de equity, en porcentaje del máximo.
+   * Se mide con los cierres diarios, igual que `maxDrawdownUsd`.
+   */
+  maxDrawdownPct: number;
   /** Net profit / max drawdown. `recoveryFactor` usa $; se añade la versión en R. */
   recoveryFactor: number | null;
   recoveryFactorR: number | null;
@@ -504,6 +509,15 @@ export type AccountHealth = {
   riskPerRUsd: number;
   daily: DailyAccountHealth;
   total: TotalAccountHealth;
+  /**
+   * Umbral de riesgo por operación (fracción 0–1) al que se habría violado cada
+   * límite al reproducir el historial incluido hasta hoy. `null` significa que
+   * no hay límite configurado, que no hay historial o que ni al 100 % se viola.
+   */
+  riskThresholds: {
+    daily: number | null;
+    total: number | null;
+  };
 };
 
 export type PerformanceBucket = {
@@ -814,6 +828,7 @@ function computeDailyAnalytics(
   let peakEquity = capitalBase;
   let maxDrawdownR = 0;
   let maxDrawdownUsd = 0;
+  let maxDrawdownPct = 0;
   let daysInDrawdown = 0;
   let positiveDays = 0;
   let negativeDays = 0;
@@ -858,8 +873,10 @@ function computeDailyAnalytics(
 
     const drawdownR = Math.max(0, peakR - cumulativeR);
     const drawdownUsd = Math.max(0, peakEquity - equity);
+    const drawdownPct = peakEquity > 0 ? (drawdownUsd / peakEquity) * 100 : 0;
     if (drawdownR > maxDrawdownR) maxDrawdownR = drawdownR;
     if (drawdownUsd > maxDrawdownUsd) maxDrawdownUsd = drawdownUsd;
+    if (drawdownPct > maxDrawdownPct) maxDrawdownPct = drawdownPct;
 
     const inDrawdown = drawdownR > EPSILON;
     if (inDrawdown) daysInDrawdown += 1;
@@ -941,6 +958,7 @@ function computeDailyAnalytics(
     sortinoAnnualized,
     maxDrawdownR,
     maxDrawdownUsd,
+    maxDrawdownPct,
     recoveryFactor: maxDrawdownUsd > EPSILON ? netProfitUsd / maxDrawdownUsd : null,
     recoveryFactorR: maxDrawdownR > EPSILON ? cumulativeR / maxDrawdownR : null,
     pctDaysInDrawdown: countDays > 0 ? (daysInDrawdown / countDays) * 100 : null,
@@ -955,6 +973,126 @@ function computeDailyAnalytics(
   };
 
   return { daily, dayStats };
+}
+
+type RiskBreachFlags = {
+  daily: boolean;
+  total: boolean;
+};
+
+/**
+ * Reproduce el historial con una fracción de riesgo concreta y responde si en
+ * algún momento se habría tocado el límite diario o el total. Se usa solo para
+ * encontrar el umbral de riesgo; no altera la simulación principal.
+ */
+function replayRiskBreach(
+  sortedTrades: readonly NormalizedTrade[],
+  params: PortfolioParams,
+  riskFraction: number,
+): RiskBreachFlags {
+  const { capitalBase, compounding, drawdownType, maxDailyDdPct, maxTotalDdPct } = params;
+
+  let equity = capitalBase;
+  let peakEquity = capitalBase;
+  let dailyBreached = false;
+  let totalBreached = false;
+  let index = 0;
+
+  while (index < sortedTrades.length && !(dailyBreached && totalBreached)) {
+    const date = sortedTrades[index].fecha;
+    const startEquity = equity;
+    let lowEquity = startEquity;
+
+    while (index < sortedTrades.length && sortedTrades[index].fecha === date) {
+      const trade = sortedTrades[index];
+      const risk = riskDollarsAtEquity(equity, compounding, capitalBase, riskFraction);
+      equity += trade.resultadoR * risk;
+      if (equity < lowEquity) lowEquity = equity;
+      if (equity > peakEquity) peakEquity = equity;
+
+      if (!totalBreached && maxTotalDdPct !== null) {
+        const reference = drawdownType === "trailing" ? peakEquity : capitalBase;
+        if (reference > 0) {
+          const drawdownPct = (Math.max(0, reference - equity) / reference) * 100;
+          if (drawdownPct >= maxTotalDdPct - EPSILON) totalBreached = true;
+        }
+      }
+
+      index += 1;
+    }
+
+    if (!dailyBreached && maxDailyDdPct !== null && startEquity > 0) {
+      const drawdownPct = (Math.max(0, startEquity - lowEquity) / startEquity) * 100;
+      if (drawdownPct >= maxDailyDdPct - EPSILON) dailyBreached = true;
+    }
+  }
+
+  return { daily: dailyBreached, total: totalBreached };
+}
+
+/**
+ * Busca el menor riesgo al que se perfora un límite con el historial contado.
+ * El muestreo logarítmico evita asumir monotonía con interés compuesto; tras
+ * el primer punto que perfora se afina el umbral con bisección.
+ */
+function computeRiskThresholds(
+  sortedTrades: readonly NormalizedTrade[],
+  params: PortfolioParams,
+  bogotaToday: string,
+): AccountHealth["riskThresholds"] {
+  const thresholds: AccountHealth["riskThresholds"] = { daily: null, total: null };
+  if (params.maxDailyDdPct === null && params.maxTotalDdPct === null) return thresholds;
+
+  // Mismo corte que la salud: las fechas operativas futuras todavía no cuentan.
+  let firstFutureIndex = sortedTrades.length;
+  for (let i = 0; i < sortedTrades.length; i += 1) {
+    if (sortedTrades[i].fecha > bogotaToday) {
+      firstFutureIndex = i;
+      break;
+    }
+  }
+  const countedTrades = sortedTrades.slice(0, firstFutureIndex);
+  if (countedTrades.length === 0) return thresholds;
+
+  const MIN_RISK = 0.00001; // 0,001 %: mínimo positivo que admite numeric(6,5).
+  const MAX_RISK = 1;
+  const GRID_STEPS = 160;
+
+  const findThreshold = (kind: keyof RiskBreachFlags): number | null => {
+    const limit = kind === "daily" ? params.maxDailyDdPct : params.maxTotalDdPct;
+    if (limit === null) return null;
+
+    const breachesAt = (riskFraction: number): boolean =>
+      replayRiskBreach(countedTrades, params, riskFraction)[kind];
+
+    if (!breachesAt(MAX_RISK)) return null;
+    if (breachesAt(MIN_RISK)) return MIN_RISK;
+
+    let previous = MIN_RISK;
+    for (let step = 1; step <= GRID_STEPS; step += 1) {
+      const candidate =
+        MIN_RISK * Math.pow(MAX_RISK / MIN_RISK, step / GRID_STEPS);
+      if (!breachesAt(candidate)) {
+        previous = candidate;
+        continue;
+      }
+
+      let low = previous;
+      let high = candidate;
+      for (let iteration = 0; iteration < 32; iteration += 1) {
+        const middle = (low + high) / 2;
+        if (breachesAt(middle)) high = middle;
+        else low = middle;
+      }
+      return high;
+    }
+
+    return null;
+  };
+
+  thresholds.daily = findThreshold("daily");
+  thresholds.total = findThreshold("total");
+  return thresholds;
 }
 
 function computeAccountHealth(
@@ -1095,6 +1233,7 @@ function computeAccountHealth(
     riskPerRUsd: riskPerRNow,
     daily,
     total,
+    riskThresholds: computeRiskThresholds(sortedTrades, params, bogotaToday),
   };
 }
 

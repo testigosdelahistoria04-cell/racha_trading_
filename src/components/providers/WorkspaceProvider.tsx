@@ -127,8 +127,25 @@ type WorkspaceState = WorkspaceData & {
   activePortfolioId: string | null;
 };
 
+type LiveSimulationOverride = {
+  portfolioId: string;
+  /** Fracción 0–1 (0.01 = 1 %). */
+  riskFraction: number;
+  compounding: boolean;
+};
+
 type WorkspaceContextValue = WorkspaceState & {
   activePortfolio: Portfolio | null;
+  /**
+   * Cuenta activa con el riesgo por operación y el interés compuesto de la
+   * simulación en vivo. Es la fuente única que consumen Panel, Análisis,
+   * Calendario y Montecarlo; nunca modifica Supabase hasta «Guardar en cuenta».
+   */
+  simulationPortfolio: Portfolio | null;
+  simulationRiskFraction: number;
+  simulationCompounding: boolean;
+  /** True cuando la simulación difiere del riesgo/interés guardados en la cuenta. */
+  isSimulationDirty: boolean;
   /** Reglas de la cuenta activa, incluidas las pausadas, para los chips en vivo. */
   activePortfolioRules: PortfolioRule[];
   /** Pares activos de la cuenta activa listos para el motor estadístico. */
@@ -139,6 +156,11 @@ type WorkspaceContextValue = WorkspaceState & {
   assignedPortfolioTrades: Trade[];
   refreshWorkspace: () => Promise<void>;
   setActivePortfolio: (portfolioId: string) => void;
+  setSimulationRiskFraction: (riskFraction: number) => void;
+  setSimulationCompounding: (compounding: boolean) => void;
+  restoreSimulationSettings: () => void;
+  /** Persiste riesgo_por_operacion + interes_compuesto de la cuenta activa. */
+  saveSimulationSettings: () => Promise<MutationResult>;
   createTrade: (input: TradeWriteInput) => Promise<MutationResult>;
   updateTrade: (tradeId: string, input: TradeUpdateInput) => Promise<MutationResult>;
   deleteTrade: (tradeId: string) => Promise<MutationResult>;
@@ -209,6 +231,13 @@ const INITIAL_STATE: WorkspaceState = {
 function toNumber(value: unknown, fallback = 0): number {
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+/** Limita la fracción de riesgo a 0–1 y la redondea a numeric(6,5). */
+function clampRiskFraction(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  const clamped = Math.min(1, Math.max(0, value));
+  return Math.round(clamped * 100_000) / 100_000;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -764,6 +793,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  const [liveSimulation, setLiveSimulation] = useState<LiveSimulationOverride | null>(null);
+  const liveSimulationRef = useRef<LiveSimulationOverride | null>(null);
+  liveSimulationRef.current = liveSimulation;
+
   const mutationRevision = useRef(0);
   const pendingMutationsRef = useRef(0);
   const refreshPromiseRef = useRef<Promise<void> | null>(null);
@@ -898,6 +931,154 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [applyActivePortfolio],
   );
+
+  /* -------------------------- Simulación en vivo ------------------------- */
+
+  const liveSimulationBase = useCallback((): LiveSimulationOverride | null => {
+    const current = stateRef.current;
+    const portfolio = current.portfolios.find(
+      (candidate) => candidate.id === current.activePortfolioId,
+    );
+    if (!portfolio) return null;
+
+    const live = liveSimulationRef.current;
+    if (live && live.portfolioId === portfolio.id) return live;
+    return {
+      portfolioId: portfolio.id,
+      riskFraction: clampRiskFraction(portfolio.riesgo_por_operacion),
+      compounding: Boolean(portfolio.interes_compuesto),
+    };
+  }, []);
+
+  const setSimulationRiskFraction = useCallback(
+    (riskFraction: number) => {
+      const base = liveSimulationBase();
+      if (!base) return;
+      const next = clampRiskFraction(riskFraction);
+      if (Math.abs(base.riskFraction - next) < 1e-9) return;
+
+      const updated = { ...base, riskFraction: next };
+      liveSimulationRef.current = updated;
+      setLiveSimulation(updated);
+    },
+    [liveSimulationBase],
+  );
+
+  const setSimulationCompounding = useCallback(
+    (compounding: boolean) => {
+      const base = liveSimulationBase();
+      if (!base) return;
+      const next = Boolean(compounding);
+      if (base.compounding === next) return;
+
+      const updated = { ...base, compounding: next };
+      liveSimulationRef.current = updated;
+      setLiveSimulation(updated);
+    },
+    [liveSimulationBase],
+  );
+
+  const restoreSimulationSettings = useCallback(() => {
+    liveSimulationRef.current = null;
+    setLiveSimulation(null);
+  }, []);
+
+  const saveSimulationSettings = useCallback(async (): Promise<MutationResult> => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return { error: { message: notConfiguredError().message } };
+
+    const current = stateRef.current;
+    const original = current.portfolios.find(
+      (portfolio) => portfolio.id === current.activePortfolioId,
+    );
+    if (!original) return { error: { message: "No hay una cuenta activa para guardar." } };
+
+    const live =
+      liveSimulationRef.current?.portfolioId === original.id
+        ? liveSimulationRef.current
+        : null;
+    const nextRisk = clampRiskFraction(
+      live ? live.riskFraction : original.riesgo_por_operacion,
+    );
+    const nextCompounding = live ? live.compounding : original.interes_compuesto;
+
+    if (nextRisk <= 0 || nextRisk > 1) {
+      return {
+        error: {
+          message: "El riesgo por operación debe ser mayor que 0 % y como máximo 100 %.",
+        },
+      };
+    }
+
+    if (
+      Math.abs(nextRisk - original.riesgo_por_operacion) < 1e-9 &&
+      nextCompounding === original.interes_compuesto
+    ) {
+      liveSimulationRef.current = null;
+      setLiveSimulation(null);
+      return { error: null };
+    }
+
+    const optimistic: Portfolio = {
+      ...original,
+      riesgo_por_operacion: nextRisk,
+      interes_compuesto: nextCompounding,
+    };
+
+    pendingMutationsRef.current += 1;
+    mutationRevision.current += 1;
+    setState((last) => ({
+      ...last,
+      portfolios: last.portfolios.map((portfolio) =>
+        portfolio.id === original.id ? optimistic : portfolio,
+      ),
+    }));
+
+    const rollback = () => {
+      mutationRevision.current += 1;
+      setState((last) => ({
+        ...last,
+        portfolios: last.portfolios.map((portfolio) =>
+          portfolio.id === original.id ? original : portfolio,
+        ),
+      }));
+    };
+
+    try {
+      const { data, error } = await supabase
+        .from("portfolios")
+        .update({
+          riesgo_por_operacion: nextRisk,
+          interes_compuesto: nextCompounding,
+        })
+        .eq("id", original.id)
+        .select("id");
+
+      if (error || !data || data.length === 0) {
+        rollback();
+        return {
+          error: error
+            ? portfolioFailure(error)
+            : { message: "La cuenta ya no existe. Recarga la página." },
+        };
+      }
+
+      liveSimulationRef.current = null;
+      setLiveSimulation(null);
+      void refreshWorkspace();
+      return { error: null };
+    } catch (caught) {
+      console.error("[racha] Error inesperado guardando la simulación en la cuenta:", caught);
+      rollback();
+      return {
+        error: {
+          message: "No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo.",
+        },
+      };
+    } finally {
+      pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+    }
+  }, [refreshWorkspace]);
 
   /* ------------------------------ Trades ------------------------------- */
 
@@ -1911,6 +2092,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           };
         }
 
+        if (portfolioId === stateRef.current.activePortfolioId) {
+          liveSimulationRef.current = null;
+          setLiveSimulation(null);
+        }
         void refreshWorkspace();
         return { error: null };
       } catch (caught) {
@@ -2293,6 +2478,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [state.portfolios, state.activePortfolioId],
   );
 
+  // Al cambiar de cuenta se vuelve a inicializar la simulación con los valores
+  // guardados de esa cuenta; nunca se arrastra el riesgo editado de otra.
+  useEffect(() => {
+    liveSimulationRef.current = null;
+    setLiveSimulation(null);
+  }, [activePortfolio?.id]);
+
+  const simulationPortfolio = useMemo<Portfolio | null>(() => {
+    if (!activePortfolio) return null;
+    const live =
+      liveSimulation && liveSimulation.portfolioId === activePortfolio.id
+        ? liveSimulation
+        : null;
+    if (!live) return activePortfolio;
+    return {
+      ...activePortfolio,
+      riesgo_por_operacion: live.riskFraction,
+      interes_compuesto: live.compounding,
+    };
+  }, [activePortfolio, liveSimulation]);
+
+  const simulationRiskFraction = simulationPortfolio?.riesgo_por_operacion ?? 0;
+  const simulationCompounding = simulationPortfolio?.interes_compuesto ?? false;
+  const isSimulationDirty = Boolean(
+    activePortfolio &&
+      simulationPortfolio &&
+      (Math.abs(
+        simulationPortfolio.riesgo_por_operacion - activePortfolio.riesgo_por_operacion,
+      ) > 1e-9 ||
+        simulationPortfolio.interes_compuesto !== activePortfolio.interes_compuesto),
+  );
+
   const activePortfolioRules = useMemo(
     () =>
       state.activePortfolioId
@@ -2342,12 +2559,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     () => ({
       ...state,
       activePortfolio,
+      simulationPortfolio,
+      simulationRiskFraction,
+      simulationCompounding,
+      isSimulationDirty,
       activePortfolioRules,
       activeSimulationAssets,
       portfolioTrades,
       assignedPortfolioTrades,
       refreshWorkspace,
       setActivePortfolio,
+      setSimulationRiskFraction,
+      setSimulationCompounding,
+      restoreSimulationSettings,
+      saveSimulationSettings,
       createTrade,
       updateTrade,
       deleteTrade,
@@ -2367,12 +2592,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [
       state,
       activePortfolio,
+      simulationPortfolio,
+      simulationRiskFraction,
+      simulationCompounding,
+      isSimulationDirty,
       activePortfolioRules,
       activeSimulationAssets,
       portfolioTrades,
       assignedPortfolioTrades,
       refreshWorkspace,
       setActivePortfolio,
+      setSimulationRiskFraction,
+      setSimulationCompounding,
+      restoreSimulationSettings,
+      saveSimulationSettings,
       createTrade,
       updateTrade,
       deleteTrade,

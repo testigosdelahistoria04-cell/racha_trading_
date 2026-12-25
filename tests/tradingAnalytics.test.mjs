@@ -287,6 +287,63 @@ test("Edge: acierto, payoff, equilibrio, Kelly, expectativa, PF y rachas", () =>
   assert.equal(edge.worstR, -1);
 });
 
+test("Edge: los 0R se contabilizan como Break Even aparte y no como pérdidas", () => {
+  const trades = [
+    trade({ fecha_operativa: "2026-12-01", resultado_r: 0 }),
+    trade({ fecha_operativa: "2026-12-01", resultado_r: 0 }),
+    trade({ fecha_operativa: "2026-12-02", resultado_r: 0 }),
+  ];
+
+  const result = calculateTradingAnalytics({
+    trades,
+    portfolio: portfolio(),
+    assets: [UK100],
+    now: "2026-12-24T15:00:00.000Z",
+  });
+  const { edge, daily, breakdowns, losingStreaks } = result;
+
+  assert.equal(edge.totalOps, 3);
+  assert.equal(edge.winningOps, 0);
+  assert.equal(edge.breakEvenOps, 3);
+  assert.equal(edge.losingOps, 0);
+  assert.equal(edge.winRatePct, 0);
+  assert.equal(edge.expectancyR, 0);
+  assert.equal(edge.totalR, 0);
+  // Sin ganadoras ni perdedoras no hay muestra para medias, payoff ni PF.
+  assert.equal(edge.grossProfitR, 0);
+  assert.equal(edge.grossLossR, 0);
+  assert.equal(edge.averageWinR, null);
+  assert.equal(edge.averageLossR, null);
+  assert.equal(edge.payoffReal, null);
+  assert.equal(edge.profitFactor, null);
+  assert.equal(edge.maxWinningStreak, 0);
+  assert.equal(edge.maxLosingStreak, 0);
+  assert.equal(edge.bestR, 0);
+  assert.equal(edge.worstR, 0);
+
+  // El 0R no mueve la curva ni la salud de la cuenta, y los días quedan planos.
+  assert.equal(daily.finalCumulativeR, 0);
+  assert.equal(daily.finalEquityUsd, 1000);
+  assert.equal(daily.flatDays, 2);
+  assert.equal(daily.positiveDays, 0);
+  assert.equal(daily.negativeDays, 0);
+  const firstDay = daily.series.find((point) => point.date === "2026-12-01");
+  assert.equal(firstDay.winningTrades, 0);
+  assert.equal(firstDay.breakEvenTrades, 2);
+  assert.equal(firstDay.losingTrades, 0);
+  assert.equal(firstDay.dailyR, 0);
+
+  // Los desgloses y las rachas tampoco los atribuyen a ganancias ni a pérdidas.
+  const tuesday = breakdowns.byWeekday.find((bucket) => bucket.weekday === 2);
+  assert.equal(tuesday.trades, 2);
+  assert.equal(tuesday.wins, 0);
+  assert.equal(tuesday.breakEven, 2);
+  assert.equal(tuesday.losses, 0);
+  assert.equal(losingStreaks.totalOps, 3);
+  assert.equal(losingStreaks.lossProbability, 0);
+  assert.equal(losingStreaks.realRuns, 0);
+});
+
 test("Rachas: un 0R corta ganadoras y perdedoras; se toman en orden fecha → orden_intradia", () => {
   // Mismos días, activos y resultados; UK100 (orden 1) va antes que XAUUSD (orden 2).
   const trades = [
@@ -354,6 +411,7 @@ test("Curva de capital sin interés compuesto: cada R vale $10 siempre", () => {
   approx(daily.sortinoAnnualized, 0.75 * Math.sqrt(ANNUALIZATION_DAYS));
   assert.equal(daily.maxDrawdownR, 1);
   assert.equal(daily.maxDrawdownUsd, 10);
+  approx(daily.maxDrawdownPct, (10 / 1025) * 100);
   approx(daily.recoveryFactor, 1.5);
   approx(daily.recoveryFactorR, 1.5);
   assert.equal(daily.pctDaysInDrawdown, 25);
@@ -386,6 +444,7 @@ test("Curva de capital con interés compuesto: el riesgo en $ se recalcula sobre
   approx(daily.finalEquityUsd, 1014.79851);
   approx(daily.netProfitUsd, 14.79851);
   approx(daily.maxDrawdownUsd, 10.25049);
+  approx(daily.maxDrawdownPct, 1);
   assert.equal(daily.maxDrawdownR, 1);
   approx(daily.recoveryFactor, 14.79851 / 10.25049);
   approx(daily.recoveryFactorR, 1.5);
@@ -596,6 +655,77 @@ test("Salud con interés compuesto: equity actual, 1R en $ y márgenes se recalc
   approx(health.total.remainingUsd, 44.259);
   approx(health.total.remainingR, 44.259 / 9.94259);
   assert.equal(health.total.breached, false);
+});
+
+test("Umbral de riesgo: indica desde qué % se habría violado el límite diario o total", () => {
+  const staticResult = healthFixture({
+    max_daily_dd_pct: 2,
+    max_total_dd_pct: 5,
+    tipo_dd_total: "estatico",
+  });
+  const staticThresholds = staticResult.accountHealth.riskThresholds;
+
+  // Diario (sin interés compuesto): el 9-dic pierde 2R sobre un inicio de
+  // 1000 + 3000f; 2000f / (1000 + 3000f) = 2 %  →  f = 20 / 1940.
+  approx(staticThresholds.daily, 20 / 1940, 1e-7);
+  // Total estático 5 %: la peor caída frente al capital base es 0.5R = 500f;
+  // 500f / 1000 = 5 %  →  f = 0.10.
+  approx(staticThresholds.total, 0.1, 1e-6);
+
+  const trailingResult = healthFixture({
+    max_daily_dd_pct: 2,
+    max_total_dd_pct: 5,
+    tipo_dd_total: "trailing",
+  });
+  // Trailing: el pico es 1000 + 3000f y la caída hasta el 10-dic es 3500f.
+  // 3500f / (1000 + 3000f) = 5 %  →  f = 50 / 3350.
+  approx(trailingResult.accountHealth.riskThresholds.total, 50 / 3350, 1e-7);
+  // La operación futura (11-dic) no altera los umbrales de la salud de hoy.
+  assert.ok(
+    trailingResult.accountHealth.riskThresholds.total <
+      staticResult.accountHealth.riskThresholds.total,
+    "El límite trailing debe alcanzarse con menos riesgo que el estático",
+  );
+});
+
+test("Umbral de riesgo: el interés compuesto adelanta la violación y los límites ausentes dan null", () => {
+  const twoTrades = [
+    trade({ fecha_operativa: "2026-12-01", resultado_r: 1 }),
+    trade({ fecha_operativa: "2026-12-02", resultado_r: -1 }),
+  ];
+  const withLimit = (compounding) =>
+    calculateTradingAnalytics({
+      trades: twoTrades,
+      portfolio: portfolio({
+        interes_compuesto: compounding,
+        max_daily_dd_pct: 2,
+      }),
+      assets: [UK100],
+      now: "2026-12-24T15:00:00.000Z",
+    }).accountHealth.riskThresholds;
+
+  // Compuesto: el 2-dic pierde exactamente el f% del equity de inicio de hoy.
+  approx(withLimit(true).daily, 0.02, 1e-6);
+  // Fijo: la pérdida es 1000f sobre un inicio de 1000 + 1000f → f = 1/49.
+  approx(withLimit(false).daily, 1 / 49, 1e-6);
+  assert.equal(withLimit(true).total, null, "Sin límite total no hay umbral total");
+
+  const noLimits = healthFixture({});
+  assert.deepEqual(noLimits.accountHealth.riskThresholds, { daily: null, total: null });
+
+  const onlyWinners = calculateTradingAnalytics({
+    trades: [
+      trade({ fecha_operativa: "2026-12-01", resultado_r: 1 }),
+      trade({ fecha_operativa: "2026-12-02", resultado_r: 2 }),
+    ],
+    portfolio: portfolio({ max_daily_dd_pct: 1, max_total_dd_pct: 1 }),
+    assets: [UK100],
+    now: "2026-12-24T15:00:00.000Z",
+  });
+  assert.deepEqual(onlyWinners.accountHealth.riskThresholds, {
+    daily: null,
+    total: null,
+  });
 });
 
 /* -------------------------------------------------------------------------- */

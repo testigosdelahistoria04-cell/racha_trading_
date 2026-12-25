@@ -29,6 +29,7 @@ import {
   getBogotaDateTime,
   type DailyEquityPoint,
 } from "@/lib/tradingAnalytics";
+import { riskPercentDecimals } from "@/lib/trading/simulation";
 import { buildMonthlyReport } from "@/lib/monthlyReport";
 
 const SIGN_TEXT: Record<CalendarDaySign, string> = {
@@ -103,20 +104,27 @@ function dayAriaLabel(
  * operaciones coinciden exactamente con el resto de la app.
  */
 export function CalendarView() {
-  const { activePortfolio, portfolioTrades, activeSimulationAssets } = useWorkspace();
+  const {
+    activePortfolio,
+    simulationPortfolio,
+    isSimulationDirty,
+    portfolioTrades,
+    activeSimulationAssets,
+  } = useWorkspace();
+  const effectivePortfolio = simulationPortfolio ?? activePortfolio;
 
   const now = useMemo(() => new Date(), []);
   const analytics = useMemo(
     () =>
-      activePortfolio
+      effectivePortfolio
         ? calculateTradingAnalytics({
             trades: portfolioTrades,
-            portfolio: activePortfolio,
+            portfolio: effectivePortfolio,
             assets: activeSimulationAssets,
             now,
           })
         : null,
-    [activePortfolio, portfolioTrades, activeSimulationAssets, now],
+    [effectivePortfolio, portfolioTrades, activeSimulationAssets, now],
   );
 
   const today = analytics?.meta.bogotaToday ?? getBogotaDateTime(now).date;
@@ -159,9 +167,9 @@ export function CalendarView() {
     }
   }, [selectedDate]);
 
-  if (!activePortfolio || !analytics) return null;
+  if (!activePortfolio || !effectivePortfolio || !analytics) return null;
 
-  const currency = activePortfolio.moneda || "USD";
+  const currency = effectivePortfolio.moneda || "USD";
   const selectedPoint = selectedDate ? daysByDate.get(selectedDate) : undefined;
   const latestActiveMonth = series.length > 0 ? series[series.length - 1].date.slice(0, 7) : null;
   const latestActiveDate = series.length > 0 ? series[series.length - 1].date : null;
@@ -210,6 +218,18 @@ export function CalendarView() {
                   ? `${summary.trades} ${summary.trades === 1 ? "operación" : "operaciones"} en ${summary.tradingDays} ${summary.tradingDays === 1 ? "día" : "días"} con actividad.`
                   : "Sin operaciones en esta cuenta durante este mes."}
               </p>
+              {isSimulationDirty ? (
+                <p className="mt-1.5 inline-flex max-w-full items-center rounded-full border border-gold/25 bg-gold/[0.055] px-2.5 py-1 text-[10px] leading-snug text-gold">
+                  Simulación en vivo · riesgo{" "}
+                  {formatPercent(effectivePortfolio.riesgo_por_operacion, {
+                    fraction: true,
+                    decimals: riskPercentDecimals(
+                      effectivePortfolio.riesgo_por_operacion * 100,
+                    ),
+                  })}{" "}
+                  · {effectivePortfolio.interes_compuesto ? "interés compuesto" : "sin interés compuesto"}
+                </p>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -243,7 +263,7 @@ export function CalendarView() {
                   buildMonthlyReport({
                     analytics,
                     trades: portfolioTrades,
-                    portfolio: activePortfolio,
+                    portfolio: effectivePortfolio,
                     monthKey,
                     now: new Date(),
                   })

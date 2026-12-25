@@ -2,15 +2,17 @@
 
 import { WalletCards } from "lucide-react";
 import Link from "next/link";
+import { DailyCapitalChart } from "@/components/analytics/DailyCapitalChart";
 import { HealthSection } from "@/components/analytics/AnalyticsView";
 import { AccountAssetsCard } from "@/components/dashboard/AccountAssetsCard";
 import { AccountDnaCard } from "@/components/dashboard/AccountDnaCard";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
-import { EquityCurveChart } from "@/components/dashboard/EquityCurveChart";
 import { MetricsGrid } from "@/components/dashboard/MetricsGrid";
 import { RecentTradesCard } from "@/components/dashboard/RecentTradesCard";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
+import { LiveRiskControl } from "@/components/simulation/LiveRiskControl";
 import { SimulationAssetChips } from "@/components/simulation/SimulationAssetChips";
+import { SimulationMoneyKpis } from "@/components/simulation/SimulationMoneyKpis";
 import { QuickTradeButton } from "@/components/trades/QuickTradeControls";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { calculateTradingMetrics, toMetricTrades } from "@/lib/trading/metrics";
@@ -25,6 +27,8 @@ export function DashboardView() {
     systems,
     systemAssets,
     activePortfolio: selected,
+    simulationPortfolio,
+    isSimulationDirty,
   } = useWorkspace();
 
   // KPIs y curva del panel: solo las operaciones que hoy alimentan la cuenta,
@@ -36,7 +40,7 @@ export function DashboardView() {
         // La entrada incluye los pares asignados aunque estén pausados para que
         // el motor pueda informar cuántas operaciones quedan fuera.
         trades: assignedPortfolioTrades,
-        portfolio: selected,
+        portfolio: simulationPortfolio ?? selected,
         assets: activeSimulationAssets,
         now: new Date(),
       })
@@ -61,6 +65,7 @@ export function DashboardView() {
       />
 
       {selected ? <SimulationAssetChips key={selected.id} /> : null}
+      {selected ? <LiveRiskControl key={`live-risk-${selected.id}`} /> : null}
 
       {!selected || !analytics ? (
         <section className="surface-card rise-late mt-7 overflow-hidden" aria-labelledby="no-account-title">
@@ -96,13 +101,24 @@ export function DashboardView() {
         </section>
       ) : (
         <div className="mt-4 space-y-4 sm:mt-5 sm:space-y-5">
+          <SimulationMoneyKpis analytics={analytics} />
+
           <MetricsGrid metrics={metrics} />
 
           <HealthSection analytics={analytics} />
 
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1.62fr)_minmax(310px,0.88fr)] xl:gap-5">
-            <EquityCurveChart points={metrics.equityCurve} />
-            <AccountDnaCard portfolio={selected} />
+            <DailyCapitalChart
+              series={analytics.daily.series}
+              currency={analytics.meta.currency || "USD"}
+              violationLevelUsd={analytics.accountHealth.total.limitEquityUsd}
+              totalLimitPct={analytics.accountHealth.total.limitPct}
+              drawdownType={analytics.accountHealth.total.drawdownType}
+            />
+            <AccountDnaCard
+              portfolio={simulationPortfolio ?? selected}
+              simulated={isSimulationDirty}
+            />
           </div>
 
           <div className="grid gap-4 xl:grid-cols-2 xl:gap-5">

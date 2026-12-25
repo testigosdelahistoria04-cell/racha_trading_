@@ -5,6 +5,7 @@ import {
   BookOpenText,
   CalendarDays,
   Check,
+  Equal,
   Layers,
   LoaderCircle,
   TrendingUp,
@@ -207,6 +208,7 @@ export function TradeFormDialog({
   const rrTarget = selectedSystem?.rr_objetivo ?? 0;
   const parsedResult = parseResultValue(resultadoR);
   const isTargetSelected = roughlyEqual(parsedResult, rrTarget) && rrTarget > 0;
+  const isBreakEvenSelected = roughlyEqual(parsedResult, 0);
   const isLossSelected = roughlyEqual(parsedResult, -1);
 
   // La operación alimentará todas las cuentas (reales o demo, según su origen)
@@ -683,7 +685,7 @@ export function TradeFormDialog({
                         <span className="text-[10px] text-dim">en múltiplos de R</span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2.5">
+                      <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
                         <button
                           type="button"
                           aria-label={`Usar resultado +${formatButtonR(rrTarget)} R`}
@@ -691,19 +693,52 @@ export function TradeFormDialog({
                           disabled={isSaving || rrTarget <= 0}
                           onClick={() => setQuickResult(rrTarget)}
                           className={cn(
-                            "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
+                            "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-3 text-center transition-colors duration-150 sm:px-3",
                             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
                             isTargetSelected
                               ? "border-mint/55 bg-mint/[0.15] inset-highlight"
                               : "border-mint/20 bg-mint/[0.065] hover:border-mint/35 hover:bg-mint/[0.1]",
                           )}
                         >
-                          <span className="flex items-center gap-1.5 font-mono text-[1.38rem] font-semibold leading-none text-mint">
-                            <TrendingUp className="size-4" strokeWidth={2} aria-hidden="true" />
+                          <span className="flex items-center gap-1 whitespace-nowrap font-mono text-[1rem] font-semibold leading-none text-mint sm:gap-1.5 sm:text-[1.38rem]">
+                            <TrendingUp className="hidden size-4 shrink-0 sm:block" strokeWidth={2} aria-hidden="true" />
                             +{formatButtonR(rrTarget)}R
                           </span>
-                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-mint">
+                          <span className="text-[9px] font-medium uppercase leading-[1.35] tracking-[0.1em] text-mint">
                             Objetivo del sistema
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-label="Usar resultado Break Even (0R)"
+                          aria-pressed={isBreakEvenSelected}
+                          disabled={isSaving}
+                          onClick={() => setQuickResult(0)}
+                          className={cn(
+                            "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-3 text-center transition-colors duration-150 sm:px-3",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
+                            isBreakEvenSelected
+                              ? "border-mist/55 bg-veil-strong inset-highlight"
+                              : "border-line-strong bg-veil hover:border-mist/40 hover:bg-veil-strong",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "flex items-center gap-1 whitespace-nowrap font-mono text-[1rem] font-semibold leading-none sm:gap-1.5 sm:text-[1.38rem]",
+                              isBreakEvenSelected ? "text-ink" : "text-mist",
+                            )}
+                          >
+                            <Equal className="hidden size-4 shrink-0 sm:block" strokeWidth={2} aria-hidden="true" />
+                            0R
+                          </span>
+                          <span
+                            className={cn(
+                              "text-[9px] font-medium uppercase leading-[1.35] tracking-[0.1em]",
+                              isBreakEvenSelected ? "text-ink" : "text-mist",
+                            )}
+                          >
+                            Break Even
                           </span>
                         </button>
 
@@ -714,18 +749,18 @@ export function TradeFormDialog({
                           disabled={isSaving}
                           onClick={() => setQuickResult(-1)}
                           className={cn(
-                            "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
+                            "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-2 py-3 text-center transition-colors duration-150 sm:px-3",
                             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral disabled:opacity-50",
                             isLossSelected
                               ? "border-coral/50 bg-coral/[0.14] inset-highlight"
                               : "border-coral/20 bg-coral/[0.06] hover:border-coral/35 hover:bg-coral/[0.09]",
                           )}
                         >
-                          <span className="flex items-center gap-1.5 font-mono text-[1.38rem] font-semibold leading-none text-coral">
-                            <ArrowDownRight className="size-4" strokeWidth={2} aria-hidden="true" />
+                          <span className="flex items-center gap-1 whitespace-nowrap font-mono text-[1rem] font-semibold leading-none text-coral sm:gap-1.5 sm:text-[1.38rem]">
+                            <ArrowDownRight className="hidden size-4 shrink-0 sm:block" strokeWidth={2} aria-hidden="true" />
                             −1R
                           </span>
-                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-coral">
+                          <span className="text-[9px] font-medium uppercase leading-[1.35] tracking-[0.1em] text-coral">
                             Pérdida completa
                           </span>
                         </button>
@@ -747,7 +782,7 @@ export function TradeFormDialog({
                             clearFieldError("resultado");
                           }}
                           disabled={isSaving}
-                          placeholder="Otro resultado: 0.75 o -0.5"
+                          placeholder="Otro resultado: 0.75, -0.5 o 0"
                           aria-invalid={Boolean(errors.resultado)}
                           aria-describedby={errors.resultado ? "trade-result-error" : "trade-result-hint"}
                           className="field h-[52px] min-h-[52px] pl-4 pr-11 font-mono text-[17px] font-semibold"
@@ -761,6 +796,11 @@ export function TradeFormDialog({
                         <FieldError id="trade-result-error">{errors.resultado}</FieldError>
                       ) : (
                         <p id="trade-result-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+                          {isBreakEvenSelected ? (
+                            <span className="text-mist">
+                              Break Even (0R): ni ganancia ni pérdida.{" "}
+                            </span>
+                          ) : null}
                           R:R planificado guardado:{" "}
                           <span className="font-mono text-mist">{formatRR(rrPlanificado)}</span>
                           {" · "}objetivo del sistema {selectedSystem?.nombre}.

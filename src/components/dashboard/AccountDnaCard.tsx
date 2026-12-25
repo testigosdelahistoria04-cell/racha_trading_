@@ -37,7 +37,13 @@ function DnaRow({
 }
 
 /** Resumen de las reglas que definen el tamaño y los límites de una cuenta. */
-export function AccountDnaCard({ portfolio }: { portfolio: Portfolio }) {
+export function AccountDnaCard({
+  portfolio,
+  simulated = false,
+}: {
+  portfolio: Portfolio;
+  simulated?: boolean;
+}) {
   const riskAmount = portfolio.capital_base * portfolio.riesgo_por_operacion;
   const ddTypeLabel = portfolio.tipo_dd_total === "trailing" ? "Trailing" : "Estático";
 
@@ -49,7 +55,7 @@ export function AccountDnaCard({ portfolio }: { portfolio: Portfolio }) {
       <div className="flex flex-1 flex-col p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="eyebrow text-mint">Reglas</p>
+            <p className="eyebrow text-mint">{simulated ? "Reglas · en vivo" : "Reglas"}</p>
             <h2
               id="account-dna-title"
               className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -135,7 +141,11 @@ export function AccountDnaCard({ portfolio }: { portfolio: Portfolio }) {
       <div className="mt-auto border-t border-line bg-veil-soft px-5 py-3.5 sm:px-6">
         <p className="flex items-start gap-2 text-[11px] leading-[1.6] text-dim">
           <Info className="mt-0.5 size-3.5 shrink-0 text-faint" aria-hidden="true" />
-          <span>Estas reglas son la base para dimensionar el riesgo de cada operación.</span>
+          <span>
+            {simulated
+              ? "Reglas aplicadas a la simulación en vivo. Usa «Guardar en cuenta» para fijar el riesgo y el interés compuesto."
+              : "Estas reglas son la base para dimensionar el riesgo de cada operación."}
+          </span>
         </p>
       </div>
     </aside>

@@ -381,6 +381,72 @@ input:-webkit-autofill:focus {
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--racha-coral) 10%, transparent);
 }
 
+/* Slider táctil del simulador de riesgo: pista y pulgar siguen los tokens --racha-*. */
+.risk-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 34px;
+  cursor: pointer;
+  background: transparent;
+  touch-action: pan-y;
+}
+
+.risk-slider:focus-visible {
+  outline: 2px solid var(--racha-mint);
+  outline-offset: 5px;
+  border-radius: 999px;
+}
+
+.risk-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--racha-mint) 0 var(--risk-fill, 0%),
+    var(--racha-veil-strong) var(--risk-fill, 0%) 100%
+  );
+}
+
+.risk-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+  border: 2px solid var(--racha-mint);
+  border-radius: 999px;
+  background: var(--racha-surface);
+  box-shadow: 0 3px 10px -3px color-mix(in srgb, var(--racha-mint) 45%, transparent);
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.risk-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.08);
+  box-shadow: 0 4px 14px -3px color-mix(in srgb, var(--racha-mint) 60%, transparent);
+}
+
+.risk-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--racha-veil-strong);
+}
+
+.risk-slider::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--racha-mint);
+}
+
+.risk-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--racha-mint);
+  border-radius: 999px;
+  background: var(--racha-surface);
+  box-shadow: 0 3px 10px -3px color-mix(in srgb, var(--racha-mint) 45%, transparent);
+}
+
 .asset-dialog {
   color-scheme: inherit;
 }

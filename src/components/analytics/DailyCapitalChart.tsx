@@ -65,7 +65,7 @@ export function DailyCapitalChart({
   totalLimitPct,
   drawdownType,
 }: DailyCapitalChartProps) {
-  const [mode, setMode] = useState<ChartMode>("R");
+  const [mode, setMode] = useState<ChartMode>("USD");
   const rawId = useId();
   const gradientId = `daily-capital-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
 

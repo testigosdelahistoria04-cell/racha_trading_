@@ -172,6 +172,7 @@ create table if not exists public.trades (
                         constraint trades_system_asset_id_fkey
                         references public.system_assets (id) on delete restrict,
   fecha_operativa     date not null,
+  -- 0R (Break Even) es un resultado válido: no existe CHECK que lo excluya.
   resultado_r         numeric(12, 4) not null,
   rr_planificado      numeric(8, 3) not null
                         check (rr_planificado > 0),

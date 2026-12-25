@@ -27,7 +27,7 @@ export function MetricsGrid({ metrics }: { metrics: TradingMetrics }) {
       value: String(metrics.totalTrades),
       hint: !hasTrades
         ? "Diario vacío, sin datos demo"
-        : `${metrics.wins} ganadoras · ${metrics.losses} perdedoras`,
+        : `${metrics.wins} ganadoras · ${metrics.breakEven > 0 ? `${metrics.breakEven} Break Even · ` : ""}${metrics.losses} perdedoras`,
       icon: Activity,
       tone: "text-ink",
     },

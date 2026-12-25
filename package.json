@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/tradingAnalytics.test.mjs tests/systemComparison.test.mjs tests/csvExport.test.mjs tests/demoPortfolio.test.mjs tests/portfolioSelection.test.mjs tests/calendar.test.mjs tests/monthlyPerformance.test.mjs tests/monteCarlo.test.mjs tests/monthlyReport.test.mjs tests/theme.test.mjs tests/multiSession.test.mjs tests/multiSessionMigration.test.mjs",
+    "test": "tsx --test tests/tradingAnalytics.test.mjs tests/simulationRisk.test.mjs tests/systemComparison.test.mjs tests/csvExport.test.mjs tests/demoPortfolio.test.mjs tests/portfolioSelection.test.mjs tests/calendar.test.mjs tests/monthlyPerformance.test.mjs tests/monteCarlo.test.mjs tests/monthlyReport.test.mjs tests/theme.test.mjs tests/multiSession.test.mjs tests/multiSessionMigration.test.mjs",
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {

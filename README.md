@@ -156,6 +156,8 @@ Archivo principal: [`src/lib/tradingAnalytics.ts`](src/lib/tradingAnalytics.ts).
 - **Multi-sesión**: `system_asset_id` identifica `JP225 · Noche (+1d)` y `JP225 · Día (0d)` por separado en reglas, trades, motor, calendario, reporte mensual y Montecarlo. `breakdowns.byAsset` mantiene el detalle por activo+sistema+sesión y `breakdowns.bySession` agrega por etiqueta de sesión + `desplazamiento_dia`.
 - **Misma clave en todo el producto**: [`src/lib/portfolio/selection.ts`](src/lib/portfolio/selection.ts) contiene los selectores puros `selectPortfolioTrades`, `selectLogbookTrades`, `buildSimulationAssetsForRules`, `activePairKeysForPortfolio` y `assignedPairKeysForPortfolio`. Panel, Análisis, Calendario, Bitácora, Historial, CSV y WorkspaceProvider usan estas funciones; no hay filtros duplicados con criterios distintos.
 - **Simulador en vivo**: `portfolio_rules.incluido_en_simulacion` se actualiza de forma optimista desde los chips de Panel y Análisis. Cada chip es una sesión configurada Activo + Sesión + Sistema R:R (p. ej. `JP225 · Noche (Asia) 1:0,75` o `XAUUSD 1:0,75`), no un activo suelto.
+- **Riesgo por trade en vivo**: el control [`LiveRiskControl`](src/components/simulation/LiveRiskControl.tsx) aparece en Panel (`/`) y Análisis (`/analitica`). Acepta cualquier porcentaje entre 0,001 % y 100 % (input y slider táctil), presets de 0,5 / 1 / 1,5 / 2 %, interruptor de interés compuesto y «Restaurar». `WorkspaceProvider` expone `simulationPortfolio`, que parte del riesgo guardado de la cuenta activa y se reinicia al cambiar de cuenta. Sin pulsar «Guardar en cuenta» no se escribe nada; ese botón actualiza solo `riesgo_por_operacion` e `interes_compuesto` de la cuenta activa en Supabase, sin cambios de esquema.
+- **Recálculo global**: Panel, Análisis, Calendario y Montecarlo consumen `simulationPortfolio`. El motor recalcula KPIs en dinero (`SimulationMoneyKpis`: capital actual, beneficio neto, valor de 1R y drawdown máximo en $ y %), salud de la cuenta, curva diaria en USD (ahora moneda por defecto), barras mensuales (USD por defecto, con toggle a R), calendario y el umbral de riesgo al que se habría violado el límite diario o total con el historial real (`accountHealth.riskThresholds`).
 - **WorkspaceProvider** ([`src/components/providers/WorkspaceProvider.tsx`](src/components/providers/WorkspaceProvider.tsx)) carga en paralelo `portfolios`, `assets`, `systems`, `system_assets`, `portfolio_rules` y `trades` de la Bitácora. Deriva `portfolioTrades` (sesiones activas) y `assignedPortfolioTrades` (incluye pausadas para informar exclusiones), todo con aislamiento `es_demo`.
 - **Dinero y salud**: 1R = equity × riesgo si hay interés compuesto; si no, capital base × riesgo. Curva diaria en R y $, drawdown diario/total estático o trailing, Sharpe/Sortino anualizados con √252, percentiles y salud a la fecha de hoy en `America/Bogota`.
 - **Orden canónico**: `fecha_operativa ↑`, `orden_intradia` del par ↑, `created_at ↑`, `id ↑`. El orden intradía ahora es propio del par en `system_assets`.
@@ -192,6 +194,7 @@ src/
     portfolio/selection.ts                  # Selectores por system_asset_id + respaldo legado + aislamiento demo
     portfolio/session.ts                    # Etiquetas, normalización y sufijo contextual de sesión
     tradingAnalytics.ts                     # Motor estadístico (identidad por sesión) + desglose por Activo/Sesión
+    trading/simulation.ts                   # Conversión y validación pura del % de riesgo en vivo
     calendar.ts                             # Cuadrícula mensual, navegación y resumen puro del calendario
     demo/demoPortfolio.ts                   # Generador demo de ambos sistemas
     data/workspace.ts                       # Lecturas server-side equivalentes (RLS)
@@ -204,6 +207,8 @@ src/
     settings/DemoDataCard.tsx               # Botón de emergencia «Limpiar datos demo residuales»
     portfolios/PortfoliosManager.tsx        # Cuentas + matriz de sesiones por sistema + demo
     simulation/SimulationAssetChips.tsx     # Chips de simulación por sesión configurada
+    simulation/LiveRiskControl.tsx          # Control de riesgo % + interés compuesto + guardar en cuenta
+    simulation/SimulationMoneyKpis.tsx      # KPIs en dinero de la simulación en vivo
     trades/TradeFormDialog.tsx              # Alta/edición directa en la Bitácora Maestra
     dashboard/, analytics/, history/, settings/, layout/, ui/
   app/(app)/
@@ -217,6 +222,7 @@ src/
     activos/page.tsx                        # Redirección a /bitacora
 tests/
   tradingAnalytics.test.mjs                 # Motor estadístico (compatibilidad + regresiones)
+  simulationRisk.test.mjs                   # Conversión/validación del riesgo en vivo
   portfolioSelection.test.mjs               # Pares, pausas, demo y mismo activo con dos R:R
   demoPortfolio.test.mjs                    # 120 trades demo en ambos sistemas
   calendar.test.mjs                         # Cuadrícula lunes-domingo, navegación y resumen mensual
@@ -231,7 +237,7 @@ tests/
 ## Scripts y verificación
 
 ```bash
-npm test          # 110 pruebas: motor, CSV, demo, sesiones, SQL, calendario, PnL mensual y tema
+npm test          # 116 pruebas: motor, riesgo en vivo, CSV, demo, sesiones, SQL, calendario, PnL mensual y tema
 npm run typecheck # tsc --noEmit
 npm run build     # build de producción Next.js 16
 npm run dev       # desarrollo
@@ -241,11 +247,12 @@ npm run icons     # regenerar iconos PWA
 
 Estado verificado de esta evolución:
 
-- `npm test` ✅ **110/110** (incluye 8 pruebas nuevas de multi-sesión, 3 garantías SQL y las 10 pruebas de tema existentes).
+- `npm test` ✅ **116/116** (incluye las 5 pruebas nuevas de riesgo en vivo: drawdown máximo en %, umbrales de violación, conversión y validación).
 - `npm run typecheck` ✅
 - `npm run build` ✅ (rutas privadas estáticas `/`, `/bitacora`, `/calendario`, `/cuentas`, `/analitica`, `/historial`, `/ajustes`, `/activos`; `/login` se sirve dinámicamente).
+- Revisión con navegador real y Supabase simulado local: 2.200 operaciones, 2 cuentas, escritorio 1440 px y móvil 390 px, tema Día y Noche. Se comprobaron input/coma decimal, slider, presets, interés compuesto, Restaurar, inválidos, reinicio al cambiar de cuenta, navegación Panel↔Análisis↔Calendario, Montecarlo, guardado/recarga y ausencia de overflow horizontal.
 - SQL ✅ en PostgreSQL efímero (PGlite 0.6.4): `schema_supabase.sql` completo + re-ejecución + bootstrap + segunda sesión/regla/trade; y `migration_multi_sesion.sql` sobre el esquema anterior real con 2/2 trades y 5/5 reglas conservadas, regla pausada intacta, configuración huérfana recreada y segunda ejecución sin cambios (ver arriba).
-- La revisión visual Día / Noche de fases anteriores se conserva como histórico en `docs/screenshots/tema-*.png`; no se tomó una captura nueva para esta evolución.
+- La revisión visual Día / Noche de fases anteriores se conserva como histórico en `docs/screenshots/tema-*.png`; la de esta evolución se hizo con el Supabase simulado descrito arriba y no añadió capturas nuevas al repositorio.
 
 > Las capturas de `docs/screenshots` sin prefijo `tema-` pertenecen a fases anteriores de la interfaz y se conservan como histórico; la vista vigente es la descrita en este README. Las capturas `tema-*.png` documentan el selector Día / Noche (revisión local con datos demo).
 

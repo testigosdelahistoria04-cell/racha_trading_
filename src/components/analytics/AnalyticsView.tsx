@@ -15,6 +15,7 @@ import {
 import Link from "next/link";
 import { DailyCapitalChart } from "@/components/analytics/DailyCapitalChart";
 import { MonthlyPerformanceChart } from "@/components/analytics/MonthlyPerformanceChart";
+import { SimulationMoneyKpis } from "@/components/simulation/SimulationMoneyKpis";
 import {
   cn,
   formatCurrency,
@@ -29,6 +30,7 @@ import {
   formatAssetSessionLabel,
   sessionOffsetLabel,
 } from "@/lib/portfolio/session";
+import { riskPercentDecimals } from "@/lib/trading/simulation";
 import type {
   AssetPerformanceBreakdown,
   DailyAnalytics,
@@ -102,6 +104,12 @@ function HealthCard({ kind, analytics }: { kind: "daily" | "total"; analytics: T
   const remainingR = isDaily ? daily.remainingR : total.remainingR;
   const breached = isDaily ? daily.breached : total.breached;
   const hasLimit = limitPct !== null;
+  const riskThreshold = isDaily
+    ? accountHealth.riskThresholds.daily
+    : accountHealth.riskThresholds.total;
+  const thresholdExceeded =
+    riskThreshold !== null && meta.riskPerOperation >= riskThreshold - 1e-9;
+  const hasHistory = accountHealth.countedTrades > 0;
 
   const title = isDaily ? "Drawdown diario" : "Drawdown total";
   const eyebrow = isDaily
@@ -229,6 +237,33 @@ function HealthCard({ kind, analytics }: { kind: "daily" | "total"; analytics: T
         </div>
       )}
 
+      {hasLimit ? (
+        <p
+          className={cn(
+            "mt-2.5 text-[10.5px] leading-relaxed",
+            thresholdExceeded ? "text-coral" : "text-dim",
+          )}
+        >
+          {!hasHistory ? (
+            "Aún no hay historial para calcular el umbral de riesgo."
+          ) : riskThreshold === null ? (
+            "Con tu historial real, este límite no se violaría ni con un riesgo del 100 %."
+          ) : (
+            <>
+              Con tu historial real, este límite se habría violado desde{" "}
+              <span className="font-mono font-medium">
+                {formatPercent(riskThreshold, {
+                  fraction: true,
+                  decimals: riskPercentDecimals(riskThreshold * 100),
+                })}
+              </span>{" "}
+              de riesgo por operación
+              {thresholdExceeded ? " · tu riesgo simulado ya supera ese umbral." : "."}
+            </>
+          )}
+        </p>
+      ) : null}
+
       <div className="mt-auto grid grid-cols-2 gap-3 pt-4">
         <div className="surface-inset px-3.5 py-3">
           <p className="text-[10px] font-medium uppercase tracking-[0.09em] text-dim">
@@ -286,8 +321,8 @@ export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
             Salud de la cuenta
           </h2>
           <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-mist">
-            Cuánto te separa del límite diario y del límite total. Los drawdowns se miden con tu
-            equity real, no con una aproximación.
+            Cuánto te separa del límite diario y del límite total. Los drawdowns se miden con tus
+            operaciones reales y la configuración activa de la simulación, no con una aproximación.
           </p>
         </div>
 
@@ -327,7 +362,12 @@ export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
           <span className="font-mono text-mist">
             {formatCurrency(accountHealth.riskPerRUsd, meta.currency)}
           </span>{" "}
-          · riesgo {formatPercent(meta.riskPerOperation, { fraction: true, decimals: 2 })} ·{" "}
+          · riesgo{" "}
+          {formatPercent(meta.riskPerOperation, {
+            fraction: true,
+            decimals: riskPercentDecimals(meta.riskPerOperation * 100),
+          })}{" "}
+          ·{" "}
           {meta.interestedCompounded ? "interés compuesto" : "riesgo fijo sobre capital base"}.
         </p>
         {accountHealth.pendingFutureTrades > 0 ? (
@@ -431,7 +471,7 @@ function EdgeSection({ edge, currency }: { edge: EdgeAnalytics; currency: string
           icon={Activity}
           label="Total operaciones"
           value={String(edge.totalOps)}
-          hint={`${edge.winningOps} ganadoras · ${edge.losingOps} perdedoras${edge.breakEvenOps > 0 ? ` · ${edge.breakEvenOps} en 0R` : ""}`}
+          hint={`${edge.winningOps} ganadoras · ${edge.breakEvenOps} Break Even · ${edge.losingOps} perdedoras`}
         />
         <EdgeKpi
           icon={Target}
@@ -510,6 +550,7 @@ function EdgeSection({ edge, currency }: { edge: EdgeAnalytics; currency: string
               <p>
                 Payoff = ganancia media / |pérdida media|. El acierto de equilibrio es 1 / (1 +
                 payoff); Kelly usa p − (1 − p) / payoff y puede ser negativo si no hay ventaja.
+                Las operaciones en Break Even (0R) se contabilizan aparte: ni ganan ni pierden.
               </p>
             </div>
           </div>
@@ -623,7 +664,7 @@ function DailyRiskPanel({ daily, currency }: { daily: DailyAnalytics; currency: 
           <RiskItem
             label="Drawdown máximo"
             value={`${formatNumber(daily.maxDrawdownR, 2)} R`}
-            hint={formatCurrency(daily.maxDrawdownUsd, currency)}
+            hint={`${formatCurrency(daily.maxDrawdownUsd, currency)} · ${formatPercent(daily.maxDrawdownPct, { decimals: 2 })}`}
           />
           <RiskItem
             label="Factor recuperación"
@@ -1354,6 +1395,8 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
           </span>
         ) : null}
       </div>
+
+      <SimulationMoneyKpis analytics={analytics} className="mt-4" />
 
       <HealthSection analytics={analytics} />
 

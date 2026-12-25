@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   Bar,
   BarChart,
@@ -17,6 +18,7 @@ import type { PerformanceBucket } from "@/lib/tradingAnalytics";
 
 const POSITIVE_COLOR = "var(--racha-mint)"; // esmeralda
 const NEGATIVE_COLOR = "var(--racha-coral)"; // coral
+type MonthlyMode = "R" | "USD";
 
 type MonthlyDatum = {
   key: string;
@@ -43,6 +45,21 @@ function compactRTick(value: number): string {
   const sign = safe > 0 ? "+" : safe < 0 ? "\u2212" : "";
   const decimals = absolute >= 10 ? 0 : absolute >= 1 ? 1 : 2;
   return `${sign}${formatNumber(absolute, decimals)}R`;
+}
+
+function compactCurrencyTick(value: number, currency: string): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  try {
+    return new Intl.NumberFormat("es-CO", {
+      style: "currency",
+      currency: currency || "USD",
+      currencyDisplay: "narrowSymbol",
+      notation: "compact",
+      maximumFractionDigits: Math.abs(safe) >= 1000 ? 1 : 0,
+    }).format(safe);
+  } catch {
+    return `${safe < 0 ? "−" : ""}$${Math.abs(Math.round(safe)).toLocaleString("es-CO")}`;
+  }
 }
 
 function MonthlyTooltip({
@@ -115,6 +132,9 @@ export function MonthlyPerformanceChart({
   buckets: PerformanceBucket[];
   currency: string;
 }) {
+  // El dinero es la lectura por defecto: así el gráfico responde en vivo al
+  // riesgo y al interés compuesto. El toggle conserva la lectura en R.
+  const [mode, setMode] = useState<MonthlyMode>("USD");
   const data: MonthlyDatum[] = buckets.map((bucket) => ({
     key: bucket.key,
     label: bucket.label,
@@ -125,15 +145,21 @@ export function MonthlyPerformanceChart({
     days: bucket.days,
   }));
 
-  const positiveMonths = data.filter((datum) => datum.totalR >= 0).length;
+  const valueOf = (datum: MonthlyDatum): number =>
+    mode === "USD" ? datum.totalUsd : datum.totalR;
+  const positiveMonths = data.filter((datum) => valueOf(datum) >= 0).length;
   const negativeMonths = data.length - positiveMonths;
-  const totalR = data.reduce((sum, datum) => sum + datum.totalR, 0);
+  const displayedTotal = data.reduce((sum, datum) => sum + valueOf(datum), 0);
+  const totalLabel =
+    mode === "USD"
+      ? signedCurrency(displayedTotal, currency)
+      : formatR(displayedTotal);
   const summary =
     data.length === 0
       ? "Gráfico de barras del rendimiento mensual. Aún no hay meses con operaciones."
       : `Gráfico de barras del rendimiento mensual: ${data.length} ${
           data.length === 1 ? "mes" : "meses"
-        }, ${positiveMonths} en positivo o plano y ${negativeMonths} en negativo. Resultado total ${formatR(totalR)}.`;
+        }, ${positiveMonths} en positivo o plano y ${negativeMonths} en negativo. Resultado total ${totalLabel}.`;
 
   return (
     <section className="surface-card overflow-hidden" aria-labelledby="monthly-chart-title">
@@ -147,28 +173,58 @@ export function MonthlyPerformanceChart({
             Cada mes, en una barra
           </h3>
           <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-mist">
-            Resultado neto en R de cada mes. Pasa el cursor o toca una barra para ver el detalle
-            en R, en {currency} y el total de operaciones de ese mes.
+            Resultado neto de cada mes, en dinero o en R. Pasa el cursor o toca una barra para
+            ver el detalle en ambas unidades y el total de operaciones de ese mes.
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2 text-[10.5px] text-dim">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
-            <span
-              className="size-1.5 rounded-full"
-              style={{ backgroundColor: POSITIVE_COLOR }}
-              aria-hidden="true"
-            />
-            Positivo o plano (≥ 0R)
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
-            <span
-              className="size-1.5 rounded-full"
-              style={{ backgroundColor: NEGATIVE_COLOR }}
-              aria-hidden="true"
-            />
-            Negativo (&lt; 0R)
-          </span>
+        <div className="flex shrink-0 flex-col items-start gap-2.5 sm:items-end">
+          <div
+            role="group"
+            aria-label="Unidad de las barras mensuales"
+            className="inline-flex rounded-xl border border-line bg-inset p-1"
+          >
+            {(["R", "USD"] as const).map((option) => {
+              const active = mode === option;
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setMode(option)}
+                  className={cn(
+                    "min-h-8 rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.08em] transition-colors duration-150",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                    active
+                      ? option === "R"
+                        ? "bg-mint/[0.12] text-mint"
+                        : "bg-gold/[0.12] text-gold"
+                      : "text-dim hover:text-ink",
+                  )}
+                >
+                  {option === "R" ? "R" : currency}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 text-[10.5px] text-dim">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
+              <span
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: POSITIVE_COLOR }}
+                aria-hidden="true"
+              />
+              Positivo o plano (≥ 0)
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
+              <span
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: NEGATIVE_COLOR }}
+                aria-hidden="true"
+              />
+              Negativo (&lt; 0)
+            </span>
+          </div>
         </div>
       </div>
 
@@ -204,7 +260,11 @@ export function MonthlyPerformanceChart({
                   tickCount={5}
                   tickMargin={8}
                   tick={{ fill: "var(--racha-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
-                  tickFormatter={(value) => compactRTick(Number(value))}
+                  tickFormatter={(value) =>
+                    mode === "R"
+                      ? compactRTick(Number(value))
+                      : compactCurrencyTick(Number(value), currency)
+                  }
                 />
 
                 <ReferenceLine y={0} stroke="var(--racha-chart-zero)" strokeDasharray="3 5" />
@@ -222,8 +282,8 @@ export function MonthlyPerformanceChart({
                 />
 
                 <Bar
-                  dataKey="totalR"
-                  name="Resultado"
+                  dataKey={mode === "USD" ? "totalUsd" : "totalR"}
+                  name={mode === "USD" ? `Resultado en ${currency}` : "Resultado en R"}
                   radius={[6, 6, 0, 0]}
                   maxBarSize={46}
                   isAnimationActive={false}
@@ -232,7 +292,7 @@ export function MonthlyPerformanceChart({
                   {data.map((datum) => (
                     <Cell
                       key={datum.key}
-                      fill={datum.totalR >= 0 ? POSITIVE_COLOR : NEGATIVE_COLOR}
+                      fill={valueOf(datum) >= 0 ? POSITIVE_COLOR : NEGATIVE_COLOR}
                     />
                   ))}
                 </Bar>
