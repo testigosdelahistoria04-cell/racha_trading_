@@ -36,7 +36,7 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 // En móvil la barra inferior mantiene 5 accesos para que los rótulos respiren.
-// Ajustes sigue siempre disponible desde el avatar de la cabecera.
+// Ajustes vive en la cabecera, junto al selector de tema Día / Noche.
 const MOBILE_NAV_ITEMS: NavItem[] = NAV_ITEMS.filter((item) => item.href !== "/ajustes");
 
 function isActivePath(pathname: string, href: string): boolean {
@@ -70,6 +70,7 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
   }, [pendingHref]);
 
   const activePath = pendingHref ?? pathname;
+  const settingsActive = isActivePath(activePath, "/ajustes");
 
   // Marca el destino como activo en el mismo clic, sin esperar al servidor.
   function markPendingNavigation(event: ReactMouseEvent<HTMLAnchorElement>, href: string) {
@@ -190,7 +191,7 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
         <div className="safe-top" />
         <div className="flex h-[4.15rem] items-center justify-between px-5 sm:px-8">
           <BrandLockup href="/" size="md" showTagline={false} />
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <span className="hidden items-center gap-1.5 rounded-full border border-line px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.13em] text-dim sm:inline-flex">
               <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
               Privado
@@ -199,10 +200,24 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
             <Link
               href="/ajustes"
               prefetch={true}
-              aria-label="Abrir ajustes y cuenta"
-              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
+              onClick={(event) => markPendingNavigation(event, "/ajustes")}
+              aria-current={settingsActive ? "page" : undefined}
+              title="Ajustes"
+              className={cn(
+                "mobile-settings-link inline-flex h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border px-3",
+                "text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint focus-visible:ring-offset-2 focus-visible:ring-offset-void",
+                settingsActive
+                  ? "bg-mint/[0.12] text-mint shadow-glow"
+                  : "bg-veil text-mist hover:bg-mint/[0.08] hover:text-mint",
+              )}
             >
-              <UserAvatar email={userEmail} className="size-9" />
+              <Settings
+                className="size-[17px] shrink-0"
+                strokeWidth={settingsActive ? 2.1 : 1.8}
+                aria-hidden="true"
+              />
+              <span>Ajustes</span>
             </Link>
           </div>
         </div>

@@ -463,6 +463,15 @@ input:-webkit-autofill:focus {
   backdrop-filter: blur(18px) saturate(140%);
 }
 
+/* Botón Ajustes de la cabecera móvil: el borde también sigue al tema. */
+.mobile-settings-link:hover {
+  border-color: color-mix(in srgb, var(--racha-mint) 45%, transparent);
+}
+
+.mobile-settings-link[aria-current="page"] {
+  border-color: color-mix(in srgb, var(--racha-mint) 60%, transparent);
+}
+
 /* Avatar tipográfico: degradado verde que se adapta al tema. */
 .avatar-surface {
   background: radial-gradient(
