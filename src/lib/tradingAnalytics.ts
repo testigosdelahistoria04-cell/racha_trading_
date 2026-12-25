@@ -77,7 +77,14 @@ export type AnalyticsPortfolio = Pick<
   | "max_daily_dd_pct"
   | "max_total_dd_pct"
   | "tipo_dd_total"
->;
+> & {
+  /**
+   * Corte operativo opcional de la cuenta (YYYY-MM-DD). Si está presente, el
+   * motor ignora las operaciones anteriores a esa fecha. Ausente o null =
+   * todo el historial (compatibilidad con llamadas anteriores).
+   */
+  fecha_inicio?: string | null;
+};
 
 export type SimulationAsset = Pick<
   Asset,
@@ -304,6 +311,58 @@ export function isValidIsoDate(value: string): boolean {
     probe.getUTCMonth() === month - 1 &&
     probe.getUTCDate() === day
   );
+}
+
+/**
+ * Normaliza la fecha de inicio operativa de una cuenta. Devuelve `null` cuando
+ * no hay corte configurado (o el valor recibido no es una fecha ISO válida),
+ * de modo que la cuenta conserva todo el historial.
+ */
+export function normalizePortfolioStartDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return isValidIsoDate(trimmed) ? trimmed : null;
+}
+
+/**
+ * Una operación pertenece a la ventana operativa de la cuenta cuando su
+ * `fecha_operativa` es igual o posterior a `fecha_inicio`. Sin corte (null,
+ * undefined o inválido) entran todas. El corte es inclusivo: el día indicado
+ * ya cuenta para la cuenta.
+ */
+export function isTradeIncludedByPortfolioStartDate(
+  trade: Pick<AnalyticsTrade, "fecha_operativa">,
+  fechaInicio: string | null | undefined,
+): boolean {
+  const cutoff = normalizePortfolioStartDate(fechaInicio);
+  if (!cutoff) return true;
+  const tradeDate = String(trade.fecha_operativa ?? "");
+  return isValidIsoDate(tradeDate) && tradeDate >= cutoff;
+}
+
+/**
+ * Filtra una lista de operaciones por el corte operativo de la cuenta sin
+ * mutar la original. Sin corte devuelve una copia con todas las operaciones.
+ */
+export function filterTradesByPortfolioStartDate<
+  T extends Pick<AnalyticsTrade, "fecha_operativa">,
+>(trades: readonly T[], fechaInicio: string | null | undefined): T[] {
+  const cutoff = normalizePortfolioStartDate(fechaInicio);
+  if (!cutoff) return [...trades];
+  return trades.filter((trade) => isTradeIncludedByPortfolioStartDate(trade, cutoff));
+}
+
+/** Cuenta las operaciones que quedarían excluidas por el corte de la cuenta. */
+export function countTradesExcludedByPortfolioStartDate<
+  T extends Pick<AnalyticsTrade, "fecha_operativa">,
+>(trades: readonly T[], fechaInicio: string | null | undefined): number {
+  const cutoff = normalizePortfolioStartDate(fechaInicio);
+  if (!cutoff) return 0;
+  let excluded = 0;
+  for (const trade of trades) {
+    if (!isTradeIncludedByPortfolioStartDate(trade, cutoff)) excluded += 1;
+  }
+  return excluded;
 }
 
 function isoDateToUtcMs(value: string): number {
@@ -666,6 +725,11 @@ export type AnalyticsMeta = {
   excludedInactiveAssetTrades: number;
   /** Operaciones con fecha o resultado inválidos (no deberían existir tras las constraints). */
   excludedInvalidTrades: number;
+  /**
+   * Operaciones válidas de pares activos que quedaron fuera por ser anteriores
+   * a la `fecha_inicio` de la cuenta. No se borran: siguen en la Bitácora.
+   */
+  excludedBeforeStartTrades: number;
   activeAssets: SimulationAsset[];
   capitalBase: number;
   riskPerOperation: number;
@@ -1860,6 +1924,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
   const currency = String(input.portfolio.moneda || "USD");
   const maxDailyDdPct = normalizeLimitPct(input.portfolio.max_daily_dd_pct);
   const maxTotalDdPct = normalizeLimitPct(input.portfolio.max_total_dd_pct);
+  const startDate = normalizePortfolioStartDate(input.portfolio.fecha_inicio);
 
   const params: PortfolioParams = {
     capitalBase,
@@ -1917,6 +1982,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
   // 2) Normalizar y ordenar las operaciones incluidas.
   let excludedInactiveAssetTrades = 0;
   let excludedInvalidTrades = 0;
+  let excludedBeforeStartTrades = 0;
   const normalizedTrades: NormalizedTrade[] = [];
 
   for (const rawTrade of input.trades) {
@@ -1937,6 +2003,13 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
     const asset = activeAssetMap.get(assetKey);
     if (!asset) {
       excludedInactiveAssetTrades += 1;
+      continue;
+    }
+
+    // Corte operativo de la cuenta: los trades anteriores a fecha_inicio no
+    // alimentan ninguna métrica, pero se conservan intactos en la Bitácora.
+    if (startDate && date < startDate) {
+      excludedBeforeStartTrades += 1;
       continue;
     }
 
@@ -1999,6 +2072,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
     includedTrades: normalizedTrades.length,
     excludedInactiveAssetTrades,
     excludedInvalidTrades,
+    excludedBeforeStartTrades,
     activeAssets,
     capitalBase,
     riskPerOperation: riskFraction,
@@ -2273,6 +2347,9 @@ const COMPARISON_BASE_PORTFOLIO: AnalyticsPortfolio = {
   max_daily_dd_pct: null,
   max_total_dd_pct: null,
   tipo_dd_total: "estatico",
+  // El comparador de sistemas recorre todo el histórico de la Bitácora aunque
+  // la cuenta activa tenga un corte operativo configurado.
+  fecha_inicio: null,
 };
 
 // El comparador solo usa métricas en R (independientes del instante actual).
@@ -3001,6 +3078,7 @@ export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult | null {
         continue;
       }
       if (!activeKeys.has(identityOf({ ...rawTrade, system_id: systemId }, assetId))) continue;
+      if (!isTradeIncludedByPortfolioStartDate(rawTrade, input.portfolio.fecha_inicio)) continue;
       historicalValues.push(result);
     }
 

@@ -6,7 +6,10 @@ import type {
   Trade,
 } from "../../types/trading";
 import { DEFAULT_SESSION_LABEL } from "../../types/trading";
-import type { SimulationAsset } from "../tradingAnalytics";
+import {
+  isTradeIncludedByPortfolioStartDate,
+  type SimulationAsset,
+} from "../tradingAnalytics";
 import { normalizeSessionLabel } from "./session";
 
 /**
@@ -23,9 +26,16 @@ import { normalizeSessionLabel } from "./session";
  *   · Solo cuentan reglas cuyo sistema esté activo.
  *   · Las operaciones demo y las reales nunca se mezclan: una cuenta demo lee
  *     exclusivamente operaciones demo y una cuenta real, solo operaciones reales.
+ *   · Si la cuenta tiene `fecha_inicio`, solo entran las operaciones con
+ *     `fecha_operativa >= fecha_inicio`. El corte es inclusivo y no altera la
+ *     Bitácora Maestra: los trades anteriores siguen guardados para el resto
+ *     de vistas (Bitácora, Comparador, otras cuentas sin corte).
  */
 
-export type PortfolioAudience = Pick<Portfolio, "id" | "es_demo">;
+export type PortfolioAudience = Pick<Portfolio, "id" | "es_demo"> & {
+  /** Opcional para compatibilidad con llamadas/fixtures anteriores. */
+  fecha_inicio?: string | null;
+};
 
 export function pairKey(
   systemId: string,
@@ -185,19 +195,26 @@ export function selectLogbookTrades<T extends Pick<Trade, "es_demo">>(
   return includeDemo ? [...trades] : trades.filter((trade) => !trade.es_demo);
 }
 
-/** Operaciones de la Bitácora que coinciden con las reglas de la cuenta. */
+/**
+ * Operaciones de la Bitácora que coinciden con las reglas de la cuenta y, por
+ * defecto, con su corte operativo (`fecha_inicio`). `includeBeforeStart: true`
+ * devuelve también las anteriores al corte; se usa para que el motor informe
+ * cuántas quedaron excluidas y para calcular la insignia del Panel.
+ */
 export function selectPortfolioTrades({
   trades,
   rules,
   systems,
   portfolio,
   onlyIncluded = true,
+  includeBeforeStart = false,
 }: {
   trades: readonly Trade[];
   rules: readonly PortfolioRule[];
   systems: readonly System[];
   portfolio: PortfolioAudience | null | undefined;
   onlyIncluded?: boolean;
+  includeBeforeStart?: boolean;
 }): Trade[] {
   if (!portfolio) return [];
   const keys = onlyIncluded
@@ -205,7 +222,11 @@ export function selectPortfolioTrades({
     : assignedPairKeysForPortfolio(portfolio.id, rules, systems);
 
   return trades.filter(
-    (trade) => belongsToAudience(trade, portfolio) && keys.has(tradePairKey(trade)),
+    (trade) =>
+      belongsToAudience(trade, portfolio) &&
+      keys.has(tradePairKey(trade)) &&
+      (includeBeforeStart ||
+        isTradeIncludedByPortfolioStartDate(trade, portfolio.fecha_inicio)),
   );
 }
 

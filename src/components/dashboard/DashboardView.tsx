@@ -6,6 +6,7 @@ import { DailyCapitalChart } from "@/components/analytics/DailyCapitalChart";
 import { HealthSection } from "@/components/analytics/AnalyticsView";
 import { AccountAssetsCard } from "@/components/dashboard/AccountAssetsCard";
 import { AccountDnaCard } from "@/components/dashboard/AccountDnaCard";
+import { AccountStartDateBadge } from "@/components/dashboard/AccountStartDateBadge";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
 import { MetricsGrid } from "@/components/dashboard/MetricsGrid";
 import { RecentTradesCard } from "@/components/dashboard/RecentTradesCard";
@@ -57,9 +58,12 @@ export function DashboardView() {
         }
         description="Una lectura honesta de tu diario: solo lo que registras, sin ruido ni datos de ejemplo."
         action={
-          <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center">
-            <QuickTradeButton />
-            <AccountSwitcher />
+          <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:items-end">
+            <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center">
+              <QuickTradeButton />
+              <AccountSwitcher />
+            </div>
+            <AccountStartDateBadge />
           </div>
         }
       />

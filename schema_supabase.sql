@@ -60,6 +60,9 @@ create table if not exists public.portfolios (
   tipo_dd_total         text not null default 'estatico'
                           check (tipo_dd_total in ('estatico', 'trailing')),
   es_demo               boolean not null default false,
+  -- Corte operativo opcional: NULL = toda la bitácora; con fecha solo cuentan
+  -- las operaciones cuya fecha_operativa sea igual o posterior.
+  fecha_inicio          date,
   created_at            timestamptz not null default now(),
   constraint portfolios_user_nombre_key unique (user_id, nombre)
 );
@@ -67,6 +70,7 @@ create table if not exists public.portfolios (
 comment on table  public.portfolios is 'Cuentas / portafolios. Solo guardan reglas; las operaciones viven en trades (Bitácora Maestra).';
 comment on column public.portfolios.riesgo_por_operacion is 'Fracción del capital arriesgada por operación: 0.01 = 1 %.';
 comment on column public.portfolios.es_demo is 'true = cuenta demo. Solo lee operaciones demo (trades.es_demo = true).';
+comment on column public.portfolios.fecha_inicio is 'Fecha de inicio operativa (YYYY-MM-DD). Solo cuentan las operaciones con fecha_operativa >= fecha_inicio. NULL = todo el historial.';
 
 -- 1.2 Catálogo global de símbolos. El R:R ya no vive aquí: vive en systems.
 create table if not exists public.assets (

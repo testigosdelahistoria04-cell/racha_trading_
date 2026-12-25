@@ -37,7 +37,11 @@ import {
 } from "@/lib/portfolio/selection";
 import { normalizeSessionLabel, sessionLabelError } from "@/lib/portfolio/session";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-import type { SimulationAsset } from "@/lib/tradingAnalytics";
+import {
+  isTradeIncludedByPortfolioStartDate,
+  normalizePortfolioStartDate,
+  type SimulationAsset,
+} from "@/lib/tradingAnalytics";
 import type {
   Asset,
   DrawdownType,
@@ -80,6 +84,7 @@ export type PortfolioWriteInput = Pick<
   | "max_daily_dd_pct"
   | "max_total_dd_pct"
   | "tipo_dd_total"
+  | "fecha_inicio"
 >;
 
 export type PortfolioRuleInput = {
@@ -154,6 +159,12 @@ type WorkspaceContextValue = WorkspaceState & {
   portfolioTrades: Trade[];
   /** Operaciones de los pares asignados (incluye pausados) para que el motor informe exclusiones. */
   assignedPortfolioTrades: Trade[];
+  /**
+   * Operaciones que la cuenta activa tendría sin corte (pares activos) pero
+   * que `fecha_inicio` deja fuera. La insignia del Panel usa este número; los
+   * trades siguen intactos en la Bitácora Maestra.
+   */
+  excludedHistoricalTrades: number;
   refreshWorkspace: () => Promise<void>;
   setActivePortfolio: (portfolioId: string) => void;
   setSimulationRiskFraction: (riskFraction: number) => void;
@@ -201,7 +212,7 @@ type WorkspaceContextValue = WorkspaceState & {
 /* ========================================================================== */
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, created_at";
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, created_at";
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
@@ -273,6 +284,7 @@ function normalizePortfolioRow(row: Record<string, unknown>): Portfolio {
         : toNumber(row.max_total_dd_pct),
     tipo_dd_total: normalizeDrawdownType(row.tipo_dd_total),
     es_demo: Boolean(row.es_demo),
+    fecha_inicio: normalizePortfolioStartDate(row.fecha_inicio),
     created_at: String(row.created_at ?? ""),
   };
 }
@@ -2551,9 +2563,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         systems: state.systems,
         portfolio: activePortfolio,
         onlyIncluded: false,
+        // El motor aplica el corte por `fecha_inicio` y así puede informar
+        // cuántas operaciones históricas quedaron excluidas de la cuenta.
+        includeBeforeStart: true,
       }),
     [state.trades, state.rules, state.systems, activePortfolio],
   );
+
+  const excludedHistoricalTrades = useMemo(() => {
+    if (!activePortfolio) return 0;
+    if (!normalizePortfolioStartDate(activePortfolio.fecha_inicio)) return 0;
+    const allAccountTrades = selectPortfolioTrades({
+      trades: state.trades,
+      rules: state.rules,
+      systems: state.systems,
+      portfolio: activePortfolio,
+      onlyIncluded: true,
+      includeBeforeStart: true,
+    });
+    return allAccountTrades.filter(
+      (trade) =>
+        !isTradeIncludedByPortfolioStartDate(trade, activePortfolio.fecha_inicio),
+    ).length;
+  }, [state.trades, state.rules, state.systems, activePortfolio]);
 
   const contextValue = useMemo<WorkspaceContextValue>(
     () => ({
@@ -2567,6 +2599,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activeSimulationAssets,
       portfolioTrades,
       assignedPortfolioTrades,
+      excludedHistoricalTrades,
       refreshWorkspace,
       setActivePortfolio,
       setSimulationRiskFraction,
@@ -2600,6 +2633,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activeSimulationAssets,
       portfolioTrades,
       assignedPortfolioTrades,
+      excludedHistoricalTrades,
       refreshWorkspace,
       setActivePortfolio,
       setSimulationRiskFraction,

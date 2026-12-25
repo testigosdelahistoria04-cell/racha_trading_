@@ -26,6 +26,7 @@ import {
   cn,
   formatCurrency,
   formatDateLong,
+  formatDateWithYear,
   formatPercent,
   formatRR,
 } from "@/lib/format";
@@ -39,6 +40,7 @@ import {
   sessionOffsetLabel,
   shouldShowSessionLabel,
 } from "@/lib/portfolio/session";
+import { getBogotaDateTime, isValidIsoDate } from "@/lib/tradingAnalytics";
 import type {
   Portfolio,
   PortfolioRule,
@@ -55,6 +57,8 @@ type PortfolioFormState = {
   max_daily_dd_pct: string;
   max_total_dd_pct: string;
   tipo_dd_total: "estatico" | "trailing";
+  /** Cadena vacía = sin corte (todo el historial). */
+  fecha_inicio: string;
   selectedPairKeys: string[];
 };
 
@@ -66,6 +70,7 @@ type FormErrors = Partial<
     | "moneda"
     | "max_daily_dd_pct"
     | "max_total_dd_pct"
+    | "fecha_inicio"
     | "form",
     string
   >
@@ -102,6 +107,7 @@ function emptyForm(
     max_daily_dd_pct: "",
     max_total_dd_pct: "",
     tipo_dd_total: "estatico",
+    fecha_inicio: "",
     selectedPairKeys: systemAssets
       .filter((configured) => activeSystems.has(configured.system_id))
       .map(systemAssetKey),
@@ -127,6 +133,7 @@ function formFromPortfolio(
     max_total_dd_pct:
       portfolio.max_total_dd_pct === null ? "" : String(portfolio.max_total_dd_pct),
     tipo_dd_total: portfolio.tipo_dd_total === "trailing" ? "trailing" : "estatico",
+    fecha_inicio: portfolio.fecha_inicio ?? "",
     selectedPairKeys: rules
       .filter((rule) => rule.portfolio_id === portfolio.id)
       .map(rulePairKey)
@@ -290,6 +297,12 @@ export function PortfoliosManager() {
       nextErrors.moneda = "Usa un código de 3 letras. Ejemplo: USD.";
     }
 
+    const startDate = form.fecha_inicio.trim();
+    if (startDate && !isValidIsoDate(startDate)) {
+      nextErrors.fecha_inicio =
+        "Elige una fecha válida o pulsa «Todo el historial (Sin corte)».";
+    }
+
     const parseOptionalLimit = (
       raw: string,
       field: "max_daily_dd_pct" | "max_total_dd_pct",
@@ -320,6 +333,7 @@ export function PortfoliosManager() {
       max_daily_dd_pct: maxDaily,
       max_total_dd_pct: maxTotal,
       tipo_dd_total: form.tipo_dd_total === "trailing" ? ("trailing" as const) : ("estatico" as const),
+      fecha_inicio: startDate || null,
     };
     const selectedKeys = new Set(form.selectedPairKeys);
     const selectedPairs = systemAssets
@@ -576,6 +590,12 @@ export function PortfoliosManager() {
                         <p className="mt-1 text-[11px] leading-relaxed text-dim">
                           Creada el {formatDateLong(portfolio.created_at.slice(0, 10))}
                         </p>
+                        {portfolio.fecha_inicio ? (
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-mint">
+                            Cuenta desde el {formatDateWithYear(portfolio.fecha_inicio)} · ignora
+                            las operaciones anteriores
+                          </p>
+                        ) : null}
                       </div>
                     </div>
 
@@ -986,6 +1006,60 @@ export function PortfoliosManager() {
                     className="field h-[52px] min-h-[52px] px-4 text-[14px]"
                   />
                   {errors.nombre ? <FieldError id="pf-name-error">{errors.nombre}</FieldError> : null}
+                </div>
+
+                <div className="mt-4 rounded-2xl border border-line bg-veil-soft px-4 py-4">
+                  <label
+                    htmlFor="pf-start-date"
+                    className="block text-[12.5px] font-semibold text-ink"
+                  >
+                    Contar operaciones desde (Fecha de inicio)
+                  </label>
+                  <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                    <input
+                      id="pf-start-date"
+                      name="fecha_inicio"
+                      type="date"
+                      value={form.fecha_inicio}
+                      onChange={(event) => updateField("fecha_inicio", event.target.value)}
+                      disabled={isSaving}
+                      aria-invalid={Boolean(errors.fecha_inicio)}
+                      aria-describedby={
+                        errors.fecha_inicio ? "pf-start-date-error" : "pf-start-date-hint"
+                      }
+                      className="field h-11 min-h-11 w-full px-3.5 font-mono text-[13px] sm:w-[190px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateField("fecha_inicio", getBogotaDateTime(new Date()).date)
+                      }
+                      disabled={isSaving}
+                      className="btn-ghost min-h-11 cursor-pointer px-3.5 text-[12px] disabled:cursor-wait disabled:opacity-60"
+                    >
+                      Desde hoy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateField("fecha_inicio", "")}
+                      disabled={isSaving}
+                      className="btn-ghost min-h-11 cursor-pointer px-3.5 text-[12px] disabled:cursor-wait disabled:opacity-60"
+                    >
+                      Todo el historial (Sin corte)
+                    </button>
+                  </div>
+                  {errors.fecha_inicio ? (
+                    <FieldError id="pf-start-date-error">{errors.fecha_inicio}</FieldError>
+                  ) : (
+                    <p
+                      id="pf-start-date-hint"
+                      className="mt-2 text-[10.5px] leading-relaxed text-dim"
+                    >
+                      {form.fecha_inicio && isValidIsoDate(form.fecha_inicio)
+                        ? `Solo contarán las operaciones del ${formatDateWithYear(form.fecha_inicio)} en adelante. Las anteriores seguirán en la Bitácora, pero esta cuenta las ignorará.`
+                        : "Sin corte: la cuenta lee todo el historial de la Bitácora que coincida con sus pares."}
+                    </p>
+                  )}
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">

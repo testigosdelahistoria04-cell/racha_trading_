@@ -101,6 +101,18 @@ export function formatDateLong(value: string): string {
   }).format(parseDateOnly(value));
 }
 
+/** Fecha compacta con año: 2026-12-26 → «26 dic 2026». */
+export function formatDateWithYear(value: string): string {
+  const parts = new Intl.DateTimeFormat(LOCALE, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).formatToParts(parseDateOnly(value));
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("day")} ${part("month").replace(".", "")} ${part("year")}`.trim();
+}
+
 /** Primera letra del correo para el avatar. */
 export function initialFromEmail(email: string | null | undefined): string {
   const clean = (email ?? "").trim();

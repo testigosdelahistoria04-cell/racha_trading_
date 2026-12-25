@@ -30,6 +30,7 @@ import { useModalDialog } from "@/components/ui/useModalDialog";
 import {
   cn,
   formatDateShort,
+  formatDateWithYear,
   formatPercent,
   formatR,
   formatRR,
@@ -48,6 +49,10 @@ import {
   SESSION_LABEL_PRESETS,
   sessionLabelError,
 } from "@/lib/portfolio/session";
+import {
+  isTradeIncludedByPortfolioStartDate,
+  normalizePortfolioStartDate,
+} from "@/lib/tradingAnalytics";
 import {
   DEFAULT_SESSION_LABEL,
   MAX_SESSION_LABEL_LENGTH,
@@ -1164,6 +1169,7 @@ export function LogbookView() {
     trades,
     rules,
     portfolios,
+    activePortfolio,
     setSystemActive,
   } = useWorkspace();
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1174,6 +1180,9 @@ export function LogbookView() {
   // La Bitácora abre limpia: solo operaciones reales. Los datos demo (es_demo)
   // quedan detrás de un interruptor explícito para no mezclarse con las métricas.
   const [showDemo, setShowDemo] = useState(false);
+  // La Bitácora siempre abre con todo el histórico. Este filtro opcional solo
+  // se ofrece cuando la cuenta activa tiene un corte operativo configurado.
+  const [onlyFromStart, setOnlyFromStart] = useState(false);
 
   const sortedSystems = useMemo(() => sortSystems(systems), [systems]);
   const selectedSystem =
@@ -1188,7 +1197,14 @@ export function LogbookView() {
     [selectedSystem, systemAssets],
   );
 
-  const visibleTrades = useMemo(() => selectLogbookTrades(trades, showDemo), [trades, showDemo]);
+  const accountStartDate = normalizePortfolioStartDate(activePortfolio?.fecha_inicio);
+  const visibleTrades = useMemo(() => {
+    const logbookTrades = selectLogbookTrades(trades, showDemo);
+    if (!onlyFromStart || !accountStartDate) return logbookTrades;
+    return logbookTrades.filter((trade) =>
+      isTradeIncludedByPortfolioStartDate(trade, accountStartDate),
+    );
+  }, [trades, showDemo, onlyFromStart, accountStartDate]);
   const demoCount = useMemo(() => trades.filter((trade) => trade.es_demo).length, [trades]);
 
   const selectedTrades = useMemo(
@@ -1677,6 +1693,22 @@ export function LogbookView() {
                       Incluir demo{demoCount > 0 ? ` (${demoCount})` : ""}
                     </button>
                   </div>
+                  {accountStartDate ? (
+                    <label className="inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border border-line bg-inset px-3 text-[10.5px] font-medium text-mist transition-colors hover:border-line-strong">
+                      <input
+                        type="checkbox"
+                        checked={onlyFromStart}
+                        onChange={(event) => setOnlyFromStart(event.target.checked)}
+                        className="size-3.5 shrink-0 accent-mint"
+                      />
+                      <span>
+                        Solo desde el inicio de la cuenta{" "}
+                        <span className="font-mono text-[9.5px] text-dim">
+                          ({formatDateWithYear(accountStartDate)})
+                        </span>
+                      </span>
+                    </label>
+                  ) : null}
                   <p className="text-[10.5px] leading-relaxed text-dim">
                     {showDemo
                       ? demoCount > 0
@@ -1685,6 +1717,9 @@ export function LogbookView() {
                       : demoCount > 0
                         ? `${demoCount} ${demoCount === 1 ? "operación demo oculta" : "operaciones demo ocultas"}. Activa «Incluir demo» para verlas.`
                         : "Solo verás tus operaciones reales."}
+                    {accountStartDate && onlyFromStart
+                      ? ` Filtro activo: se muestran solo las operaciones del ${formatDateWithYear(accountStartDate)} en adelante.`
+                      : ""}
                   </p>
                 </div>
               </div>
@@ -1703,7 +1738,13 @@ export function LogbookView() {
                 <h3 className="mt-4 text-[16px] font-semibold tracking-[-0.02em] text-ink">
                   Sin operaciones en {selectedSystem.nombre}
                 </h3>
-                {!showDemo && hiddenDemoInSystem > 0 ? (
+                {onlyFromStart && accountStartDate ? (
+                  <p className="mt-2 max-w-[360px] text-[12.5px] leading-[1.72] text-mist">
+                    El filtro «Solo desde el inicio de la cuenta» oculta las operaciones
+                    anteriores al {formatDateWithYear(accountStartDate)}. Desactívalo para ver
+                    todo el histórico de la Bitácora.
+                  </p>
+                ) : !showDemo && hiddenDemoInSystem > 0 ? (
                   <p className="mt-2 max-w-[360px] text-[12.5px] leading-[1.72] text-mist">
                     Hay {hiddenDemoInSystem}{" "}
                     {hiddenDemoInSystem === 1 ? "operación demo oculta" : "operaciones demo ocultas"}{" "}

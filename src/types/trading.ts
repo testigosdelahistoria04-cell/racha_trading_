@@ -18,6 +18,13 @@ export type Portfolio = {
   tipo_dd_total: DrawdownType;
   /** Las cuentas demo solo leen operaciones demo y nunca mezclan datos reales. */
   es_demo: boolean;
+  /**
+   * Corte operativo opcional (fecha ISO YYYY-MM-DD). Cuando está definido,
+   * la cuenta solo considera operaciones con `fecha_operativa >= fecha_inicio`;
+   * los trades históricos anteriores se conservan en la Bitácora pero quedan
+   * inhabilitados para esta cuenta. `null` = todo el historial.
+   */
+  fecha_inicio: string | null;
   created_at: string;
 };
 

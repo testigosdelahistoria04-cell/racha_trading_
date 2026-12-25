@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { normalizePortfolioStartDate } from "@/lib/tradingAnalytics";
 import type {
   Asset,
   Portfolio,
@@ -34,7 +35,7 @@ type PostgrestErrorLike = {
 };
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, created_at";
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, created_at";
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
@@ -131,6 +132,7 @@ function normalizePortfolio(row: Portfolio): Portfolio {
         : toNumber(row.max_total_dd_pct),
     tipo_dd_total: row.tipo_dd_total === "trailing" ? "trailing" : "estatico",
     es_demo: Boolean(row.es_demo),
+    fecha_inicio: normalizePortfolioStartDate(row.fecha_inicio),
   };
 }
 

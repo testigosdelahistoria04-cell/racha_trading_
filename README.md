@@ -100,6 +100,12 @@ Si tu proyecto ya usa el modelo de Bitácora Maestra (`systems`, `system_assets`
 
 La migración es **idempotente**: en una segunda ejecución no modifica filas, no cambia sesiones ya creadas y no duplica configuraciones, reglas ni trades. Verificado en PGlite con un fixture de 5 trades, 4 reglas, una configuración huérfana y una segunda sesión Noche/Día creada después: se conservaron 5/5 trades y 4/4 reglas, la huérfana se recuperó y la reejecución dejó los mismos datos.
 
+### Fecha de inicio operativa por cuenta
+
+Cada fila de `portfolios` tiene una columna opcional `fecha_inicio date` (nullable, por defecto `NULL`). En una base existente ejecuta una vez [`supabase/migration_fecha_inicio.sql`](supabase/migration_fecha_inicio.sql): es idempotente (`ADD COLUMN IF NOT EXISTS`) y no borra ni modifica operaciones. Para instalaciones nuevas la columna ya viene en `schema_supabase.sql`.
+
+Cuando una cuenta tiene `fecha_inicio`, todos los selectores y el motor consideran solo operaciones con `fecha_operativa >= fecha_inicio` (el día indicado es inclusivo). El corte aplica a Panel, Salud de Cuenta, Calendario, Análisis de Cuenta, Montecarlo y Reporte Mensual; `meta.excludedBeforeStartTrades` informa cuántas quedaron fuera. Los trades anteriores **siguen intactos** en la Bitácora Maestra: la Bitácora y el Comparador de Sistemas los muestran (la Bitácora ofrece un filtro opcional para ocultarlos). Se configura en **Cuentas** con «Contar operaciones desde (Fecha de inicio)», «Desde hoy» o «Todo el historial (Sin corte)», y el Panel muestra una insignia con acceso rápido para ajustar o quitar el corte.
+
 ### Migrar tu base de datos actual (sin perder tablas)
 
 Si ya tienes Racha con operaciones, **no uses el esquema nuevo como si fuera una instalación vacía**. Ejecuta una vez:
@@ -140,7 +146,7 @@ npm run dev
 
 1. Crea el proyecto en Supabase.
 2. **Instalación nueva:** SQL Editor → New query → pega [`schema_supabase.sql`](schema_supabase.sql) completo → Run.
-3. **¿Ya tenías datos?:** si vienes del modelo anterior ejecuta [`supabase/migration_bitacora_maestra.sql`](supabase/migration_bitacora_maestra.sql) y después [`supabase/migration_multi_sesion.sql`](supabase/migration_multi_sesion.sql). Si tu base ya está en el modelo Bitácora Maestra previo a las sesiones, ejecuta solo la segunda.
+3. **¿Ya tenías datos?:** si vienes del modelo anterior ejecuta [`supabase/migration_bitacora_maestra.sql`](supabase/migration_bitacora_maestra.sql) y después [`supabase/migration_multi_sesion.sql`](supabase/migration_multi_sesion.sql). Si tu base ya está en el modelo Bitácora Maestra previo a las sesiones, ejecuta solo la segunda. En cualquier base existente ejecuta además [`supabase/migration_fecha_inicio.sql`](supabase/migration_fecha_inicio.sql) para añadir `portfolios.fecha_inicio`.
 4. Crea tu usuario en Authentication → Users → Add user (Auto Confirm) o inicia sesión.
 5. Abre la app, entra en **Bitácora** y registra tu primera operación; asígnale pares a tus cuentas en **Cuentas**.
 
@@ -187,6 +193,7 @@ El generador puro y sus pruebas están en [`src/lib/demo/demoPortfolio.ts`](src/
 schema_supabase.sql                         # Esquema nuevo completo con sesiones (instalación nueva)
 supabase/migration_bitacora_maestra.sql    # Migración del modelo antiguo a Bitácora Maestra
 supabase/migration_multi_sesion.sql        # Migración segura e idempotente a sesiones por activo
+supabase/migration_fecha_inicio.sql        # Migración idempotente: portfolios.fecha_inicio date
 supabase/patch_demo_cleanup.sql            # Parche opcional: trigger de limpieza demo atómica
 src/
   types/trading.ts                          # Portfolio, System, SystemAsset, PortfolioRule, Trade

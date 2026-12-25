@@ -10,6 +10,7 @@ import {
 } from "./calendar";
 import {
   getBogotaDateTime,
+  isTradeIncludedByPortfolioStartDate,
   isValidIsoDate,
   type AnalyticsTrade,
   type BogotaDateTime,
@@ -58,7 +59,10 @@ export type MonthlyReportPortfolio = Pick<
   | "interes_compuesto"
   | "max_total_dd_pct"
   | "tipo_dd_total"
->;
+> & {
+  /** Corte operativo opcional de la cuenta; ausente = todo el historial. */
+  fecha_inicio?: string | null;
+};
 
 export type MonthlyReportInput = {
   /** Resultado de calculateTradingAnalytics para la cuenta (serie diaria completa). */
@@ -263,6 +267,9 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
     const activeAsset = activeByKey.get(reportPairKey(rawTrade, assetId));
     if (!activeAsset) continue;
     if (!Number.isFinite(result) || !Number.isFinite(assetId) || !isValidIsoDate(fecha)) continue;
+    // Defensa adicional: aunque el llamador pase toda la Bitácora, el reporte
+    // de una cuenta con fecha_inicio nunca incluye operaciones anteriores.
+    if (!isTradeIncludedByPortfolioStartDate(rawTrade, portfolio.fecha_inicio)) continue;
 
     const fallbackSymbol = String(activeAsset.simbolo || "").trim();
     const tradeSymbol = rawTrade.asset?.simbolo?.trim();
