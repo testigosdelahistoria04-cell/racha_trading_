@@ -7,29 +7,21 @@ import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { SimulationAssetChips } from "@/components/simulation/SimulationAssetChips";
 import { PageHeader } from "@/components/ui/PageHeader";
-import {
-  calculateTradingAnalytics,
-  simulationAssetsFromLinks,
-} from "@/lib/tradingAnalytics";
+import { calculateTradingAnalytics } from "@/lib/tradingAnalytics";
 
 export function AnalyticsPageView() {
-  const { portfolios, links, trades, activePortfolio: selected } = useWorkspace();
-  const portfolioTrades = selected
-    ? trades.filter((trade) => trade.portfolio_id === selected.id)
-    : [];
-  const portfolioLinks = selected
-    ? links
-        .filter((link) => link.portfolio_id === selected.id)
-        .sort((a, b) => a.asset.orden_intradia - b.asset.orden_intradia)
-    : [];
-  const activeLinks = portfolioLinks.filter((link) => link.activo_en_simulacion);
-  const simulationAssets = simulationAssetsFromLinks(activeLinks);
+  const {
+    portfolios,
+    assignedPortfolioTrades,
+    activeSimulationAssets,
+    activePortfolio: selected,
+  } = useWorkspace();
 
   const analytics = selected
     ? calculateTradingAnalytics({
-        trades: portfolioTrades,
+        trades: assignedPortfolioTrades,
         portfolio: selected,
-        assets: simulationAssets,
+        assets: activeSimulationAssets,
         now: new Date(),
       })
     : null;
@@ -43,7 +35,7 @@ export function AnalyticsPageView() {
             Tu ventaja, <span className="text-mint">en números.</span>
           </>
         }
-        description="Salud de prop firm, edge por operación, riesgo diario y patrones. Calculado en vivo con tus operaciones reales y los activos activos de la simulación."
+        description="Salud de prop firm, edge por operación, riesgo diario y patrones. Calculado en vivo con tus operaciones reales y los pares Activo + Sistema R:R activos en esta cuenta."
         action={portfolios.length > 0 ? <AccountSwitcher /> : undefined}
       />
 

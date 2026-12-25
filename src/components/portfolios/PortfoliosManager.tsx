@@ -16,11 +16,12 @@ import {
   WalletCards,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import Link from "next/link";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useModalDialog } from "@/components/ui/useModalDialog";
-import { DEMO_PORTFOLIO_NAME } from "@/lib/demo/demoPortfolio";
+import { DEMO_PORTFOLIO_NAME, DEMO_TRADE_COUNT } from "@/lib/demo/demoPortfolio";
 import {
   cn,
   formatCurrency,
@@ -28,7 +29,13 @@ import {
   formatPercent,
   formatRR,
 } from "@/lib/format";
-import type { Asset, Portfolio, PortfolioAssetLink } from "@/types/trading";
+import { pairKey, systemAssetMap } from "@/lib/portfolio/selection";
+import type {
+  Portfolio,
+  PortfolioRule,
+  System,
+  SystemAsset,
+} from "@/types/trading";
 
 type PortfolioFormState = {
   nombre: string;
@@ -39,7 +46,7 @@ type PortfolioFormState = {
   max_daily_dd_pct: string;
   max_total_dd_pct: string;
   tipo_dd_total: "estatico" | "trailing";
-  linkedAssetIds: number[];
+  selectedPairKeys: string[];
 };
 
 type FormErrors = Partial<
@@ -61,18 +68,6 @@ type ModalState =
   | { mode: "delete"; portfolio: Portfolio }
   | null;
 
-const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, created_at";
-
-function sortAssets(assets: readonly Asset[]): Asset[] {
-  return [...assets].sort(
-    (a, b) =>
-      a.orden_intradia - b.orden_intradia ||
-      a.simbolo.localeCompare(b.simbolo) ||
-      a.id - b.id,
-  );
-}
-
 function parseDecimal(value: string): number {
   return Number(value.trim().replace(",", "."));
 }
@@ -82,7 +77,13 @@ function percentInputFromFraction(fraction: number): string {
   return String(Number(pct.toFixed(3)));
 }
 
-function emptyForm(assets: readonly Asset[]): PortfolioFormState {
+function emptyForm(
+  systems: readonly System[],
+  systemAssets: readonly SystemAsset[],
+): PortfolioFormState {
+  const activeSystems = new Set(
+    systems.filter((system) => system.activo).map((system) => system.id),
+  );
   return {
     nombre: "",
     capital_base: "1000",
@@ -92,23 +93,35 @@ function emptyForm(assets: readonly Asset[]): PortfolioFormState {
     max_daily_dd_pct: "",
     max_total_dd_pct: "",
     tipo_dd_total: "estatico",
-    linkedAssetIds: sortAssets(assets).map((asset) => asset.id),
+    selectedPairKeys: systemAssets
+      .filter((configured) => activeSystems.has(configured.system_id))
+      .map((configured) => pairKey(configured.system_id, configured.asset_id)),
   };
 }
 
-function formFromPortfolio(portfolio: Portfolio, links: readonly PortfolioAssetLink[]): PortfolioFormState {
+function formFromPortfolio(
+  portfolio: Portfolio,
+  rules: readonly PortfolioRule[],
+  systemAssets: readonly SystemAsset[],
+): PortfolioFormState {
+  const validKeys = new Set(
+    systemAssets.map((configured) => pairKey(configured.system_id, configured.asset_id)),
+  );
   return {
     nombre: portfolio.nombre,
     capital_base: String(portfolio.capital_base),
     riesgo_pct: percentInputFromFraction(portfolio.riesgo_por_operacion),
     interes_compuesto: portfolio.interes_compuesto ? "si" : "no",
     moneda: portfolio.moneda,
-    max_daily_dd_pct: portfolio.max_daily_dd_pct === null ? "" : String(portfolio.max_daily_dd_pct),
-    max_total_dd_pct: portfolio.max_total_dd_pct === null ? "" : String(portfolio.max_total_dd_pct),
+    max_daily_dd_pct:
+      portfolio.max_daily_dd_pct === null ? "" : String(portfolio.max_daily_dd_pct),
+    max_total_dd_pct:
+      portfolio.max_total_dd_pct === null ? "" : String(portfolio.max_total_dd_pct),
     tipo_dd_total: portfolio.tipo_dd_total === "trailing" ? "trailing" : "estatico",
-    linkedAssetIds: links
-      .filter((link) => link.portfolio_id === portfolio.id)
-      .map((link) => link.asset_id),
+    selectedPairKeys: rules
+      .filter((rule) => rule.portfolio_id === portfolio.id)
+      .map((rule) => pairKey(rule.system_id, rule.asset_id))
+      .filter((key) => validKeys.has(key)),
   };
 }
 
@@ -121,30 +134,36 @@ function FieldError({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-function splitFieldIds(assets: readonly Asset[], linkedIds: readonly number[]) {
-  const selected = new Set(linkedIds);
-  return assets.filter((asset) => selected.has(asset.id)).map((asset) => asset.id);
-}
-
 /**
- * Gestión completa de portafolios: alta, edición y borrado con confirmación.
- * Las escrituras van directas a Supabase con la sesión del usuario y RLS.
+ * Gestión completa de cuentas: alta, edición, borrado y demo. Cada cuenta
+ * define capital, riesgo y drawdown, y elige sus pares (Sistema R:R + Activo)
+ * dentro de la matriz de la Bitácora Maestra. Una cuenta nunca duplica trades.
  */
 export function PortfoliosManager() {
   const {
     portfolios,
-    assets,
-    links,
+    systems,
+    systemAssets,
+    rules,
     activePortfolioId,
     createPortfolio,
     createDemoPortfolio,
     updatePortfolio,
     deletePortfolio,
   } = useWorkspace();
-  const sortedAssets = sortAssets(assets);
+
+  const configuredByPair = systemAssetMap(systemAssets);
+  const sortedSystems = [...systems].sort(
+    (a, b) =>
+      Number(a.rr_objetivo) - Number(b.rr_objetivo) ||
+      a.created_at.localeCompare(b.created_at) ||
+      a.id.localeCompare(b.id),
+  );
 
   const [modal, setModal] = useState<ModalState>(null);
-  const [form, setForm] = useState<PortfolioFormState>(() => emptyForm(assets));
+  const [form, setForm] = useState<PortfolioFormState>(() =>
+    emptyForm(systems, systemAssets),
+  );
   const [errors, setErrors] = useState<FormErrors>({});
   const [isSaving, setIsSaving] = useState(false);
   const [isSeedingDemo, setIsSeedingDemo] = useState(false);
@@ -154,12 +173,12 @@ export function PortfoliosManager() {
 
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(null), 4800);
+    const timer = window.setTimeout(() => setNotice(null), 5200);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
   function openCreate() {
-    setForm(emptyForm(sortedAssets));
+    setForm(emptyForm(systems, systemAssets));
     setErrors({});
     setNotice(null);
     setDemoError(null);
@@ -167,7 +186,7 @@ export function PortfoliosManager() {
   }
 
   function openEdit(portfolio: Portfolio) {
-    setForm(formFromPortfolio(portfolio, links));
+    setForm(formFromPortfolio(portfolio, rules, systemAssets));
     setErrors({});
     setNotice(null);
     setDemoError(null);
@@ -175,7 +194,7 @@ export function PortfoliosManager() {
   }
 
   function openDelete(portfolio: Portfolio) {
-    setForm(emptyForm(sortedAssets));
+    setForm(emptyForm(systems, systemAssets));
     setErrors({});
     setNotice(null);
     setDemoError(null);
@@ -202,14 +221,14 @@ export function PortfoliosManager() {
     });
   }
 
-  function toggleAsset(assetId: number) {
+  function togglePair(key: string) {
     setForm((current) => {
-      const has = current.linkedAssetIds.includes(assetId);
+      const has = current.selectedPairKeys.includes(key);
       return {
         ...current,
-        linkedAssetIds: has
-          ? current.linkedAssetIds.filter((id) => id !== assetId)
-          : [...current.linkedAssetIds, assetId],
+        selectedPairKeys: has
+          ? current.selectedPairKeys.filter((item) => item !== key)
+          : [...current.selectedPairKeys, key],
       };
     });
     setErrors((current) => {
@@ -235,11 +254,7 @@ export function PortfoliosManager() {
 
     const capital = parseDecimal(form.capital_base);
     const roundedCapital = Math.round(capital * 100) / 100;
-    if (
-      !form.capital_base.trim() ||
-      !Number.isFinite(capital) ||
-      roundedCapital <= 0
-    ) {
+    if (!form.capital_base.trim() || !Number.isFinite(capital) || roundedCapital <= 0) {
       nextErrors.capital_base = "El capital base debe ser mayor que 0.";
     } else if (roundedCapital > 999_999_999_999.99) {
       nextErrors.capital_base = "El capital base es demasiado grande.";
@@ -297,7 +312,13 @@ export function PortfoliosManager() {
       max_total_dd_pct: maxTotal,
       tipo_dd_total: form.tipo_dd_total === "trailing" ? ("trailing" as const) : ("estatico" as const),
     };
-    const selectedAssetIds = splitFieldIds(sortedAssets, form.linkedAssetIds);
+    const selectedKeys = new Set(form.selectedPairKeys);
+    const selectedPairs = systemAssets
+      .filter((configured) => selectedKeys.has(pairKey(configured.system_id, configured.asset_id)))
+      .map((configured) => ({
+        system_id: configured.system_id,
+        asset_id: configured.asset_id,
+      }));
 
     setErrors({});
     setIsSaving(true);
@@ -305,8 +326,8 @@ export function PortfoliosManager() {
     try {
       const result =
         modal.mode === "create"
-          ? await createPortfolio(payload, selectedAssetIds)
-          : await updatePortfolio(modal.portfolio.id, payload, selectedAssetIds);
+          ? await createPortfolio(payload, selectedPairs)
+          : await updatePortfolio(modal.portfolio.id, payload, selectedPairs);
 
       if (result.error) {
         setErrors(
@@ -319,8 +340,10 @@ export function PortfoliosManager() {
 
       setNotice(
         modal.mode === "create"
-          ? `«${cleanName}» se creó y quedó como cuenta activa.`
-          : `«${cleanName}» actualizada.`,
+          ? `«${cleanName}» se creó y quedó como cuenta activa. Lee ${selectedPairs.length} ${
+              selectedPairs.length === 1 ? "par" : "pares"
+            } de la Bitácora Maestra.`
+          : `«${cleanName}» actualizada. Sus reglas ya filtran la Bitácora Maestra.`,
       );
       setModal(null);
     } catch (caught) {
@@ -347,7 +370,11 @@ export function PortfoliosManager() {
         return;
       }
 
-      setNotice(`La cuenta «${target.nombre}» se eliminó.`);
+      setNotice(
+        target.es_demo
+          ? `La cuenta «${target.nombre}» y sus operaciones demo se eliminaron. Tus operaciones reales siguen intactas.`
+          : `La cuenta «${target.nombre}» se eliminó. Sus reglas se borraron; las operaciones de la Bitácora Maestra se conservan.`,
+      );
       setModal(null);
     } catch (caught) {
       console.error("[racha] Error inesperado eliminando cuenta:", caught);
@@ -365,9 +392,13 @@ export function PortfoliosManager() {
     setNotice(null);
     setDemoError(null);
 
-    if (portfolios.some((portfolio) => portfolio.nombre === DEMO_PORTFOLIO_NAME)) {
+    if (
+      portfolios.some(
+        (portfolio) => portfolio.es_demo || portfolio.nombre === DEMO_PORTFOLIO_NAME,
+      )
+    ) {
       setDemoError(
-        `Ya existe la cuenta «${DEMO_PORTFOLIO_NAME}». Elimínala antes de crear otra demo.`,
+        `Ya existe una cuenta demo («${DEMO_PORTFOLIO_NAME}»). Elimínala antes de crear otra.`,
       );
       return;
     }
@@ -381,7 +412,7 @@ export function PortfoliosManager() {
       }
 
       setNotice(
-        `Se creó «${DEMO_PORTFOLIO_NAME}» con 60 operaciones y quedó como cuenta activa. Es independiente de tus cuentas reales y puedes eliminarla como cualquier otra.`,
+        `Se creó «${DEMO_PORTFOLIO_NAME}» con ${DEMO_TRADE_COUNT} operaciones demo en los sistemas 1:0.5 y 1:0.75, y quedó como cuenta activa. Combina ambos sistemas; las cuentas reales no leen datos demo y puedes eliminarla como cualquier cuenta.`,
       );
     } catch (caught) {
       console.error("[racha] Error inesperado creando la cuenta demo:", caught);
@@ -405,7 +436,7 @@ export function PortfoliosManager() {
         type="button"
         onClick={handleCreateDemo}
         disabled={isSeedingDemo}
-        title="Crea una cuenta independiente con 60 operaciones simuladas para probar gráficas y salud de cuenta"
+        title={`Crea una cuenta demo que combina ambos sistemas con ${DEMO_TRADE_COUNT} operaciones demo en la Bitácora Maestra`}
         className="btn-ghost w-full cursor-pointer px-5 sm:w-auto disabled:cursor-wait disabled:opacity-60"
       >
         {isSeedingDemo ? (
@@ -421,821 +452,945 @@ export function PortfoliosManager() {
   return (
     <div className="pb-1">
       <PageHeader
-        eyebrow="Portafolios"
+        eyebrow="Cuentas · Portafolios"
         title={
           <>
             Tus cuentas. <span className="text-mint">Tus reglas.</span>
           </>
         }
-        description="Cada cuenta conserva su capital base, su riesgo por operación y sus límites de drawdown. Nada se mezcla."
+        description="Cada cuenta conserva su capital, riesgo y límites de drawdown. No guarda operaciones: lee la Bitácora Maestra filtrando los pares Activo + Sistema R:R que le asignes."
         action={trigger}
       />
 
-          {demoError ? (
-            <div
-              role="alert"
-              className="mt-5 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
-            >
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
-              <p>{demoError}</p>
-            </div>
-          ) : null}
+      {demoError ? (
+        <div
+          role="alert"
+          className="mt-5 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+        >
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
+          <p>{demoError}</p>
+        </div>
+      ) : null}
 
-          {notice ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="rise mt-5 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-mint/90"
-            >
-              <Check className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
-              <p>{notice}</p>
-            </div>
-          ) : null}
+      {notice ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rise mt-5 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-mint/90"
+        >
+          <Check className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+          <p>{notice}</p>
+        </div>
+      ) : null}
 
-          {portfolios.length === 0 ? (
-            <section className="surface-card mt-6 p-6 sm:p-8" aria-labelledby="accounts-empty-title">
-              <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
-                <WalletCards className="size-5" strokeWidth={1.7} aria-hidden="true" />
-              </span>
-              <h2
-                id="accounts-empty-title"
-                className="mt-5 text-[21px] font-semibold tracking-[-0.035em] text-ink"
+      {portfolios.length === 0 ? (
+        <section className="surface-card mt-6 p-6 sm:p-8" aria-labelledby="accounts-empty-title">
+          <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+            <WalletCards className="size-5" strokeWidth={1.7} aria-hidden="true" />
+          </span>
+          <h2
+            id="accounts-empty-title"
+            className="mt-5 text-[21px] font-semibold tracking-[-0.035em] text-ink"
+          >
+            Aún no tienes cuentas
+          </h2>
+          <p className="mt-2 max-w-xl text-sm leading-relaxed text-mist">
+            Crea tu primera cuenta con «Nueva cuenta». Define su capital, su riesgo y marca en la
+            matriz exactamente qué pares Activo + Sistema R:R la alimentarán.
+          </p>
+          <button type="button" onClick={openCreate} className="btn-ghost mt-5 cursor-pointer px-4">
+            <Plus className="size-4" aria-hidden="true" />
+            Crear primera cuenta
+          </button>
+        </section>
+      ) : (
+        <div className="mt-6 grid items-start gap-4 sm:mt-7 xl:grid-cols-2 xl:gap-5">
+          {portfolios.map((portfolio, index) => {
+            const portfolioRules = rules.filter((rule) => rule.portfolio_id === portfolio.id);
+            const pairItems = portfolioRules
+              .map((rule) => {
+                const system = systems.find((candidate) => candidate.id === rule.system_id) ?? null;
+                const configured = configuredByPair.get(pairKey(rule.system_id, rule.asset_id)) ?? null;
+                return system && configured ? { rule, system, configured } : null;
+              })
+              .filter((item): item is NonNullable<typeof item> => item !== null)
+              .sort(
+                (a, b) =>
+                  Number(a.system.rr_objetivo) - Number(b.system.rr_objetivo) ||
+                  a.configured.orden_intradia - b.configured.orden_intradia ||
+                  a.configured.asset.simbolo.localeCompare(b.configured.asset.simbolo),
+              );
+            const titleId = `portfolio-${portfolio.id}`;
+            const ddTypeLabel = portfolio.tipo_dd_total === "trailing" ? "Trailing" : "Estático";
+            const isActive = portfolio.id === activePortfolioId;
+            const activePairs = pairItems.filter(
+              (item) => item.rule.incluido_en_simulacion && item.system.activo,
+            ).length;
+
+            return (
+              <article
+                key={portfolio.id}
+                className="surface-card rise-late overflow-hidden"
+                aria-labelledby={titleId}
               >
-                Aún no tienes cuentas
-              </h2>
-              <p className="mt-2 max-w-xl text-sm leading-relaxed text-mist">
-                Crea tu primera cuenta con «Nueva cuenta». Define su capital, su riesgo por
-                operación y los activos que pertenecen a ella.
-              </p>
-              <button type="button" onClick={openCreate} className="btn-ghost mt-5 cursor-pointer px-4">
-                <Plus className="size-4" aria-hidden="true" />
-                Crear primera cuenta
-              </button>
-            </section>
-          ) : (
-            <div className="mt-6 grid items-start gap-4 sm:mt-7 xl:grid-cols-2 xl:gap-5">
-              {portfolios.map((portfolio, index) => {
-                const portfolioLinks = links
-                  .filter((link) => link.portfolio_id === portfolio.id)
-                  .sort((a, b) => a.asset.orden_intradia - b.asset.orden_intradia);
-                const titleId = `portfolio-${portfolio.id}`;
-                const ddTypeLabel = portfolio.tipo_dd_total === "trailing" ? "Trailing" : "Estático";
-                const isActive = portfolio.id === activePortfolioId;
+                <div className="hairline-top" aria-hidden="true" />
 
-                return (
-                  <article
-                    key={portfolio.id}
-                    className="surface-card rise-late overflow-hidden"
-                    aria-labelledby={titleId}
-                  >
-                    <div className="hairline-top" aria-hidden="true" />
-
-                    <div className="p-5 sm:p-6">
-                      <div className="flex items-start justify-between gap-2 sm:gap-3">
-                        <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-3.5">
-                          <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
-                            <WalletCards className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
-                          </span>
-                          <div className="min-w-0">
-                            <p className="eyebrow whitespace-nowrap text-faint">
-                              Cuenta {String(index + 1).padStart(2, "0")}
-                            </p>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                              <h2
-                                id={titleId}
-                                className="min-w-0 max-w-full truncate text-[20px] font-semibold tracking-[-0.035em] text-ink sm:text-[21px]"
-                                title={portfolio.nombre}
-                              >
-                                {portfolio.nombre}
-                              </h2>
-                              {isActive ? (
-                                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint/85">
-                                  <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
-                                  Activa
-                                </span>
-                              ) : null}
-                            </div>
-                            <p className="mt-1 text-[11px] leading-relaxed text-dim">
-                              Creada el {formatDateLong(portfolio.created_at.slice(0, 10))}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center">
-                          <button
-                            type="button"
-                            onClick={() => openEdit(portfolio)}
-                            aria-label={`Editar cuenta ${portfolio.nombre}`}
-                            title="Editar cuenta"
-                            className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                <div className="p-5 sm:p-6">
+                  <div className="flex items-start justify-between gap-2 sm:gap-3">
+                    <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-3.5">
+                      <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+                        <WalletCards className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="eyebrow whitespace-nowrap text-faint">
+                          Cuenta {String(index + 1).padStart(2, "0")}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                          <h2
+                            id={titleId}
+                            className="min-w-0 max-w-full truncate text-[20px] font-semibold tracking-[-0.035em] text-ink sm:text-[21px]"
+                            title={portfolio.nombre}
                           >
-                            <Pencil className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openDelete(portfolio)}
-                            aria-label={`Eliminar cuenta ${portfolio.nombre}`}
-                            title="Eliminar cuenta"
-                            className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-coral/[0.08] hover:text-[#ffb5aa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55"
-                          >
-                            <Trash2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
-                          </button>
-                        </div>
-                      </div>
-
-                      <dl className="mt-5 grid grid-cols-1 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-[#080d0a] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-                        <div className="flex items-center justify-between gap-3 px-4 py-3 sm:block sm:py-4">
-                          <dt className="text-[10.5px] font-medium text-dim">Capital base</dt>
-                          <dd className="whitespace-nowrap font-mono text-[15px] font-medium tracking-[-0.035em] text-ink tabular-nums sm:mt-1.5 sm:text-[17px]">
-                            {formatCurrency(portfolio.capital_base, portfolio.moneda)}
-                          </dd>
-                        </div>
-                        <div className="flex items-center justify-between gap-3 px-4 py-3 sm:block sm:py-4">
-                          <dt className="text-[10.5px] font-medium text-dim">Riesgo por operación</dt>
-                          <dd className="whitespace-nowrap font-mono text-[15px] font-medium tracking-[-0.035em] text-ink tabular-nums sm:mt-1.5 sm:text-[17px]">
-                            {formatPercent(portfolio.riesgo_por_operacion, {
-                              fraction: true,
-                              decimals: 2,
-                            })}
-                          </dd>
-                        </div>
-                        <div className="flex items-center justify-between gap-3 px-4 py-3 sm:block sm:py-4">
-                          <dt className="text-[10.5px] font-medium text-dim">Moneda</dt>
-                          <dd className="font-mono text-[15px] font-medium uppercase tracking-[0.06em] text-ink sm:mt-1.5 sm:text-[17px]">
-                            {portfolio.moneda}
-                          </dd>
-                        </div>
-                      </dl>
-
-                      <dl className="mt-5 space-y-3.5">
-                        <div className="flex items-center justify-between gap-4">
-                          <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
-                            <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
-                              <Layers className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
+                            {portfolio.nombre}
+                          </h2>
+                          {portfolio.es_demo ? (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky/20 bg-sky/[0.06] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-sky">
+                              Demo
                             </span>
-                            Interés compuesto
-                          </dt>
-                          <dd
-                            className={cn(
-                              "inline-flex items-center gap-1.5 text-[12px] font-medium",
-                              portfolio.interes_compuesto ? "text-ink" : "text-mist",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "size-1.5 rounded-full",
-                                portfolio.interes_compuesto ? "bg-mint" : "bg-faint",
-                              )}
-                              aria-hidden="true"
-                            />
-                            {portfolio.interes_compuesto ? "Activado" : "Desactivado"}
-                          </dd>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-4">
-                          <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
-                            <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
-                              <Percent className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
+                          ) : null}
+                          {isActive ? (
+                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint/85">
+                              <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
+                              Activa
                             </span>
-                            Drawdown diario máximo
-                          </dt>
-                          <dd
-                            className={cn(
-                              "text-[12px] font-medium",
-                              portfolio.max_daily_dd_pct === null
-                                ? "text-mist"
-                                : "font-mono text-ink tabular-nums",
-                            )}
-                          >
-                            {portfolio.max_daily_dd_pct === null
-                              ? "Sin definir"
-                              : formatPercent(portfolio.max_daily_dd_pct, {
-                                  decimals: portfolio.max_daily_dd_pct % 1 === 0 ? 0 : 2,
-                                })}
-                          </dd>
+                          ) : null}
                         </div>
-
-                        <div className="flex items-center justify-between gap-4">
-                          <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
-                            <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
-                              <ArrowDownRight className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
-                            </span>
-                            Drawdown total máximo
-                          </dt>
-                          <dd className="flex flex-wrap items-center justify-end gap-2 text-[12px] font-medium">
-                            <span
-                              className={cn(
-                                portfolio.max_total_dd_pct === null
-                                  ? "text-mist"
-                                  : "font-mono text-ink tabular-nums",
-                              )}
-                            >
-                              {portfolio.max_total_dd_pct === null
-                                ? "Sin definir"
-                                : formatPercent(portfolio.max_total_dd_pct, {
-                                    decimals: portfolio.max_total_dd_pct % 1 === 0 ? 0 : 2,
-                                  })}
-                            </span>
-                            <span className="rounded-md border border-line bg-white/[0.025] px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-dim">
-                              {ddTypeLabel}
-                            </span>
-                          </dd>
-                        </div>
-                      </dl>
-
-                      <div className="mt-5 border-t border-line pt-5">
-                        <div className="flex items-center justify-between gap-3">
-                          <p className="eyebrow text-faint">Activos vinculados</p>
-                          <span className="text-[10.5px] text-dim">
-                            {portfolioLinks.length} {portfolioLinks.length === 1 ? "activo" : "activos"}
-                          </span>
-                        </div>
-
-                        {portfolioLinks.length > 0 ? (
-                          <ul className="mt-3 flex flex-wrap gap-2">
-                            {portfolioLinks.map((link) => (
-                              <li key={link.id}>
-                                <span
-                                  title={`${link.asset.simbolo} · R:R objetivo ${formatRR(link.asset.rr_objetivo)}${
-                                    link.activo_en_simulacion ? "" : " · fuera de simulación"
-                                  }`}
-                                  className={cn(
-                                    "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-[11px] font-medium",
-                                    link.activo_en_simulacion
-                                      ? "border-line bg-white/[0.025] text-ink"
-                                      : "border-line bg-transparent text-dim",
-                                  )}
-                                >
-                                  <span
-                                    className={cn(
-                                      "size-1.5 rounded-full",
-                                      link.activo_en_simulacion ? "bg-mint" : "bg-faint",
-                                    )}
-                                    aria-hidden="true"
-                                  />
-                                  {link.asset.simbolo}
-                                  {!link.activo_en_simulacion ? (
-                                    <span className="font-sans text-[9px] font-medium uppercase tracking-[0.09em] text-gold/65">
-                                      Pausado
-                                    </span>
-                                  ) : null}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : (
-                          <p className="mt-3 text-xs text-dim">
-                            Sin activos vinculados. Edita la cuenta para añadir alguno.
-                          </p>
-                        )}
+                        <p className="mt-1 text-[11px] leading-relaxed text-dim">
+                          Creada el {formatDateLong(portfolio.created_at.slice(0, 10))}
+                        </p>
                       </div>
                     </div>
-                  </article>
-                );
-              })}
 
-              <aside className="surface-card hidden overflow-hidden p-5 sm:p-6 xl:block">
-                <div className="flex items-center gap-2.5">
-                  <ShieldCheck className="size-4 text-mint/80" aria-hidden="true" />
-                  <p className="eyebrow text-mint/75">Aislamiento por usuario</p>
+                    <div className="flex shrink-0 items-center">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(portfolio)}
+                        aria-label={`Editar cuenta ${portfolio.nombre}`}
+                        title="Editar cuenta"
+                        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                      >
+                        <Pencil className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDelete(portfolio)}
+                        aria-label={`Eliminar cuenta ${portfolio.nombre}`}
+                        title="Eliminar cuenta"
+                        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-coral/[0.08] hover:text-[#ffb5aa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55"
+                      >
+                        <Trash2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <dl className="mt-5 grid grid-cols-1 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-[#080d0a] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 sm:block sm:py-4">
+                      <dt className="text-[10.5px] font-medium text-dim">Capital base</dt>
+                      <dd className="whitespace-nowrap font-mono text-[15px] font-medium tracking-[-0.035em] text-ink tabular-nums sm:mt-1.5 sm:text-[17px]">
+                        {formatCurrency(portfolio.capital_base, portfolio.moneda)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 sm:block sm:py-4">
+                      <dt className="text-[10.5px] font-medium text-dim">Riesgo por operación</dt>
+                      <dd className="whitespace-nowrap font-mono text-[15px] font-medium tracking-[-0.035em] text-ink tabular-nums sm:mt-1.5 sm:text-[17px]">
+                        {formatPercent(portfolio.riesgo_por_operacion, {
+                          fraction: true,
+                          decimals: 2,
+                        })}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-4 py-3 sm:block sm:py-4">
+                      <dt className="text-[10.5px] font-medium text-dim">Moneda</dt>
+                      <dd className="font-mono text-[15px] font-medium uppercase tracking-[0.06em] text-ink sm:mt-1.5 sm:text-[17px]">
+                        {portfolio.moneda}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <dl className="mt-5 space-y-3.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
+                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
+                          <Layers className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
+                        </span>
+                        Interés compuesto
+                      </dt>
+                      <dd
+                        className={cn(
+                          "inline-flex items-center gap-1.5 text-[12px] font-medium",
+                          portfolio.interes_compuesto ? "text-ink" : "text-mist",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "size-1.5 rounded-full",
+                            portfolio.interes_compuesto ? "bg-mint" : "bg-faint",
+                          )}
+                          aria-hidden="true"
+                        />
+                        {portfolio.interes_compuesto ? "Activado" : "Desactivado"}
+                      </dd>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
+                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
+                          <Percent className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
+                        </span>
+                        Drawdown diario máximo
+                      </dt>
+                      <dd
+                        className={cn(
+                          "text-[12px] font-medium",
+                          portfolio.max_daily_dd_pct === null
+                            ? "text-mist"
+                            : "font-mono text-ink tabular-nums",
+                        )}
+                      >
+                        {portfolio.max_daily_dd_pct === null
+                          ? "Sin definir"
+                          : formatPercent(portfolio.max_daily_dd_pct, {
+                              decimals: portfolio.max_daily_dd_pct % 1 === 0 ? 0 : 2,
+                            })}
+                      </dd>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
+                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
+                          <ArrowDownRight className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
+                        </span>
+                        Drawdown total máximo
+                      </dt>
+                      <dd className="flex flex-wrap items-center justify-end gap-2 text-[12px] font-medium">
+                        <span
+                          className={cn(
+                            portfolio.max_total_dd_pct === null
+                              ? "text-mist"
+                              : "font-mono text-ink tabular-nums",
+                          )}
+                        >
+                          {portfolio.max_total_dd_pct === null
+                            ? "Sin definir"
+                            : formatPercent(portfolio.max_total_dd_pct, {
+                                decimals: portfolio.max_total_dd_pct % 1 === 0 ? 0 : 2,
+                              })}
+                        </span>
+                        <span className="rounded-md border border-line bg-white/[0.025] px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-dim">
+                          {ddTypeLabel}
+                        </span>
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-5 border-t border-line pt-5">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="eyebrow text-faint">Pares activo + sistema asignados</p>
+                      <span className="text-[10.5px] text-dim">
+                        {pairItems.length} {pairItems.length === 1 ? "par" : "pares"}
+                        {pairItems.length > 0 ? ` · ${activePairs} en simulación` : ""}
+                      </span>
+                    </div>
+
+                    {pairItems.length > 0 ? (
+                      <ul className="mt-3 flex flex-wrap gap-2">
+                        {pairItems.map(({ rule, system, configured }) => {
+                          const isIncluded = rule.incluido_en_simulacion && system.activo;
+                          return (
+                            <li key={rule.id}>
+                              <span
+                                title={`${configured.asset.simbolo} · ${system.nombre} · ${
+                                  configured.desplazamiento_dia === 1 ? "día siguiente" : "mismo día"
+                                } · orden ${configured.orden_intradia}${
+                                  isIncluded ? "" : " · fuera de simulación"
+                                }`}
+                                className={cn(
+                                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-[10.5px] font-medium",
+                                  isIncluded
+                                    ? "border-line bg-white/[0.025] text-ink"
+                                    : "border-line bg-transparent text-dim",
+                                )}
+                              >
+                                <span
+                                  className={cn(
+                                    "size-1.5 rounded-full",
+                                    isIncluded ? "bg-mint" : "bg-faint",
+                                  )}
+                                  aria-hidden="true"
+                                />
+                                {configured.asset.simbolo}
+                                <span
+                                  className={cn(
+                                    "rounded-full border px-1.5 py-0.5 text-[8.5px] uppercase tracking-[0.05em]",
+                                    isIncluded
+                                      ? "border-mint/20 text-mint/80"
+                                      : "border-line text-dim",
+                                  )}
+                                >
+                                  {formatRR(system.rr_objetivo)}
+                                </span>
+                                {!isIncluded ? (
+                                  <span className="font-sans text-[9px] font-medium uppercase tracking-[0.09em] text-gold/70">
+                                    Pausado
+                                  </span>
+                                ) : null}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="mt-3 text-xs text-dim">
+                        Sin pares asignados. Edita la cuenta para marcar alguno en la matriz de
+                        sistemas.
+                      </p>
+                    )}
+                  </div>
                 </div>
-                <h2 className="mt-3 text-[18px] font-semibold tracking-[-0.03em] text-ink">
-                  Tus reglas, solo tuyas.
-                </h2>
-                <p className="mt-2 text-[13px] leading-[1.75] text-mist">
-                  El esquema admite varias cuentas por usuario. Cada portafolio, vínculo y
-                  operación está protegido con Row Level Security: la base de datos solo devuelve
-                  las filas que pertenecen a tu sesión.
-                </p>
-                <div className="mt-5 rounded-[16px] border border-line bg-[#080d0a] px-4 py-3.5">
-                  <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-faint">
-                    Cómo se lee una cuenta
-                  </p>
-                  <ul className="mt-3 space-y-2.5 text-[12px] leading-relaxed text-mist">
-                    <li className="flex gap-2.5">
-                      <span className="mt-[7px] size-1 shrink-0 rounded-full bg-mint/70" aria-hidden="true" />
-                      <span>El riesgo se guarda como fracción: 0,01 es 1 %.</span>
-                    </li>
-                    <li className="flex gap-2.5">
-                      <span className="mt-[7px] size-1 shrink-0 rounded-full bg-mint/70" aria-hidden="true" />
-                      <span>Un límite de drawdown vacío significa «sin definir».</span>
-                    </li>
-                    <li className="flex gap-2.5">
-                      <span className="mt-[7px] size-1 shrink-0 rounded-full bg-mint/70" aria-hidden="true" />
-                      <span>Los activos pausados no participan en la simulación.</span>
-                    </li>
-                  </ul>
-                </div>
-                <p className="mt-4 flex items-start gap-2 text-[10.5px] leading-relaxed text-dim">
-                  <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    Al eliminar una cuenta se borran también sus vínculos y todas sus operaciones.
-                    Esta acción no se puede deshacer.
-                  </span>
-                </p>
-              </aside>
+              </article>
+            );
+          })}
+
+          <aside className="surface-card hidden overflow-hidden p-5 sm:p-6 xl:block">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="size-4 text-mint/80" aria-hidden="true" />
+              <p className="eyebrow text-mint/75">Cuentas como lentes</p>
             </div>
-          )}
+            <h2 className="mt-3 text-[18px] font-semibold tracking-[-0.03em] text-ink">
+              Una bitácora, muchas carteras.
+            </h2>
+            <p className="mt-2 text-[13px] leading-[1.75] text-mist">
+              Cada cuenta solo guarda capital, riesgo y reglas. Las operaciones viven una sola vez
+              en la Bitácora Maestra y cada cuenta lee los pares (Sistema R:R + Activo) que tenga
+              marcados.
+            </p>
+            <div className="mt-5 rounded-[16px] border border-line bg-[#080d0a] px-4 py-3.5">
+              <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-faint">
+                Cómo se lee una cuenta
+              </p>
+              <ul className="mt-3 space-y-2.5 text-[12px] leading-relaxed text-mist">
+                <li className="flex gap-2.5">
+                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-mint/70" aria-hidden="true" />
+                  <span>Una misma operación puede alimentar varias cuentas a la vez.</span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-mint/70" aria-hidden="true" />
+                  <span>El riesgo se guarda como fracción: 0,01 es 1 %.</span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-mint/70" aria-hidden="true" />
+                  <span>Pausar un par en Panel o Análisis no borra operaciones de la Bitácora.</span>
+                </li>
+                <li className="flex gap-2.5">
+                  <span className="mt-[7px] size-1 shrink-0 rounded-full bg-mint/70" aria-hidden="true" />
+                  <span>Las operaciones demo nunca entran en cuentas reales.</span>
+                </li>
+              </ul>
+            </div>
+            <p className="mt-4 flex items-start gap-2 text-[10.5px] leading-relaxed text-dim">
+              <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Al eliminar una cuenta se borran sus reglas; las operaciones reales de la Bitácora
+                Maestra permanecen intactas. Solo la demo elimina sus propios datos demo.
+              </span>
+            </p>
+          </aside>
+        </div>
+      )}
 
-          <dialog
-            ref={dialogRef}
-            aria-labelledby="portfolio-dialog-title"
-            className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[600px] overflow-hidden rounded-[26px] border border-line bg-[#0a100d] p-0 text-ink shadow-[0_32px_90px_-24px_rgba(0,0,0,0.95)] sm:w-[calc(100%-2rem)]"
-            onClose={() => {
-              if (!isSaving) setModal(null);
-            }}
-            onCancel={(event) => {
-              if (isSaving) event.preventDefault();
-            }}
-            onClick={(event) => {
-              if (event.target === event.currentTarget && !isSaving) setModal(null);
-            }}
-          >
-            {modal?.mode === "delete" ? (
-              <div className="p-5 sm:p-6">
-                <div className="flex items-start justify-between gap-4">
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-coral/20 bg-coral/[0.08] text-coral">
-                    <Trash2 className="size-[19px]" strokeWidth={1.8} aria-hidden="true" />
-                  </span>
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    disabled={isSaving}
-                    aria-label="Cerrar confirmación de borrado de cuenta"
-                    className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
-                  >
-                    <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
-                  </button>
-                </div>
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="portfolio-dialog-title"
+        className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[640px] overflow-hidden rounded-[26px] border border-line bg-[#0a100d] p-0 text-ink shadow-[0_32px_90px_-24px_rgba(0,0,0,0.95)] sm:w-[calc(100%-2rem)]"
+        onClose={() => {
+          if (!isSaving) setModal(null);
+        }}
+        onCancel={(event) => {
+          if (isSaving) event.preventDefault();
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget && !isSaving) setModal(null);
+        }}
+      >
+        {modal?.mode === "delete" ? (
+          <div className="p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-4">
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-coral/20 bg-coral/[0.08] text-coral">
+                <Trash2 className="size-[19px]" strokeWidth={1.8} aria-hidden="true" />
+              </span>
+              <button
+                type="button"
+                onClick={closeModal}
+                disabled={isSaving}
+                aria-label="Cerrar confirmación de borrado de cuenta"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
+              >
+                <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
 
-                <p className="eyebrow mt-4 text-coral/80">Eliminar cuenta</p>
+            <p className="eyebrow mt-4 text-coral/80">Eliminar cuenta</p>
+            <h2
+              id="portfolio-dialog-title"
+              className="mt-2 text-[23px] font-semibold leading-tight tracking-[-0.04em] text-ink"
+            >
+              ¿Eliminar «{modal.portfolio.nombre}»?
+            </h2>
+            {modal.portfolio.es_demo ? (
+              <p className="mt-2 text-[12.5px] leading-[1.75] text-mist">
+                Se eliminarán la cuenta demo, sus reglas y <strong className="font-semibold text-ink">sus operaciones demo</strong>{" "}
+                de la Bitácora Maestra. Tus operaciones reales y demás cuentas no se tocan. Esta
+                acción no se puede deshacer.
+              </p>
+            ) : (
+              <p className="mt-2 text-[12.5px] leading-[1.75] text-mist">
+                Se eliminarán esta cuenta y sus reglas de pares activo + sistema. Las{" "}
+                <strong className="font-semibold text-ink">operaciones de la Bitácora Maestra NO se borran</strong>:
+                siguen disponibles para el registro maestro y para cualquier otra cuenta que lea
+                esos pares. Esta acción no se puede deshacer.
+              </p>
+            )}
+
+            <div className="surface-inset mt-4 flex items-center justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-semibold text-ink">{modal.portfolio.nombre}</p>
+                <p className="mt-1 text-[10.5px] text-dim">
+                  {modal.portfolio.moneda} · riesgo{" "}
+                  {formatPercent(modal.portfolio.riesgo_por_operacion, { fraction: true, decimals: 2 })}
+                </p>
+              </div>
+              <p className="shrink-0 font-mono text-[14px] font-medium text-ink tabular-nums">
+                {formatCurrency(modal.portfolio.capital_base, modal.portfolio.moneda)}
+              </p>
+            </div>
+
+            {errors.form ? (
+              <div
+                role="alert"
+                className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]"
+              >
+                <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
+                <p>{errors.form}</p>
+              </div>
+            ) : null}
+
+            <div className="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={closeModal}
+                disabled={isSaving}
+                className="btn-ghost w-full cursor-pointer px-5 sm:w-auto"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={isSaving}
+                className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-[#ffc1b8] transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:cursor-wait disabled:opacity-55 sm:w-auto"
+              >
+                {isSaving ? (
+                  <>
+                    <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                    Eliminando…
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="size-4" strokeWidth={1.9} aria-hidden="true" />
+                    Eliminar cuenta
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        ) : modal ? (
+          <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[min(92dvh,900px)]">
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
+              <div>
+                <p className="eyebrow text-mint/75">
+                  {modal.mode === "edit" ? "Editar cuenta" : "Nueva cuenta"}
+                </p>
                 <h2
                   id="portfolio-dialog-title"
-                  className="mt-2 text-[23px] font-semibold leading-tight tracking-[-0.04em] text-ink"
+                  className="mt-1.5 text-[22px] font-semibold leading-tight tracking-[-0.04em] text-ink"
                 >
-                  ¿Eliminar «{modal.portfolio.nombre}»?
+                  {modal.mode === "edit" ? `Ajusta ${modal.portfolio.nombre}` : "Abre una nueva cuenta"}
                 </h2>
-                <p className="mt-2 text-[12.5px] leading-[1.75] text-mist">
-                  Se eliminarán también los vínculos con activos y <strong className="font-semibold text-ink">todas las operaciones</strong>{" "}
-                  de esta cuenta. El resto de cuentas no se toca. Esta acción no se puede deshacer.
+                <p className="mt-1 text-[12px] leading-relaxed text-mist">
+                  Capital y riesgo de la cuenta, más los pares Activo + Sistema R:R que leerá de
+                  la Bitácora Maestra.
                 </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeModal}
+                disabled={isSaving}
+                aria-label="Cerrar formulario de cuenta"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
+              >
+                <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
 
-                <div className="surface-inset mt-4 flex items-center justify-between gap-4 px-4 py-3">
-                  <div className="min-w-0">
-                    <p className="truncate text-[13px] font-semibold text-ink">{modal.portfolio.nombre}</p>
-                    <p className="mt-1 text-[10.5px] text-dim">
-                      {modal.portfolio.moneda} · riesgo{" "}
-                      {formatPercent(modal.portfolio.riesgo_por_operacion, { fraction: true, decimals: 2 })}
-                    </p>
-                  </div>
-                  <p className="shrink-0 font-mono text-[14px] font-medium text-ink tabular-nums">
-                    {formatCurrency(modal.portfolio.capital_base, modal.portfolio.moneda)}
-                  </p>
-                </div>
-
+            <form onSubmit={handleSave} noValidate className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5">
                 {errors.form ? (
                   <div
                     role="alert"
-                    className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]"
+                    className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
                   >
                     <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
                     <p>{errors.form}</p>
                   </div>
                 ) : null}
 
-                <div className="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
-                  <button
-                    type="button"
-                    onClick={closeModal}
+                <div>
+                  <label htmlFor="pf-name" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                    Nombre
+                  </label>
+                  <input
+                    id="pf-name"
+                    name="nombre"
+                    type="text"
+                    value={form.nombre}
+                    onChange={(event) => updateField("nombre", event.target.value)}
+                    maxLength={80}
+                    autoComplete="off"
+                    placeholder="Cuenta Fondo"
                     disabled={isSaving}
-                    className="btn-ghost w-full cursor-pointer px-5 sm:w-auto"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDelete}
-                    disabled={isSaving}
-                    className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-[#ffc1b8] transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:cursor-wait disabled:opacity-55 sm:w-auto"
-                  >
-                    {isSaving ? (
-                      <>
-                        <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                        Eliminando…
-                      </>
-                    ) : (
-                      <>
-                        <Trash2 className="size-4" strokeWidth={1.9} aria-hidden="true" />
-                        Eliminar cuenta
-                      </>
-                    )}
-                  </button>
+                    aria-invalid={Boolean(errors.nombre)}
+                    aria-describedby={errors.nombre ? "pf-name-error" : undefined}
+                    className="field h-[52px] min-h-[52px] px-4 text-[14px]"
+                  />
+                  {errors.nombre ? <FieldError id="pf-name-error">{errors.nombre}</FieldError> : null}
                 </div>
-              </div>
-            ) : modal ? (
-              <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[min(92dvh,880px)]">
-                <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
+
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
                   <div>
-                    <p className="eyebrow text-mint/75">
-                      {modal.mode === "edit" ? "Editar cuenta" : "Nueva cuenta"}
-                    </p>
-                    <h2
-                      id="portfolio-dialog-title"
-                      className="mt-1.5 text-[22px] font-semibold leading-tight tracking-[-0.04em] text-ink"
-                    >
-                      {modal.mode === "edit" ? `Ajusta ${modal.portfolio.nombre}` : "Abre una nueva cuenta"}
-                    </h2>
-                    <p className="mt-1 text-[12px] leading-relaxed text-mist">
-                      Capital, riesgo, reglas de drawdown y activos que pertenecen a esta cuenta.
-                    </p>
+                    <label htmlFor="pf-capital" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                      Capital base
+                    </label>
+                    <input
+                      id="pf-capital"
+                      name="capital_base"
+                      type="number"
+                      inputMode="decimal"
+                      min="0.01"
+                      step="0.01"
+                      value={form.capital_base}
+                      onChange={(event) => updateField("capital_base", event.target.value)}
+                      disabled={isSaving}
+                      aria-invalid={Boolean(errors.capital_base)}
+                      aria-describedby={errors.capital_base ? "pf-capital-error" : "pf-capital-hint"}
+                      className="field h-[52px] min-h-[52px] px-4 font-mono text-[14px] font-medium"
+                    />
+                    {errors.capital_base ? (
+                      <FieldError id="pf-capital-error">{errors.capital_base}</FieldError>
+                    ) : (
+                      <p id="pf-capital-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+                        En la moneda de la cuenta.
+                      </p>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={closeModal}
-                    disabled={isSaving}
-                    aria-label="Cerrar formulario de cuenta"
-                    className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
-                  >
-                    <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
-                  </button>
+
+                  <div>
+                    <label htmlFor="pf-risk" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                      Riesgo por operación
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="pf-risk"
+                        name="riesgo_pct"
+                        type="number"
+                        inputMode="decimal"
+                        min="0.001"
+                        max="100"
+                        step="0.01"
+                        value={form.riesgo_pct}
+                        onChange={(event) => updateField("riesgo_pct", event.target.value)}
+                        disabled={isSaving}
+                        aria-invalid={Boolean(errors.riesgo_pct)}
+                        aria-describedby={errors.riesgo_pct ? "pf-risk-error" : "pf-risk-hint"}
+                        className="field h-[52px] min-h-[52px] pl-4 pr-10 font-mono text-[14px] font-medium"
+                      />
+                      <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
+                        %
+                      </span>
+                    </div>
+                    {errors.riesgo_pct ? (
+                      <FieldError id="pf-risk-error">{errors.riesgo_pct}</FieldError>
+                    ) : (
+                      <p id="pf-risk-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+                        1 = 1 % del capital.
+                      </p>
+                    )}
+                  </div>
                 </div>
 
-                <form onSubmit={handleSave} noValidate className="flex min-h-0 flex-1 flex-col">
-                  <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5">
-                    {errors.form ? (
-                      <div
-                        role="alert"
-                        className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
-                      >
-                        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
-                        <p>{errors.form}</p>
-                      </div>
-                    ) : null}
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
+                  <div>
+                    <label htmlFor="pf-currency" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                      Moneda
+                    </label>
+                    <input
+                      id="pf-currency"
+                      name="moneda"
+                      type="text"
+                      value={form.moneda}
+                      onChange={(event) =>
+                        updateField("moneda", event.target.value.toUpperCase().slice(0, 3))
+                      }
+                      maxLength={3}
+                      autoComplete="off"
+                      autoCapitalize="characters"
+                      spellCheck={false}
+                      placeholder="USD"
+                      disabled={isSaving}
+                      aria-invalid={Boolean(errors.moneda)}
+                      aria-describedby={errors.moneda ? "pf-currency-error" : "pf-currency-hint"}
+                      className="field h-[52px] min-h-[52px] px-4 font-mono text-[14px] font-medium uppercase tracking-[0.08em]"
+                    />
+                    {errors.moneda ? (
+                      <FieldError id="pf-currency-error">{errors.moneda}</FieldError>
+                    ) : (
+                      <p id="pf-currency-hint" className="mt-1.5 text-[10.5px] text-dim">
+                        Código ISO de 3 letras.
+                      </p>
+                    )}
+                  </div>
 
-                    <div>
-                      <label htmlFor="pf-name" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
-                        Nombre
-                      </label>
+                  <fieldset>
+                    <legend className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                      Interés compuesto
+                    </legend>
+                    <div className="grid h-[52px] grid-cols-2 gap-2">
+                      {(
+                        [
+                          { value: "si", label: "Sí" },
+                          { value: "no", label: "No" },
+                        ] as const
+                      ).map((option) => {
+                        const selected = form.interes_compuesto === option.value;
+                        return (
+                          <label
+                            key={option.value}
+                            className={cn(
+                              "flex min-h-[52px] cursor-pointer items-center justify-center rounded-[14px] border text-[12.5px] font-semibold transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
+                              selected
+                                ? "border-mint/40 bg-mint/[0.08] text-mint"
+                                : "border-line bg-[#080d0a] text-mist hover:border-line-strong",
+                            )}
+                          >
+                            <input
+                              type="radio"
+                              name="interes_compuesto"
+                              value={option.value}
+                              checked={selected}
+                              onChange={() => updateField("interes_compuesto", option.value)}
+                              className="sr-only"
+                            />
+                            {option.label}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
+                  <div>
+                    <label htmlFor="pf-dd-daily" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                      Drawdown diario <span className="font-normal text-dim">(opcional)</span>
+                    </label>
+                    <div className="relative">
                       <input
-                        id="pf-name"
-                        name="nombre"
-                        type="text"
-                        value={form.nombre}
-                        onChange={(event) => updateField("nombre", event.target.value)}
-                        maxLength={80}
-                        autoComplete="off"
-                        placeholder="Cuenta Fondo"
+                        id="pf-dd-daily"
+                        name="max_daily_dd_pct"
+                        type="number"
+                        inputMode="decimal"
+                        min="0.01"
+                        max="100"
+                        step="0.01"
+                        value={form.max_daily_dd_pct}
+                        onChange={(event) => updateField("max_daily_dd_pct", event.target.value)}
                         disabled={isSaving}
-                        aria-invalid={Boolean(errors.nombre)}
-                        aria-describedby={errors.nombre ? "pf-name-error" : undefined}
-                        className="field h-[52px] min-h-[52px] px-4 text-[14px]"
+                        placeholder="Sin límite"
+                        aria-invalid={Boolean(errors.max_daily_dd_pct)}
+                        aria-describedby={errors.max_daily_dd_pct ? "pf-dd-daily-error" : "pf-dd-daily-hint"}
+                        className="field h-[52px] min-h-[52px] pl-4 pr-10 font-mono text-[14px] font-medium"
                       />
-                      {errors.nombre ? <FieldError id="pf-name-error">{errors.nombre}</FieldError> : null}
+                      <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
+                        %
+                      </span>
                     </div>
+                    {errors.max_daily_dd_pct ? (
+                      <FieldError id="pf-dd-daily-error">{errors.max_daily_dd_pct}</FieldError>
+                    ) : (
+                      <p id="pf-dd-daily-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+                        Vacío = sin definir.
+                      </p>
+                    )}
+                  </div>
 
-                    <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
-                      <div>
-                        <label htmlFor="pf-capital" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
-                          Capital base
-                        </label>
-                        <input
-                          id="pf-capital"
-                          name="capital_base"
-                          type="number"
-                          inputMode="decimal"
-                          min="0.01"
-                          step="0.01"
-                          value={form.capital_base}
-                          onChange={(event) => updateField("capital_base", event.target.value)}
-                          disabled={isSaving}
-                          aria-invalid={Boolean(errors.capital_base)}
-                          aria-describedby={errors.capital_base ? "pf-capital-error" : "pf-capital-hint"}
-                          className="field h-[52px] min-h-[52px] px-4 font-mono text-[14px] font-medium"
-                        />
-                        {errors.capital_base ? (
-                          <FieldError id="pf-capital-error">{errors.capital_base}</FieldError>
-                        ) : (
-                          <p id="pf-capital-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
-                            En la moneda de la cuenta.
-                          </p>
-                        )}
-                      </div>
+                  <div>
+                    <label htmlFor="pf-dd-total" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                      Drawdown total <span className="font-normal text-dim">(opcional)</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="pf-dd-total"
+                        name="max_total_dd_pct"
+                        type="number"
+                        inputMode="decimal"
+                        min="0.01"
+                        max="100"
+                        step="0.01"
+                        value={form.max_total_dd_pct}
+                        onChange={(event) => updateField("max_total_dd_pct", event.target.value)}
+                        disabled={isSaving}
+                        placeholder="Sin límite"
+                        aria-invalid={Boolean(errors.max_total_dd_pct)}
+                        aria-describedby={errors.max_total_dd_pct ? "pf-dd-total-error" : "pf-dd-total-hint"}
+                        className="field h-[52px] min-h-[52px] pl-4 pr-10 font-mono text-[14px] font-medium"
+                      />
+                      <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
+                        %
+                      </span>
+                    </div>
+                    {errors.max_total_dd_pct ? (
+                      <FieldError id="pf-dd-total-error">{errors.max_total_dd_pct}</FieldError>
+                    ) : (
+                      <p id="pf-dd-total-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+                        Vacío = sin definir.
+                      </p>
+                    )}
+                  </div>
+                </div>
 
-                      <div>
-                        <label htmlFor="pf-risk" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
-                          Riesgo por operación
-                        </label>
-                        <div className="relative">
+                <fieldset className="mt-4">
+                  <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
+                    Tipo de drawdown total
+                  </legend>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(
+                      [
+                        {
+                          value: "estatico",
+                          title: "Estático",
+                          description: "Se mide sobre el capital base.",
+                        },
+                        {
+                          value: "trailing",
+                          title: "Trailing",
+                          description: "Sigue al máximo histórico.",
+                        },
+                      ] as const
+                    ).map((option) => {
+                      const selected = form.tipo_dd_total === option.value;
+                      return (
+                        <label
+                          key={option.value}
+                          className={cn(
+                            "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3.5 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
+                            selected
+                              ? "border-mint/35 bg-mint/[0.065]"
+                              : "border-line bg-[#080d0a] hover:border-line-strong",
+                          )}
+                        >
                           <input
-                            id="pf-risk"
-                            name="riesgo_pct"
-                            type="number"
-                            inputMode="decimal"
-                            min="0.001"
-                            max="100"
-                            step="0.01"
-                            value={form.riesgo_pct}
-                            onChange={(event) => updateField("riesgo_pct", event.target.value)}
-                            disabled={isSaving}
-                            aria-invalid={Boolean(errors.riesgo_pct)}
-                            aria-describedby={errors.riesgo_pct ? "pf-risk-error" : "pf-risk-hint"}
-                            className="field h-[52px] min-h-[52px] pl-4 pr-10 font-mono text-[14px] font-medium"
+                            type="radio"
+                            name="tipo_dd_total"
+                            value={option.value}
+                            checked={selected}
+                            onChange={() => updateField("tipo_dd_total", option.value)}
+                            className="sr-only"
                           />
-                          <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
-                            %
+                          <span
+                            className={cn(
+                              "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
+                              selected ? "border-mint bg-transparent" : "border-line-strong",
+                            )}
+                            aria-hidden="true"
+                          >
+                            {selected ? <span className="size-2 rounded-full bg-mint" /> : null}
                           </span>
-                        </div>
-                        {errors.riesgo_pct ? (
-                          <FieldError id="pf-risk-error">{errors.riesgo_pct}</FieldError>
-                        ) : (
-                          <p id="pf-risk-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
-                            1 = 1 % del capital.
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
-                      <div>
-                        <label htmlFor="pf-currency" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
-                          Moneda
-                        </label>
-                        <input
-                          id="pf-currency"
-                          name="moneda"
-                          type="text"
-                          value={form.moneda}
-                          onChange={(event) =>
-                            updateField("moneda", event.target.value.toUpperCase().slice(0, 3))
-                          }
-                          maxLength={3}
-                          autoComplete="off"
-                          autoCapitalize="characters"
-                          spellCheck={false}
-                          placeholder="USD"
-                          disabled={isSaving}
-                          aria-invalid={Boolean(errors.moneda)}
-                          aria-describedby={errors.moneda ? "pf-currency-error" : "pf-currency-hint"}
-                          className="field h-[52px] min-h-[52px] px-4 font-mono text-[14px] font-medium uppercase tracking-[0.08em]"
-                        />
-                        {errors.moneda ? (
-                          <FieldError id="pf-currency-error">{errors.moneda}</FieldError>
-                        ) : (
-                          <p id="pf-currency-hint" className="mt-1.5 text-[10.5px] text-dim">
-                            Código ISO de 3 letras.
-                          </p>
-                        )}
-                      </div>
-
-                      <fieldset>
-                        <legend className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
-                          Interés compuesto
-                        </legend>
-                        <div className="grid h-[52px] grid-cols-2 gap-2">
-                          {(
-                            [
-                              { value: "si", label: "Sí" },
-                              { value: "no", label: "No" },
-                            ] as const
-                          ).map((option) => {
-                            const selected = form.interes_compuesto === option.value;
-                            return (
-                              <label
-                                key={option.value}
-                                className={cn(
-                                  "flex min-h-[52px] cursor-pointer items-center justify-center rounded-[14px] border text-[12.5px] font-semibold transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
-                                  selected
-                                    ? "border-mint/40 bg-mint/[0.08] text-mint"
-                                    : "border-line bg-[#080d0a] text-mist hover:border-line-strong",
-                                )}
-                              >
-                                <input
-                                  type="radio"
-                                  name="interes_compuesto"
-                                  value={option.value}
-                                  checked={selected}
-                                  onChange={() => updateField("interes_compuesto", option.value)}
-                                  className="sr-only"
-                                />
-                                {option.label}
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </fieldset>
-                    </div>
-
-                    <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
-                      <div>
-                        <label htmlFor="pf-dd-daily" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
-                          Drawdown diario <span className="font-normal text-dim">(opcional)</span>
-                        </label>
-                        <div className="relative">
-                          <input
-                            id="pf-dd-daily"
-                            name="max_daily_dd_pct"
-                            type="number"
-                            inputMode="decimal"
-                            min="0.01"
-                            max="100"
-                            step="0.01"
-                            value={form.max_daily_dd_pct}
-                            onChange={(event) => updateField("max_daily_dd_pct", event.target.value)}
-                            disabled={isSaving}
-                            placeholder="Sin límite"
-                            aria-invalid={Boolean(errors.max_daily_dd_pct)}
-                            aria-describedby={errors.max_daily_dd_pct ? "pf-dd-daily-error" : "pf-dd-daily-hint"}
-                            className="field h-[52px] min-h-[52px] pl-4 pr-10 font-mono text-[14px] font-medium"
-                          />
-                          <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
-                            %
+                          <span className="min-w-0">
+                            <span className="block text-[12px] font-semibold text-ink">
+                              {option.title}
+                            </span>
+                            <span className="mt-1 block text-[10.5px] leading-snug text-dim">
+                              {option.description}
+                            </span>
                           </span>
-                        </div>
-                        {errors.max_daily_dd_pct ? (
-                          <FieldError id="pf-dd-daily-error">{errors.max_daily_dd_pct}</FieldError>
-                        ) : (
-                          <p id="pf-dd-daily-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
-                            Vacío = sin definir.
-                          </p>
-                        )}
-                      </div>
-
-                      <div>
-                        <label htmlFor="pf-dd-total" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
-                          Drawdown total <span className="font-normal text-dim">(opcional)</span>
                         </label>
-                        <div className="relative">
-                          <input
-                            id="pf-dd-total"
-                            name="max_total_dd_pct"
-                            type="number"
-                            inputMode="decimal"
-                            min="0.01"
-                            max="100"
-                            step="0.01"
-                            value={form.max_total_dd_pct}
-                            onChange={(event) => updateField("max_total_dd_pct", event.target.value)}
-                            disabled={isSaving}
-                            placeholder="Sin límite"
-                            aria-invalid={Boolean(errors.max_total_dd_pct)}
-                            aria-describedby={errors.max_total_dd_pct ? "pf-dd-total-error" : "pf-dd-total-hint"}
-                            className="field h-[52px] min-h-[52px] pl-4 pr-10 font-mono text-[14px] font-medium"
-                          />
-                          <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
-                            %
-                          </span>
-                        </div>
-                        {errors.max_total_dd_pct ? (
-                          <FieldError id="pf-dd-total-error">{errors.max_total_dd_pct}</FieldError>
-                        ) : (
-                          <p id="pf-dd-total-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
-                            Vacío = sin definir.
-                          </p>
-                        )}
-                      </div>
-                    </div>
+                      );
+                    })}
+                  </div>
+                </fieldset>
 
-                    <fieldset className="mt-4">
-                      <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
-                        Tipo de drawdown total
-                      </legend>
-                      <div className="grid grid-cols-2 gap-2.5">
-                        {(
-                          [
-                            {
-                              value: "estatico",
-                              title: "Estático",
-                              description: "Se mide sobre el capital base.",
-                            },
-                            {
-                              value: "trailing",
-                              title: "Trailing",
-                              description: "Sigue al máximo histórico.",
-                            },
-                          ] as const
-                        ).map((option) => {
-                          const selected = form.tipo_dd_total === option.value;
-                          return (
-                            <label
-                              key={option.value}
-                              className={cn(
-                                "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3.5 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
-                                selected
-                                  ? "border-mint/35 bg-mint/[0.065]"
-                                  : "border-line bg-[#080d0a] hover:border-line-strong",
-                              )}
-                            >
-                              <input
-                                type="radio"
-                                name="tipo_dd_total"
-                                value={option.value}
-                                checked={selected}
-                                onChange={() => updateField("tipo_dd_total", option.value)}
-                                className="sr-only"
-                              />
-                              <span
-                                className={cn(
-                                  "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
-                                  selected ? "border-mint bg-transparent" : "border-line-strong",
-                                )}
-                                aria-hidden="true"
-                              >
-                                {selected ? <span className="size-2 rounded-full bg-mint" /> : null}
-                              </span>
-                              <span className="min-w-0">
-                                <span className="block text-[12px] font-semibold text-ink">
-                                  {option.title}
-                                </span>
-                                <span className="mt-1 block text-[10.5px] leading-snug text-dim">
-                                  {option.description}
-                                </span>
-                              </span>
-                            </label>
+                <fieldset className="mt-5">
+                  <legend className="mb-1.5 text-[12.5px] font-semibold text-[#d2ded6]">
+                    Pares que alimentan esta cuenta
+                  </legend>
+                  <p className="mb-3 text-[10.5px] leading-relaxed text-dim">
+                    Marca exactamente qué activos, con qué Sistema R:R, leerán la Bitácora Maestra.
+                    Puedes combinar varios sistemas en la misma cuenta.
+                  </p>
+                  {sortedSystems.length === 0 ? (
+                    <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-[#e5d2a7]">
+                      Aún no hay sistemas operativos.{" "}
+                      <Link href="/bitacora" className="text-mint underline decoration-mint/30 underline-offset-2" onClick={closeModal}>
+                        Crea el primero en la Bitácora
+                      </Link>{" "}
+                      y vuelve aquí para asignar sus pares.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {sortedSystems.map((system) => {
+                        const configs = systemAssets
+                          .filter((configured) => configured.system_id === system.id)
+                          .sort(
+                            (a, b) =>
+                              a.orden_intradia - b.orden_intradia ||
+                              a.asset.simbolo.localeCompare(b.asset.simbolo),
                           );
-                        })}
-                      </div>
-                    </fieldset>
-
-                    <fieldset className="mt-4">
-                      <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
-                        Activos vinculados
-                      </legend>
-                      {sortedAssets.length === 0 ? (
-                        <p className="rounded-2xl border border-line bg-[#080d0a] px-4 py-3 text-[12px] text-dim">
-                          El catálogo está vacío. Crea activos en la sección Activos y vuelve aquí
-                          para vincularlos.
-                        </p>
-                      ) : (
-                        <>
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            {sortedAssets.map((asset) => {
-                              const checked = form.linkedAssetIds.includes(asset.id);
-                              return (
-                                <label
-                                  key={asset.id}
-                                  className={cn(
-                                    "flex min-h-[48px] cursor-pointer items-center gap-3 rounded-[14px] border px-3.5 py-2.5 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
-                                    checked
-                                      ? "border-mint/25 bg-mint/[0.045]"
-                                      : "border-line bg-[#080d0a] hover:border-line-strong",
-                                  )}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() => toggleAsset(asset.id)}
-                                    className="size-4 shrink-0 accent-[#84efb3]"
-                                  />
-                                  <span className="min-w-0 flex-1 font-mono text-[12.5px] font-semibold text-ink">
-                                    {asset.simbolo}
+                        const selectedCount = configs.filter((configured) =>
+                          form.selectedPairKeys.includes(
+                            pairKey(configured.system_id, configured.asset_id),
+                          ),
+                        ).length;
+                        return (
+                          <section
+                            key={system.id}
+                            aria-label={`${system.nombre}: pares de la cuenta`}
+                            className={cn(
+                              "rounded-[18px] border bg-[#080d0a] p-3.5",
+                              system.activo ? "border-line" : "border-gold/15",
+                            )}
+                          >
+                            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                <h3 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ink">
+                                  {system.nombre}
+                                </h3>
+                                <span className="rounded-full border border-mint/20 bg-mint/[0.05] px-2 py-0.5 font-mono text-[9px] font-medium text-mint/85">
+                                  {formatRR(system.rr_objetivo)}
+                                </span>
+                                {!system.activo ? (
+                                  <span className="rounded-full border border-gold/20 px-2 py-0.5 font-mono text-[8.5px] font-medium uppercase tracking-[0.08em] text-gold/80">
+                                    Sistema pausado
                                   </span>
-                                  <span className="shrink-0 font-mono text-[10px] text-dim">
-                                    {formatRR(asset.rr_objetivo)}
-                                  </span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                          <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
-                            Los activos nuevos se vinculan dentro de la simulación. Puedes
-                            activarlos o pausarlos desde el panel o /analitica.
-                          </p>
-                        </>
-                      )}
-                    </fieldset>
-                  </div>
-
-                  <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
-                    <button
-                      type="button"
-                      onClick={closeModal}
-                      disabled={isSaving}
-                      className="btn-ghost w-full cursor-pointer px-5 sm:w-auto"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSaving}
-                      className="btn-primary w-full cursor-pointer px-5 sm:w-auto"
-                    >
-                      {isSaving ? (
-                        <>
-                          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                          Guardando…
-                        </>
-                      ) : (
-                        <>
-                          <Check className="size-4" strokeWidth={2.2} aria-hidden="true" />
-                          {modal.mode === "edit" ? "Guardar cambios" : "Crear cuenta"}
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </form>
+                                ) : null}
+                              </div>
+                              <span className="text-[10px] text-dim">
+                                {selectedCount}/{configs.length} seleccionados
+                              </span>
+                            </div>
+                            {configs.length === 0 ? (
+                              <p className="text-[11px] leading-relaxed text-dim">
+                                Este sistema aún no tiene activos configurados.{" "}
+                                <Link href="/bitacora" className="text-mint underline decoration-mint/30 underline-offset-2" onClick={closeModal}>
+                                  Añádelos en la Bitácora
+                                </Link>
+                                .
+                              </p>
+                            ) : (
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                {configs.map((configured) => {
+                                  const key = pairKey(configured.system_id, configured.asset_id);
+                                  const checked = form.selectedPairKeys.includes(key);
+                                  const inputId = `pair-${key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+                                  return (
+                                    <label
+                                      key={configured.id}
+                                      htmlFor={inputId}
+                                      className={cn(
+                                        "flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-[13px] border px-3 py-2 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
+                                        checked
+                                          ? "border-mint/25 bg-mint/[0.045]"
+                                          : "border-line bg-[#0a100d] hover:border-line-strong",
+                                      )}
+                                    >
+                                      <input
+                                        id={inputId}
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => togglePair(key)}
+                                        className="size-4 shrink-0 accent-[#84efb3]"
+                                      />
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate font-mono text-[12px] font-semibold text-ink">
+                                          {configured.asset.simbolo}
+                                        </span>
+                                        <span className="mt-0.5 block truncate text-[8.5px] uppercase tracking-[0.05em] text-dim">
+                                          orden {configured.orden_intradia} ·{" "}
+                                          {configured.desplazamiento_dia === 1 ? "día siguiente" : "mismo día"}
+                                        </span>
+                                      </span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            )}
+                            {!system.activo && configs.length > 0 ? (
+                              <p className="mt-2 text-[10px] leading-relaxed text-gold/75">
+                                Mientras el sistema esté pausado, estos pares no alimentan la cuenta.
+                                Reactívalo en la Bitácora.
+                              </p>
+                            ) : null}
+                          </section>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <p className="mt-2.5 text-[10.5px] leading-relaxed text-dim">
+                    Los pares nuevos entran activos en la simulación. Después puedes prender o
+                    apagar cada uno en vivo desde Panel y Análisis.
+                  </p>
+                </fieldset>
               </div>
-            ) : null}
-          </dialog>
+
+              <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  disabled={isSaving}
+                  className="btn-ghost w-full cursor-pointer px-5 sm:w-auto"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  className="btn-primary w-full cursor-pointer px-5 sm:w-auto"
+                >
+                  {isSaving ? (
+                    <>
+                      <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                      Guardando…
+                    </>
+                  ) : (
+                    <>
+                      <Check className="size-4" strokeWidth={2.2} aria-hidden="true" />
+                      {modal.mode === "edit" ? "Guardar cambios" : "Crear cuenta"}
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        ) : null}
+      </dialog>
     </div>
   );
 }

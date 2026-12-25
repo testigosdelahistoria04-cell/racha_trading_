@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  CandlestickChart,
+  BookOpenText,
   ChartNoAxesCombined,
   LayoutDashboard,
   Settings,
@@ -26,8 +26,8 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Panel", icon: LayoutDashboard },
+  { href: "/bitacora", label: "Bitácora", icon: BookOpenText },
   { href: "/cuentas", label: "Cuentas", icon: WalletCards },
-  { href: "/activos", label: "Activos", icon: CandlestickChart },
   { href: "/analitica", label: "Análisis", icon: ChartNoAxesCombined },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
 ];
@@ -160,7 +160,7 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
               </p>
             </div>
             <p className="mt-2 text-[11px] leading-[1.6] text-dim">
-              Cada cuenta y cada operación quedan aisladas por usuario con RLS.
+              Tu Bitácora Maestra y tus cuentas quedan aisladas por usuario con RLS.
             </p>
           </div>
 

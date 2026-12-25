@@ -1,11 +1,11 @@
-import type { Asset } from "../../types/trading";
+import type { System, SystemAsset } from "../../types/trading";
 import {
   addDaysToIsoDate,
   getBogotaDateTime,
   isoWeekdayFromDate,
 } from "../tradingAnalytics";
 
-/** Datos fijos de la cuenta demo. No toca ninguna cuenta real del usuario. */
+/** Datos fijos de la cuenta demo. No toca ninguna operación real del usuario. */
 export const DEMO_PORTFOLIO_NAME = "Demo Algorítmica (Prueba)";
 
 export const DEMO_PORTFOLIO_CONFIG = {
@@ -19,14 +19,15 @@ export const DEMO_PORTFOLIO_CONFIG = {
 } as const;
 
 export const DEMO_BASE_SYMBOLS = ["XAUUSD", "JP225", "HK50", "UK100"] as const;
+export const DEMO_SYSTEM_TARGETS = [0.5, 0.75] as const;
 export const DEMO_BUSINESS_DAYS = 30;
-export const DEMO_TRADE_COUNT = 60;
+export const DEMO_TRADE_COUNT_PER_SYSTEM = 60;
+export const DEMO_TRADE_COUNT = DEMO_TRADE_COUNT_PER_SYSTEM * DEMO_SYSTEM_TARGETS.length;
 
 /**
- * 30 días hábiles con dos operaciones cada uno. Los tipos de día dan 43
- * ganadoras y 17 perdedoras (71,67 % de acierto) y dejan una racha de cinco
- * pérdidas consecutivas entre los días 25 y 27 (índices base 0), cerca del
- * final del histórico para que la salud actual también muestre drawdown vivo.
+ * 30 días hábiles con dos operaciones cada uno por sistema. El patrón produce
+ * 43 ganadoras y 17 perdedoras por sistema (71,67 % de acierto) y deja una
+ * racha de cinco pérdidas consecutivas cerca del final del histórico.
  *
  * WW = dos ganadoras, WL = ganadora y perdedora, LW = perdedora y ganadora,
  * LL = dos perdedoras.
@@ -37,62 +38,102 @@ const DEMO_DAY_TYPES = [
   "WW", "LW", "WL", "LW", "WW", "WL", "LL", "LL", "WW", "WL",
 ] as const;
 
-const DEFAULT_WIN_R = 0.5;
 const DEFAULT_LOSS_R = -1;
 const DEFAULT_LABEL = "Ejecución limpia";
 
 type DemoOutcomeOverride = {
-  resultado_r: number;
   etiqueta_ejecucion: string;
 };
 
 /**
- * Desviaciones puntuales sobre el patrón base. Los índices son el número de
- * operación dentro de las 60, en orden cronológico.
- *
- * - Días 1 y 5: +1,05R y −1,05R en el mismo día → día 0R para ejercitar el
- *   análisis «día siguiente» también en el estado afterZero.
- * - Día 3: pérdida con slippage de −1,05R.
- * - Días 12, 16 y 21: objetivo ganado con slippage de +0,42R.
- * - Días 19 y 22: stop con deslizamiento de −1,10R por noticia.
+ * Desviaciones puntuales sobre el patrón base (índice dentro de las 60
+ * operaciones de cada sistema). Las ganadoras usan el R:R del sistema y las
+ * perdedoras mantienen el riesgo base de −1R.
  */
 const DEMO_OUTCOME_OVERRIDES: Record<number, DemoOutcomeOverride> = {
-  2: { resultado_r: 1.05, etiqueta_ejecucion: "Noticia / Volatilidad" },
-  3: { resultado_r: -1.05, etiqueta_ejecucion: "Noticia / Volatilidad" },
-  6: { resultado_r: -1.05, etiqueta_ejecucion: "Slippage / Spread" },
-  10: { resultado_r: 1.05, etiqueta_ejecucion: "Noticia / Volatilidad" },
-  11: { resultado_r: -1.05, etiqueta_ejecucion: "Noticia / Volatilidad" },
-  25: { resultado_r: 0.42, etiqueta_ejecucion: "Slippage / Spread" },
-  33: { resultado_r: 0.42, etiqueta_ejecucion: "Slippage / Spread" },
-  39: { resultado_r: -1.1, etiqueta_ejecucion: "Noticia / Volatilidad" },
-  43: { resultado_r: 0.42, etiqueta_ejecucion: "Slippage / Spread" },
-  45: { resultado_r: -1.1, etiqueta_ejecucion: "Noticia / Volatilidad" },
+  2: { etiqueta_ejecucion: "Noticia / Volatilidad" },
+  3: { etiqueta_ejecucion: "Noticia / Volatilidad" },
+  6: { etiqueta_ejecucion: "Slippage / Spread" },
+  10: { etiqueta_ejecucion: "Noticia / Volatilidad" },
+  11: { etiqueta_ejecucion: "Noticia / Volatilidad" },
+  25: { etiqueta_ejecucion: "Slippage / Spread" },
+  33: { etiqueta_ejecucion: "Slippage / Spread" },
+  39: { etiqueta_ejecucion: "Noticia / Volatilidad" },
+  43: { etiqueta_ejecucion: "Slippage / Spread" },
+  45: { etiqueta_ejecucion: "Noticia / Volatilidad" },
+};
+
+export type DemoSystemAsset = {
+  asset_id: number;
+  simbolo: string;
+  desplazamiento_dia: number;
+  orden_intradia: number;
+};
+
+export type DemoSystemSource = {
+  id: string;
+  nombre: string;
+  rr_objetivo: number;
+  activo?: boolean;
+  assets: readonly DemoSystemAsset[];
 };
 
 export type DemoTradeInsert = {
   id: string;
-  portfolio_id: string;
+  system_id: string;
   asset_id: number;
   fecha_operativa: string;
   resultado_r: number;
   rr_planificado: number;
   etiqueta_ejecucion: string;
   notas: string;
+  es_demo: true;
   created_at: string;
 };
 
-/** Devuelve los 4 activos base presentes en el catálogo, ordenados por `orden_intradia`. */
-export function resolveDemoBaseAssets(assets: readonly Asset[]): Asset[] {
-  const bySymbol = new Map(assets.map((asset) => [asset.simbolo, asset]));
+/**
+ * Resuelve los dos sistemas base activos (1:0.5 y 1:0.75) con sus activos
+ * base configurados. Los sistemas nuevos del usuario nunca alimentan la demo.
+ */
+export function resolveDemoSystems(
+  systems: readonly System[],
+  systemAssets: readonly SystemAsset[],
+): DemoSystemSource[] {
+  const baseSymbols = new Set<string>(DEMO_BASE_SYMBOLS);
+  const result: DemoSystemSource[] = [];
 
-  return DEMO_BASE_SYMBOLS.map((symbol) => bySymbol.get(symbol))
-    .filter((asset): asset is Asset => Boolean(asset))
-    .sort(
-      (a, b) =>
-        a.orden_intradia - b.orden_intradia ||
-        a.simbolo.localeCompare(b.simbolo) ||
-        a.id - b.id,
+  for (const target of DEMO_SYSTEM_TARGETS) {
+    const system = systems.find(
+      (candidate) => candidate.activo && Number(candidate.rr_objetivo) === target,
     );
+    if (!system) continue;
+
+    const assets = systemAssets
+      .filter(
+        (configured) =>
+          configured.system_id === system.id && baseSymbols.has(configured.asset.simbolo),
+      )
+      .map((configured) => ({
+        asset_id: configured.asset_id,
+        simbolo: configured.asset.simbolo,
+        desplazamiento_dia: configured.desplazamiento_dia,
+        orden_intradia: configured.orden_intradia,
+      }))
+      .sort(
+        (a, b) =>
+          a.orden_intradia - b.orden_intradia || a.simbolo.localeCompare(b.simbolo),
+      );
+
+    result.push({
+      id: system.id,
+      nombre: system.nombre,
+      rr_objetivo: Number(system.rr_objetivo),
+      activo: system.activo,
+      assets,
+    });
+  }
+
+  return result;
 }
 
 /**
@@ -118,7 +159,15 @@ export function getLastBusinessDates(
   return dates.reverse();
 }
 
-function noteFor(label: string, result: number): string {
+function compactRounded(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+function targetLabel(target: number): string {
+  return String(Math.round(target * 1000) / 1000);
+}
+
+function noteFor(label: string, result: number, target: number): string {
   if (label === "Slippage / Spread") {
     return result > 0
       ? "Objetivo alcanzado con deslizamiento de entrada/salida; resultado ligeramente inferior al plan."
@@ -132,36 +181,84 @@ function noteFor(label: string, result: number): string {
   }
 
   return result > 0
-    ? "Entrada en zona de valor; objetivo de 0,5R alcanzado según el plan."
+    ? `Entrada en zona de valor; objetivo de ${targetLabel(target)}R alcanzado según el plan.`
     : "Stop técnico respetado; el riesgo se mantuvo en 1R.";
 }
 
-function createdAtFor(date: string, slot: number): string {
+function createdAtFor(date: string, slot: number, systemIndex: number): string {
   const [year, month, day] = date.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day, 14, 10 + slot * 25, 0)).toISOString();
+  return new Date(
+    Date.UTC(year, month - 1, day, 14, 10 + slot * 25 + systemIndex * 2, 0),
+  ).toISOString();
+}
+
+function resultFor(
+  index: number,
+  isWin: boolean,
+  target: number,
+): { resultadoR: number; etiqueta: string } {
+  const override = DEMO_OUTCOME_OVERRIDES[index];
+  if (!override) {
+    return {
+      resultadoR: isWin ? target : DEFAULT_LOSS_R,
+      etiqueta: DEFAULT_LABEL,
+    };
+  }
+
+  let resultadoR: number;
+  if (index === 2 || index === 10) {
+    resultadoR = 1.05;
+  } else if (index === 3 || index === 6 || index === 11) {
+    resultadoR = -1.05;
+  } else if (index === 39 || index === 45) {
+    resultadoR = -1.1;
+  } else if (index === 25 || index === 33 || index === 43) {
+    resultadoR = compactRounded(target * 0.84);
+  } else {
+    resultadoR = isWin ? target : DEFAULT_LOSS_R;
+  }
+
+  return { resultadoR, etiqueta: override.etiqueta_ejecucion };
 }
 
 /**
- * Construye las 60 filas que se insertarán en `trades`. Es una función pura
- * (salvo `makeId`, inyectable para pruebas) y no modifica los activos ni el
- * portafolio recibido.
+ * Construye las filas que se insertarán en `trades` (Bitácora Maestra) para la
+ * cuenta demo: 60 operaciones por cada sistema base (1:0.5 y 1:0.75), usando
+ * sus 4 activos configurados. Es una función pura (salvo `makeId` inyectable)
+ * y no modifica los sistemas ni los activos recibidos.
  */
 export function buildDemoTrades({
-  portfolioId,
-  assets,
+  systems,
   now = new Date(),
   makeId = () => crypto.randomUUID(),
 }: {
-  portfolioId: string;
-  assets: readonly Asset[];
+  systems: readonly DemoSystemSource[];
   now?: Date | string | number;
   makeId?: () => string;
 }): DemoTradeInsert[] {
-  const baseAssets = resolveDemoBaseAssets(assets);
-  if (baseAssets.length !== DEMO_BASE_SYMBOLS.length) {
+  const orderedSystems = [...systems].sort(
+    (a, b) => Number(a.rr_objetivo) - Number(b.rr_objetivo) || a.id.localeCompare(b.id),
+  );
+
+  if (orderedSystems.length !== DEMO_SYSTEM_TARGETS.length) {
     throw new Error(
-      `Faltan activos base para la demo: se necesitan ${DEMO_BASE_SYMBOLS.join(", ")}.`,
+      `Faltan sistemas base para la demo: se necesitan ${DEMO_SYSTEM_TARGETS.map(
+        (target) => `Sistema 1:${target}`,
+      ).join(" y ")} activos.`,
     );
+  }
+
+  for (const system of orderedSystems) {
+    if (!DEMO_SYSTEM_TARGETS.includes(system.rr_objetivo as (typeof DEMO_SYSTEM_TARGETS)[number])) {
+      throw new Error(`El sistema ${system.nombre} no es un sistema base de la demo.`);
+    }
+    const presentSymbols = new Set(system.assets.map((asset) => asset.simbolo));
+    const missingSymbols = DEMO_BASE_SYMBOLS.filter((symbol) => !presentSymbols.has(symbol));
+    if (system.assets.length !== DEMO_BASE_SYMBOLS.length || missingSymbols.length > 0) {
+      throw new Error(
+        `Faltan activos base para la demo: ${system.nombre} necesita ${missingSymbols.join(", ") || DEMO_BASE_SYMBOLS.join(", ")}.`,
+      );
+    }
   }
 
   const dates = getLastBusinessDates(now, DEMO_BUSINESS_DAYS);
@@ -174,31 +271,44 @@ export function buildDemoTrades({
     for (const character of dayType) outcomes.push(character === "W");
   }
 
-  if (outcomes.length !== DEMO_TRADE_COUNT) {
-    throw new Error("El patrón de resultados demo debe tener 60 operaciones.");
+  if (outcomes.length !== DEMO_TRADE_COUNT_PER_SYSTEM) {
+    throw new Error("El patrón de resultados demo debe tener 60 operaciones por sistema.");
   }
 
-  return outcomes.map((isWin, index) => {
-    const dayIndex = Math.floor(index / 2);
-    const slot = index % 2;
-    const date = dates[dayIndex];
-    // baseAssets está ordenado por orden_intradia: dentro de cada día el slot 0
-    // siempre tiene un orden menor que el slot 1 y el motor respeta la secuencia.
-    const asset = baseAssets[index % baseAssets.length];
-    const override = DEMO_OUTCOME_OVERRIDES[index];
-    const resultadoR = override?.resultado_r ?? (isWin ? DEFAULT_WIN_R : DEFAULT_LOSS_R);
-    const etiqueta = override?.etiqueta_ejecucion ?? DEFAULT_LABEL;
+  const rows: DemoTradeInsert[] = [];
 
-    return {
-      id: makeId(),
-      portfolio_id: portfolioId,
-      asset_id: asset.id,
-      fecha_operativa: date,
-      resultado_r: resultadoR,
-      rr_planificado: 0.5,
-      etiqueta_ejecucion: etiqueta,
-      notas: noteFor(etiqueta, resultadoR),
-      created_at: createdAtFor(date, slot),
-    };
+  orderedSystems.forEach((system, systemIndex) => {
+    const assets = [...system.assets].sort(
+      (a, b) =>
+        a.orden_intradia - b.orden_intradia ||
+        a.simbolo.localeCompare(b.simbolo) ||
+        a.asset_id - b.asset_id,
+    );
+    const target = Number(system.rr_objetivo);
+
+    outcomes.forEach((isWin, index) => {
+      const dayIndex = Math.floor(index / 2);
+      const slot = index % 2;
+      const date = dates[dayIndex];
+      // `assets` está ordenado por orden_intradia: dentro de cada día el slot 0
+      // siempre tiene un orden menor que el slot 1 y el motor respeta la secuencia.
+      const asset = assets[index % assets.length];
+      const { resultadoR, etiqueta } = resultFor(index, isWin, target);
+
+      rows.push({
+        id: makeId(),
+        system_id: system.id,
+        asset_id: asset.asset_id,
+        fecha_operativa: date,
+        resultado_r: resultadoR,
+        rr_planificado: target,
+        etiqueta_ejecucion: etiqueta,
+        notas: noteFor(etiqueta, resultadoR, target),
+        es_demo: true,
+        created_at: createdAtFor(date, slot, systemIndex),
+      });
+    });
   });
+
+  return rows;
 }

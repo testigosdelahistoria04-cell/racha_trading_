@@ -3,7 +3,7 @@ import { PortfoliosManager } from "@/components/portfolios/PortfoliosManager";
 export const metadata = {
   title: "Cuentas",
   description:
-    "Gestión completa de portafolios de Racha: capital, riesgo, drawdowns, interés compuesto y activos vinculados.",
+    "Cuentas de Racha: capital, riesgo, drawdowns y reglas de pares (Sistema R:R + Activo) que leen la Bitácora Maestra.",
 };
 
 export default function AccountsPage() {

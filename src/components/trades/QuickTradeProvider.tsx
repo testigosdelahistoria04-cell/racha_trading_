@@ -17,7 +17,8 @@ import { TradeFormDialog } from "./TradeFormDialog";
 import type { EditableTrade } from "./types";
 
 type QuickTradeContextValue = {
-  openNewTrade: () => void;
+  /** Abre el alta directa en la Bitácora; opcionalmente enfocada en un sistema. */
+  openNewTrade: (systemId?: string | null) => void;
   openEditTrade: (trade: EditableTrade) => void;
   openDeleteTrade: (trade: EditableTrade) => void;
 };
@@ -33,7 +34,7 @@ export function useQuickTrade(): QuickTradeContextValue {
 }
 
 type FormDialogState =
-  | { mode: "create"; portfolioId: string | null }
+  | { mode: "create"; systemId: string | null }
   | { mode: "edit"; trade: EditableTrade }
   | null;
 
@@ -44,7 +45,7 @@ type FormDialogState =
  * canónica ocurre en segundo plano.
  */
 export function QuickTradeProvider({ children }: { children: ReactNode }) {
-  const { portfolios, links, activePortfolioId } = useWorkspace();
+  const { systems, assets } = useWorkspace();
   const [formDialog, setFormDialog] = useState<FormDialogState>(null);
   const [deleteTarget, setDeleteTarget] = useState<EditableTrade | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -55,13 +56,13 @@ export function QuickTradeProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const openNewTrade = useCallback(() => {
+  const openNewTrade = useCallback((systemId?: string | null) => {
     setDeleteTarget(null);
     setFormDialog({
       mode: "create",
-      portfolioId: activePortfolioId,
+      systemId: systemId ?? null,
     });
-  }, [activePortfolioId]);
+  }, []);
 
   const openEditTrade = useCallback((trade: EditableTrade) => {
     setDeleteTarget(null);
@@ -89,8 +90,15 @@ export function QuickTradeProvider({ children }: { children: ReactNode }) {
   }
 
   const deleteSymbol = deleteTarget
-    ? links.find((link) => link.asset.id === deleteTarget.asset_id)?.asset.simbolo ?? "Activo"
+    ? deleteTarget.asset?.simbolo ??
+      assets.find((asset) => asset.id === deleteTarget.asset_id)?.simbolo ??
+      "Activo"
     : "";
+  const deleteSystem = deleteTarget
+    ? systems.find((system) => system.id === deleteTarget.system_id) ??
+      deleteTarget.system ??
+      null
+    : null;
 
   return (
     <QuickTradeContext.Provider value={contextValue}>
@@ -100,7 +108,7 @@ export function QuickTradeProvider({ children }: { children: ReactNode }) {
         <TradeFormDialog
           key={formDialog.mode === "edit" ? `edit-${formDialog.trade.id}` : "create"}
           mode={formDialog.mode}
-          initialPortfolioId={formDialog.mode === "create" ? formDialog.portfolioId : undefined}
+          initialSystemId={formDialog.mode === "create" ? formDialog.systemId : undefined}
           trade={formDialog.mode === "edit" ? formDialog.trade : undefined}
           onClose={() => setFormDialog(null)}
           onSaved={handleSaved}
@@ -111,9 +119,8 @@ export function QuickTradeProvider({ children }: { children: ReactNode }) {
         <DeleteTradeDialog
           trade={deleteTarget}
           assetSymbol={deleteSymbol}
-          accountName={
-            portfolios.find((portfolio) => portfolio.id === deleteTarget.portfolio_id)?.nombre ?? ""
-          }
+          systemName={deleteSystem?.nombre ?? "Sistema"}
+          systemRR={deleteSystem?.rr_objetivo ?? null}
           onClose={() => setDeleteTarget(null)}
           onDeleted={handleDeleted}
         />
@@ -141,13 +148,15 @@ export function QuickTradeProvider({ children }: { children: ReactNode }) {
 function DeleteTradeDialog({
   trade,
   assetSymbol,
-  accountName,
+  systemName,
+  systemRR,
   onClose,
   onDeleted,
 }: {
   trade: EditableTrade;
   assetSymbol: string;
-  accountName: string;
+  systemName: string;
+  systemRR: number | null;
   onClose: () => void;
   onDeleted: (message: string) => void;
 }) {
@@ -217,7 +226,8 @@ function DeleteTradeDialog({
           ¿Quieres borrar este registro?
         </h2>
         <p className="mt-2 text-[12.5px] leading-[1.75] text-mist">
-          Se eliminará del diario y los KPIs, la salud de cuenta y las gráficas se recalcularán.
+          Se eliminará de la Bitácora Maestra. Todas las cuentas que lean este par
+          (activo + sistema R:R) dejarán de verla y sus métricas se recalcularán.
           Esta acción no se puede deshacer.
         </p>
 
@@ -230,7 +240,9 @@ function DeleteTradeDialog({
               </span>
             </p>
             <p className="mt-1 truncate text-[10.5px] text-dim">
-              {accountName || "Cuenta"} · plan {formatRR(trade.rr_planificado)}
+              {systemName}
+              {systemRR !== null ? ` · ${formatRR(systemRR)}` : ""} · plan{" "}
+              {formatRR(trade.rr_planificado)}
             </p>
           </div>
           <p

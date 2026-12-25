@@ -61,10 +61,10 @@
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     },
     {
-      "name": "Catálogo de activos",
-      "short_name": "Activos",
-      "description": "Instrumentos y reglas de lectura",
-      "url": "/activos",
+      "name": "Bitácora Maestra",
+      "short_name": "Bitácora",
+      "description": "Sistemas R:R, activos y registro de operaciones",
+      "url": "/bitacora",
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]

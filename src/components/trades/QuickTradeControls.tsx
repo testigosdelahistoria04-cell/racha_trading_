@@ -10,17 +10,20 @@ export function QuickTradeButton({
   className,
   label = "Registrar trade",
   fullWidth = false,
+  systemId,
 }: {
   className?: string;
   label?: string;
   fullWidth?: boolean;
+  /** Sistema que se preselecciona al abrir la Bitácora. */
+  systemId?: string | null;
 }) {
   const { openNewTrade } = useQuickTrade();
 
   return (
     <button
       type="button"
-      onClick={openNewTrade}
+      onClick={() => openNewTrade(systemId)}
       className={cn(
         "btn-primary group cursor-pointer px-5",
         fullWidth ? "w-full" : "w-full sm:w-auto",
@@ -44,7 +47,7 @@ export function QuickTradeFab() {
   return (
     <button
       type="button"
-      onClick={openNewTrade}
+      onClick={() => openNewTrade()}
       aria-label="Registrar trade"
       title="Registrar trade"
       className={cn(

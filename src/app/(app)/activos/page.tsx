@@ -1,11 +1,6 @@
-import { AssetsManager } from "@/components/assets/AssetsManager";
+import { redirect } from "next/navigation";
 
-export const metadata = {
-  title: "Activos",
-  description:
-    "Catálogo editable de activos de Racha: R:R objetivo, desplazamiento de jornada y orden intradía.",
-};
-
+/** El catálogo de símbolos y su configuración viven ahora en la Bitácora. */
 export default function AssetsPage() {
-  return <AssetsManager />;
+  redirect("/bitacora");
 }

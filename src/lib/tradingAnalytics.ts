@@ -72,8 +72,18 @@ export type AnalyticsPortfolio = Pick<
 
 export type SimulationAsset = Pick<
   Asset,
-  "id" | "simbolo" | "rr_objetivo" | "desplazamiento_dia" | "orden_intradia"
+  "id"
 > & {
+  simbolo: string;
+  rr_objetivo: number;
+  desplazamiento_dia: number;
+  orden_intradia: number;
+  /**
+   * Sistema operativo al que pertenece este activo. El par (system_id, id)
+   * identifica el instrumento; un mismo activo puede repetirse con otro R:R.
+   * Opcional solo por compatibilidad con el motor anterior.
+   */
+  system_id?: string | null;
   /** Si se incluye false, el activo no se considera dentro de la simulación. */
   activo_en_simulacion?: boolean;
 };
@@ -81,15 +91,16 @@ export type SimulationAsset = Pick<
 export type AnalyticsTrade = Pick<
   Trade,
   | "id"
-  | "portfolio_id"
   | "asset_id"
   | "fecha_operativa"
   | "resultado_r"
   | "rr_planificado"
   | "created_at"
 > & {
+  /** Sistema operativo de la operación. Sin él se conserva el comportamiento por asset_id. */
+  system_id?: string | null;
   /** Opcional: respaldo si el activo no está en la lista de simulación. */
-  asset?: Pick<Asset, "id" | "simbolo" | "orden_intradia"> | null;
+  asset?: { id: number; simbolo: string; orden_intradia?: number } | null;
 };
 
 export type TradingAnalyticsInput = {
@@ -98,6 +109,7 @@ export type TradingAnalyticsInput = {
   /**
    * Activos marcados como activos en la simulación. Si pasas los vínculos de
    * portfolio_assets, puedes usar `simulationAssetsFromLinks` para convertirlos.
+   * Para el modelo de Bitácora Maestra usa `buildSimulationAssetsForRules`.
    */
   assets: readonly SimulationAsset[];
   /** Inyectable para pruebas; por defecto, el instante actual. */
@@ -108,15 +120,30 @@ export type TradingAnalyticsInput = {
 export function simulationAssetsFromLinks(
   links: readonly {
     activo_en_simulacion: boolean;
-    asset: Pick<
-      Asset,
-      "id" | "simbolo" | "rr_objetivo" | "desplazamiento_dia" | "orden_intradia"
-    >;
+    asset: {
+      id: number;
+      simbolo: string;
+      rr_objetivo: number;
+      desplazamiento_dia: number;
+      orden_intradia: number;
+    };
   }[],
 ): SimulationAsset[] {
   return links
     .filter((link) => link.activo_en_simulacion)
     .map((link) => ({ ...link.asset, activo_en_simulacion: true }));
+}
+
+/**
+ * Clave interna del par sistema + activo. Los datos antiguos sin `system_id`
+ * comparten la misma clave vacía, de modo que el motor sigue siendo compatible.
+ */
+function simulationPairKey(systemId: unknown, assetId: unknown): string {
+  const systemPart =
+    systemId === null || systemId === undefined || systemId === ""
+      ? ""
+      : String(systemId);
+  return `${systemPart}::${Number(assetId)}`;
 }
 
 /* ========================================================================== */
@@ -543,6 +570,7 @@ export type TradingAnalytics = {
 type NormalizedTrade = {
   id: string;
   assetId: number;
+  assetKey: string;
   fecha: string;
   resultadoR: number;
   rrPlanificado: number;
@@ -1427,16 +1455,22 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
   };
 
   // 1) Activos activos en la simulación (sin duplicados; false = fuera).
-  const activeAssetMap = new Map<number, SimulationAsset>();
+  const activeAssetMap = new Map<string, SimulationAsset>();
   for (const rawAsset of input.assets) {
     if (rawAsset.activo_en_simulacion === false) continue;
     const id = finiteNumber(rawAsset.id, Number.NaN);
-    if (!Number.isFinite(id) || activeAssetMap.has(id)) continue;
+    const systemId =
+      rawAsset.system_id === null || rawAsset.system_id === undefined
+        ? null
+        : String(rawAsset.system_id);
+    const assetKey = simulationPairKey(systemId, id);
+    if (!Number.isFinite(id) || activeAssetMap.has(assetKey)) continue;
 
     const rr = finiteNumber(rawAsset.rr_objetivo, 0);
-    activeAssetMap.set(id, {
+    activeAssetMap.set(assetKey, {
       ...rawAsset,
       id,
+      system_id: systemId,
       simbolo: String(rawAsset.simbolo || ""),
       rr_objetivo: rr,
       desplazamiento_dia: Number(rawAsset.desplazamiento_dia) === 1 ? 1 : 0,
@@ -1449,7 +1483,8 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
     (a, b) =>
       a.orden_intradia - b.orden_intradia ||
       a.simbolo.localeCompare(b.simbolo) ||
-      a.id - b.id,
+      a.id - b.id ||
+      String(a.system_id ?? "").localeCompare(String(b.system_id ?? "")),
   );
 
   // 2) Normalizar y ordenar las operaciones incluidas.
@@ -1460,6 +1495,11 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
   for (const rawTrade of input.trades) {
     const result = Number(rawTrade.resultado_r);
     const assetId = Number(rawTrade.asset_id);
+    const systemId =
+      rawTrade.system_id === null || rawTrade.system_id === undefined
+        ? null
+        : String(rawTrade.system_id);
+    const assetKey = simulationPairKey(systemId, assetId);
     const date = String(rawTrade.fecha_operativa ?? "");
 
     if (!Number.isFinite(result) || !Number.isFinite(assetId) || !isValidIsoDate(date)) {
@@ -1467,7 +1507,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
       continue;
     }
 
-    const asset = activeAssetMap.get(assetId);
+    const asset = activeAssetMap.get(assetKey);
     if (!asset) {
       excludedInactiveAssetTrades += 1;
       continue;
@@ -1477,6 +1517,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
     normalizedTrades.push({
       id: String(rawTrade.id ?? ""),
       assetId,
+      assetKey,
       fecha: date,
       resultadoR: result,
       rrPlanificado: Number.isFinite(planned) ? planned : Number.NaN,

@@ -20,10 +20,7 @@ function dateYear(value: string): string {
 }
 
 export function HistoryView() {
-  const { trades: allTrades, activePortfolio: selected } = useWorkspace();
-  const trades = selected
-    ? allTrades.filter((trade) => trade.portfolio_id === selected.id)
-    : [];
+  const { portfolioTrades: trades, activePortfolio: selected } = useWorkspace();
   const ordered = [...trades].sort(
     (a, b) =>
       b.fecha_operativa.localeCompare(a.fecha_operativa) ||
@@ -41,7 +38,7 @@ export function HistoryView() {
             Todo tu historial, <span className="text-mint">en orden.</span>
           </>
         }
-        description="Cada operación real de la cuenta activa. Edita un registro o elimínalo con confirmación; el análisis se recalcula al instante."
+        description="Las operaciones de la Bitácora Maestra que coinciden con los pares activo + sistema R:R activos de esta cuenta. Editar o eliminar un registro recalcula todas las cuentas al instante."
         action={
           <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center">
             <QuickTradeButton />
@@ -156,6 +153,7 @@ export function HistoryView() {
               {ordered.map((trade) => {
                 const result = Number(trade.resultado_r);
                 const symbol = trade.asset?.simbolo ?? "—";
+                const systemName = trade.system?.nombre ?? "Sistema";
                 const label = trade.etiqueta_ejecucion?.trim();
                 const notes = trade.notas?.trim();
 
@@ -177,9 +175,12 @@ export function HistoryView() {
                       <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.02] font-mono text-[8.5px] font-semibold text-mint/75">
                         {symbol.slice(0, 3)}
                       </span>
-                      <p className="truncate font-mono text-[12px] font-semibold tracking-[0.005em] text-ink">
-                        {symbol}
-                      </p>
+                      <div className="min-w-0">
+                        <p className="truncate font-mono text-[12px] font-semibold tracking-[0.005em] text-ink">
+                          {symbol}
+                        </p>
+                        <p className="mt-0.5 truncate text-[9.5px] text-dim">{systemName}</p>
+                      </div>
                     </div>
 
                     <p
@@ -227,6 +228,7 @@ export function HistoryView() {
             {ordered.map((trade) => {
               const result = Number(trade.resultado_r);
               const symbol = trade.asset?.simbolo ?? "—";
+              const systemName = trade.system?.nombre ?? "Sistema";
               const label = trade.etiqueta_ejecucion?.trim();
               const notes = trade.notas?.trim();
 
@@ -242,7 +244,7 @@ export function HistoryView() {
                           {symbol}
                         </p>
                         <p className="mt-0.5 text-[10.5px] text-dim">
-                          {formatDateShort(trade.fecha_operativa)} · plan{" "}
+                          {formatDateShort(trade.fecha_operativa)} · {systemName} · plan{" "}
                           {formatRR(trade.rr_planificado)}
                         </p>
                       </div>

@@ -8,6 +8,7 @@ import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { InstallAppCard } from "@/components/pwa/InstallAppCard";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { CsvExportRow } from "@/lib/csvExport";
+import { selectPortfolioTrades } from "@/lib/portfolio/selection";
 import { getSupabaseProjectHost } from "@/lib/supabase/config";
 
 const securityItems = [
@@ -15,7 +16,7 @@ const securityItems = [
     icon: Lock,
     title: "Aislamiento por usuario",
     description:
-      "Las políticas RLS solo devuelven las filas que pertenecen a tu sesión. El catálogo de activos es compartido y editable desde la app.",
+      "Las políticas RLS solo devuelven tus sistemas, cuentas, reglas y operaciones. El catálogo de símbolos es compartido entre usuarios autenticados.",
   },
   {
     icon: Database,
@@ -32,7 +33,7 @@ const securityItems = [
 ] as const;
 
 export function SettingsView() {
-  const { userEmail, portfolios, trades, activePortfolio } = useWorkspace();
+  const { userEmail, portfolios, trades, rules, systems, activePortfolio } = useWorkspace();
   const email = userEmail || "Cuenta privada";
   const projectHost = getSupabaseProjectHost();
 
@@ -40,8 +41,12 @@ export function SettingsView() {
   let activeRows: CsvExportRow[] = [];
 
   for (const portfolio of portfolios) {
-    const rows: CsvExportRow[] = trades
-      .filter((trade) => trade.portfolio_id === portfolio.id)
+    const rows: CsvExportRow[] = selectPortfolioTrades({
+      trades,
+      rules,
+      systems,
+      portfolio,
+    })
       .map((trade) => ({
       cuenta: portfolio.nombre,
       fecha_operativa: trade.fecha_operativa,

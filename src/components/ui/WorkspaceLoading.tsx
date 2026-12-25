@@ -5,6 +5,7 @@ export type WorkspaceLoadingVariant =
   | "panel"
   | "accounts"
   | "assets"
+  | "logbook"
   | "analytics"
   | "history"
   | "settings"
@@ -14,6 +15,7 @@ const LOADING_LABELS: Record<WorkspaceLoadingVariant, string> = {
   panel: "el panel",
   accounts: "las cuentas",
   assets: "los activos",
+  logbook: "la bitácora",
   analytics: "el análisis",
   history: "el historial",
   settings: "los ajustes",
@@ -178,7 +180,7 @@ export function WorkspaceLoading({
           </>
         )}
 
-        {variant === "assets" && <RowListSkeleton rows={5} />}
+        {(variant === "assets" || variant === "logbook") && <RowListSkeleton rows={5} />}
 
         {variant === "history" && (
           <>

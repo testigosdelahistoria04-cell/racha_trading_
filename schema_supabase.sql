@@ -1,26 +1,31 @@
 -- ============================================================================
 --  RACHA · GESTOR Y DIARIO DE TRADING
---  Esquema de Supabase (PostgreSQL + Auth + Storage)
+--  Esquema de Supabase (PostgreSQL + Auth + Storage) · Bitácora Maestra
 -- ============================================================================
---  Cómo usarlo:
+--  Arquitectura:
+--    · La BITÁCORA MAESTRA (`trades`) registra cada operación real UNA vez,
+--      por usuario, Sistema R:R (`system_id`) y Activo (`asset_id`).
+--    · Los SISTEMAS (`systems`) son propiedad de cada usuario y definen el
+--      R:R objetivo (1:0.5, 1:0.75, 1:1…). Cada sistema configura sus propios
+--      activos en `system_assets`, con desplazamiento de jornada y orden.
+--    · Las CUENTAS (`portfolios`) NO guardan operaciones: solo capital, riesgo
+--      y reglas. `portfolio_rules` vincula cada cuenta con pares concretos
+--      (system_id, asset_id) e indica si están incluidos en la simulación.
+--    · `es_demo` aísla las operaciones y la cuenta demo de las cuentas reales.
+--
+--  Cómo usarlo (instalación NUEVA):
 --    1. Abre tu proyecto en Supabase → SQL Editor → New query.
 --    2. Pega este archivo completo y pulsa «Run».
---    3. Crea tu usuario en Authentication → Users → Add user
---       (marca «Auto Confirm User») o regístrate si tienes habilitado el signup.
+--    3. Crea tu usuario en Authentication → Users → Add user (Auto Confirm).
+--       El trigger le crea los sistemas base, los activos configurados y su
+--       «Cuenta Principal» leyendo por defecto el Sistema 1:0.5.
 --
---  Qué crea:
---    · portfolios, assets, portfolio_assets y trades (con RLS activado).
---    · Un aislamiento estricto por usuario en portfolios, portfolio_assets y
---      trades. El catálogo de activos es compartido: cualquier usuario
---      autenticado puede leerlo, crearlo y editar sus reglas (RR, jornada y
---      orden intradía). Las bajas siguen reservadas a SQL Editor/service_role.
---    · Un bucket privado de Storage («trade-images») con carpetas por usuario.
---    · Un portafolio «Cuenta Principal» por cada usuario existente y para cada
---      usuario nuevo, vinculado a XAUUSD, JP225, HK50 y UK100.
---    · CERO operaciones: la tabla trades nace vacía, sin backtests ni demo.
+--  ¿YA tienes una base de datos con operaciones? NO ejecutes este archivo
+--  como si fuera nuevo: usa `supabase/migration_bitacora_maestra.sql`, que
+--  transforma las tablas existentes sin perder operaciones, cuentas ni tablas.
 --
---  El script es idempotente: puedes volver a ejecutarlo sin duplicar filas ni
---  sobrescribir los datos que ya tengas.
+--  Este script es idempotente en una instalación nueva: volver a ejecutarlo no
+--  duplica filas ni sobrescribe configuraciones hechas por el usuario.
 -- ============================================================================
 
 begin;
@@ -29,6 +34,7 @@ begin;
 --  1. TABLAS
 -- ----------------------------------------------------------------------------
 
+-- 1.1 Cuentas / portafolios: solo reglas de capital y riesgo, nunca operaciones.
 create table if not exists public.portfolios (
   id                    uuid primary key default gen_random_uuid(),
   user_id               uuid not null default auth.uid()
@@ -48,303 +54,489 @@ create table if not exists public.portfolios (
                           check (max_total_dd_pct is null or (max_total_dd_pct > 0 and max_total_dd_pct <= 100)),
   tipo_dd_total         text not null default 'estatico'
                           check (tipo_dd_total in ('estatico', 'trailing')),
+  es_demo               boolean not null default false,
   created_at            timestamptz not null default now(),
   constraint portfolios_user_nombre_key unique (user_id, nombre)
 );
 
-comment on table  public.portfolios is 'Cuentas / portafolios de trading. Cada fila pertenece a un único usuario.';
+comment on table  public.portfolios is 'Cuentas / portafolios. Solo guardan reglas; las operaciones viven en trades (Bitácora Maestra).';
 comment on column public.portfolios.riesgo_por_operacion is 'Fracción del capital arriesgada por operación: 0.01 = 1 %.';
-comment on column public.portfolios.max_daily_dd_pct is 'Porcentaje de drawdown diario máximo permitido. NULL = sin límite definido.';
-comment on column public.portfolios.max_total_dd_pct is 'Porcentaje de drawdown total máximo permitido. NULL = sin límite definido.';
-comment on column public.portfolios.tipo_dd_total is 'estatico = sobre el capital base; trailing = sobre el máximo histórico.';
+comment on column public.portfolios.es_demo is 'true = cuenta demo. Solo lee operaciones demo (trades.es_demo = true).';
 
+-- 1.2 Catálogo global de símbolos. El R:R ya no vive aquí: vive en systems.
 create table if not exists public.assets (
-  id                 serial primary key,
-  simbolo            text not null unique
-                       check (simbolo = upper(btrim(simbolo)) and char_length(simbolo) between 1 and 20),
-  rr_objetivo        numeric(8, 3) not null
-                       check (rr_objetivo > 0),
-  desplazamiento_dia integer not null default 0
-                       check (desplazamiento_dia in (0, 1)),
-  orden_intradia     integer not null default 0
+  id       serial primary key,
+  simbolo  text not null unique
+             check (simbolo = upper(btrim(simbolo)) and char_length(simbolo) between 1 and 20)
 );
 
-comment on table  public.assets is 'Catálogo global de instrumentos. Solo lectura para usuarios autenticados.';
-comment on column public.assets.rr_objetivo is 'Relación riesgo/beneficio objetivo: 0.5 = 1:0.5, 2.0 = 1:2.';
-comment on column public.assets.desplazamiento_dia is '0 = la operación cuenta para el mismo día calendario; 1 = cuenta para el día siguiente.';
-comment on column public.assets.orden_intradia is 'Orden de los activos dentro de una misma fecha operativa (para calcular rachas).';
+comment on table public.assets is 'Catálogo global de símbolos (XAUUSD, JP225, HK50, UK100…). El R:R y la configuración operativa se guardan por sistema.';
 
-create table if not exists public.portfolio_assets (
-  id                    serial primary key,
-  portfolio_id          uuid not null references public.portfolios (id) on delete cascade,
-  asset_id              integer not null references public.assets (id) on delete cascade,
-  activo_en_simulacion  boolean not null default true,
-  constraint portfolio_assets_portfolio_asset_key unique (portfolio_id, asset_id)
+-- 1.3 Sistemas operativos (tipos de operativa) de cada usuario.
+create table if not exists public.systems (
+  id           uuid primary key default gen_random_uuid(),
+  user_id      uuid not null default auth.uid()
+                 references auth.users (id) on delete cascade,
+  nombre       text not null
+                 check (char_length(btrim(nombre)) between 1 and 80),
+  rr_objetivo  numeric(8, 3) not null
+                 check (rr_objetivo > 0),
+  activo       boolean not null default true,
+  created_at   timestamptz not null default now(),
+  constraint systems_user_nombre_key unique (user_id, nombre),
+  constraint systems_user_rr_key unique (user_id, rr_objetivo)
 );
 
-comment on table public.portfolio_assets is 'Activos vinculados a cada portafolio y si participan en la simulación.';
+comment on table  public.systems is 'Sistemas operativos R:R de cada usuario. Un sistema activo alimenta las cuentas que lo incluyan.';
+comment on column public.systems.rr_objetivo is 'Objetivo en múltiplos de R: 0.5 = 1:0.5, 0.75 = 1:0.75, 1 = 1:1.';
+comment on column public.systems.activo is 'false = sistema pausado: no alimenta cuentas ni admite nuevas operaciones hasta reactivarse.';
 
+-- 1.4 Activos configurados dentro de cada sistema. La jornada y el orden son
+--     propios del par (sistema + activo), no del símbolo global.
+create table if not exists public.system_assets (
+  id                  serial primary key,
+  system_id           uuid not null references public.systems (id) on delete cascade,
+  asset_id            integer not null references public.assets (id) on delete cascade,
+  desplazamiento_dia  integer not null default 0
+                        check (desplazamiento_dia in (0, 1)),
+  orden_intradia      integer not null default 0
+                        check (orden_intradia between 0 and 9999),
+  created_at          timestamptz not null default now(),
+  constraint system_assets_system_asset_key unique (system_id, asset_id)
+);
+
+comment on table  public.system_assets is 'Activos que operan dentro de cada Sistema R:R, con su desplazamiento de jornada y orden intradía.';
+comment on column public.system_assets.desplazamiento_dia is '0 = mismo día calendario; 1 = la operación cuenta para el día siguiente.';
+
+create index if not exists systems_user_id_idx
+  on public.systems (user_id);
+create index if not exists system_assets_asset_id_idx
+  on public.system_assets (asset_id);
+
+-- 1.5 Reglas de cada cuenta: pares (sistema, activo) que leen de la Bitácora.
+--     La clave foránea compuesta garantiza que el par exista en system_assets.
+create table if not exists public.portfolio_rules (
+  id                      bigserial primary key,
+  portfolio_id            uuid not null references public.portfolios (id) on delete cascade,
+  system_id               uuid not null,
+  asset_id                integer not null,
+  incluido_en_simulacion  boolean not null default true,
+  created_at              timestamptz not null default now(),
+  constraint portfolio_rules_portfolio_pair_key unique (portfolio_id, system_id, asset_id),
+  constraint portfolio_rules_system_asset_fkey
+    foreign key (system_id, asset_id)
+    references public.system_assets (system_id, asset_id) on delete cascade
+);
+
+comment on table  public.portfolio_rules is 'Reglas de cada Cuenta: qué par (Sistema R:R + Activo) lee de la Bitácora Maestra y si está incluido en la simulación.';
+comment on column public.portfolio_rules.incluido_en_simulacion is 'Interruptor de simulación en vivo. false mantiene la regla pero excluye sus trades de KPIs y gráficas.';
+
+create index if not exists portfolio_rules_portfolio_id_idx
+  on public.portfolio_rules (portfolio_id);
+create index if not exists portfolio_rules_system_asset_idx
+  on public.portfolio_rules (system_id, asset_id);
+
+-- 1.6 Bitácora Maestra: una operación pertenece al usuario y a su Sistema,
+--     con un Activo. NO está atada a una cuenta ni se duplica por cuenta.
 create table if not exists public.trades (
-  id                 uuid primary key default gen_random_uuid(),
-  user_id            uuid not null default auth.uid()
-                       references auth.users (id) on delete cascade,
-  portfolio_id       uuid not null references public.portfolios (id) on delete cascade,
-  asset_id           integer not null references public.assets (id) on delete restrict,
-  fecha_operativa    date not null,
-  resultado_r        numeric(12, 4) not null,
-  rr_planificado     numeric(8, 3) not null
-                       check (rr_planificado > 0),
-  etiqueta_ejecucion text
-                       check (etiqueta_ejecucion is null or char_length(etiqueta_ejecucion) <= 80),
-  notas              text,
-  imagen_url         text
-                       check (imagen_url is null or imagen_url ~* '^https?://'),
-  created_at         timestamptz not null default now()
+  id                  uuid primary key default gen_random_uuid(),
+  user_id             uuid not null default auth.uid()
+                        references auth.users (id) on delete cascade,
+  system_id           uuid not null references public.systems (id) on delete restrict,
+  asset_id            integer not null references public.assets (id) on delete restrict,
+  fecha_operativa     date not null,
+  resultado_r         numeric(12, 4) not null,
+  rr_planificado      numeric(8, 3) not null
+                        check (rr_planificado > 0),
+  etiqueta_ejecucion  text
+                        check (etiqueta_ejecucion is null or char_length(etiqueta_ejecucion) <= 80),
+  notas               text,
+  imagen_url          text
+                        check (imagen_url is null or imagen_url ~* '^https?://'),
+  es_demo             boolean not null default false,
+  created_at          timestamptz not null default now()
 );
 
-comment on table  public.trades is 'Diario de operaciones reales. Nace vacío: no se insertan datos de backtest ni demo.';
+comment on table  public.trades is 'Bitácora Maestra: operaciones reales (y demo aisladas con es_demo) registradas UNA vez por usuario, sistema y activo.';
 comment on column public.trades.resultado_r is 'Resultado en múltiplos de R: positivo = ganancia, negativo = pérdida, 0 = breakeven.';
-comment on column public.trades.imagen_url is 'URL de la captura. Se recomienda una URL firmada o pública del bucket privado trade-images.';
+comment on column public.trades.es_demo is 'true = operación de prueba de la cuenta demo. Las cuentas reales nunca leen filas demo.';
 
-create index if not exists portfolios_user_id_idx
-  on public.portfolios (user_id);
-
-create index if not exists portfolio_assets_asset_id_idx
-  on public.portfolio_assets (asset_id);
-
-create index if not exists trades_portfolio_fecha_idx
-  on public.trades (portfolio_id, fecha_operativa desc);
-
+create index if not exists trades_user_system_asset_fecha_idx
+  on public.trades (user_id, system_id, asset_id, fecha_operativa desc);
+create index if not exists trades_system_id_idx
+  on public.trades (system_id);
 create index if not exists trades_asset_id_idx
   on public.trades (asset_id);
-
-create index if not exists trades_user_id_idx
-  on public.trades (user_id);
+create index if not exists trades_fecha_idx
+  on public.trades (fecha_operativa desc);
 
 -- ----------------------------------------------------------------------------
---  2. ROW LEVEL SECURITY
+--  2. ROW LEVEL SECURITY + PERMISOS
 -- ----------------------------------------------------------------------------
 
 alter table public.portfolios      enable row level security;
 alter table public.assets          enable row level security;
-alter table public.portfolio_assets enable row level security;
+alter table public.systems         enable row level security;
+alter table public.system_assets   enable row level security;
+alter table public.portfolio_rules enable row level security;
 alter table public.trades          enable row level security;
 
--- 2.1 portfolios · cada usuario solo ve y gestiona sus propios portafolios.
+-- 2.1 portfolios · cada usuario solo ve y gestiona sus propias cuentas.
 drop policy if exists "portfolios_select_own" on public.portfolios;
 create policy "portfolios_select_own"
-  on public.portfolios for select
-  to authenticated
+  on public.portfolios for select to authenticated
   using ((select auth.uid()) = user_id);
 
 drop policy if exists "portfolios_insert_own" on public.portfolios;
 create policy "portfolios_insert_own"
-  on public.portfolios for insert
-  to authenticated
+  on public.portfolios for insert to authenticated
   with check ((select auth.uid()) = user_id);
 
 drop policy if exists "portfolios_update_own" on public.portfolios;
 create policy "portfolios_update_own"
-  on public.portfolios for update
-  to authenticated
+  on public.portfolios for update to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
 
 drop policy if exists "portfolios_delete_own" on public.portfolios;
 create policy "portfolios_delete_own"
-  on public.portfolios for delete
-  to authenticated
+  on public.portfolios for delete to authenticated
   using ((select auth.uid()) = user_id);
 
--- 2.2 assets · catálogo compartido. Los usuarios autenticados pueden leer,
---     crear y editar activos desde la app. No hay política DELETE para
---     authenticated: borrar un activo sigue siendo una operación administrativa
---     (SQL Editor o service_role), porque los trades usan ON DELETE RESTRICT.
+-- 2.2 assets · catálogo compartido: lectura, alta y edición autenticadas.
+--     Sin política DELETE: las bajas quedan para SQL Editor / service_role.
 drop policy if exists "assets_select_authenticated" on public.assets;
 create policy "assets_select_authenticated"
-  on public.assets for select
-  to authenticated
-  using (true);
+  on public.assets for select to authenticated using (true);
 
 drop policy if exists "assets_insert_authenticated" on public.assets;
 create policy "assets_insert_authenticated"
-  on public.assets for insert
-  to authenticated
-  with check (true);
+  on public.assets for insert to authenticated with check (true);
 
 drop policy if exists "assets_update_authenticated" on public.assets;
 create policy "assets_update_authenticated"
-  on public.assets for update
-  to authenticated
-  using (true)
-  with check (true);
+  on public.assets for update to authenticated using (true) with check (true);
 
--- 2.3 portfolio_assets · acceso heredado del portafolio padre.
-drop policy if exists "portfolio_assets_select_own" on public.portfolio_assets;
-create policy "portfolio_assets_select_own"
-  on public.portfolio_assets for select
-  to authenticated
+-- 2.3 systems · solo el propietario.
+drop policy if exists "systems_select_own" on public.systems;
+create policy "systems_select_own"
+  on public.systems for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "systems_insert_own" on public.systems;
+create policy "systems_insert_own"
+  on public.systems for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "systems_update_own" on public.systems;
+create policy "systems_update_own"
+  on public.systems for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "systems_delete_own" on public.systems;
+create policy "systems_delete_own"
+  on public.systems for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- 2.4 system_assets · acceso heredado del sistema padre.
+drop policy if exists "system_assets_select_own" on public.system_assets;
+create policy "system_assets_select_own"
+  on public.system_assets for select to authenticated
   using (
     exists (
-      select 1
-      from public.portfolios p
-      where p.id = portfolio_assets.portfolio_id
-        and p.user_id = (select auth.uid())
+      select 1 from public.systems s
+      where s.id = system_assets.system_id
+        and s.user_id = (select auth.uid())
     )
   );
 
-drop policy if exists "portfolio_assets_insert_own" on public.portfolio_assets;
-create policy "portfolio_assets_insert_own"
-  on public.portfolio_assets for insert
-  to authenticated
+drop policy if exists "system_assets_insert_own" on public.system_assets;
+create policy "system_assets_insert_own"
+  on public.system_assets for insert to authenticated
   with check (
     exists (
-      select 1
-      from public.portfolios p
-      where p.id = portfolio_assets.portfolio_id
-        and p.user_id = (select auth.uid())
+      select 1 from public.systems s
+      where s.id = system_assets.system_id
+        and s.user_id = (select auth.uid())
     )
   );
 
-drop policy if exists "portfolio_assets_update_own" on public.portfolio_assets;
-create policy "portfolio_assets_update_own"
-  on public.portfolio_assets for update
-  to authenticated
+drop policy if exists "system_assets_update_own" on public.system_assets;
+create policy "system_assets_update_own"
+  on public.system_assets for update to authenticated
   using (
     exists (
-      select 1
-      from public.portfolios p
-      where p.id = portfolio_assets.portfolio_id
-        and p.user_id = (select auth.uid())
+      select 1 from public.systems s
+      where s.id = system_assets.system_id
+        and s.user_id = (select auth.uid())
     )
   )
   with check (
     exists (
-      select 1
-      from public.portfolios p
-      where p.id = portfolio_assets.portfolio_id
-        and p.user_id = (select auth.uid())
+      select 1 from public.systems s
+      where s.id = system_assets.system_id
+        and s.user_id = (select auth.uid())
     )
   );
 
-drop policy if exists "portfolio_assets_delete_own" on public.portfolio_assets;
-create policy "portfolio_assets_delete_own"
-  on public.portfolio_assets for delete
-  to authenticated
+drop policy if exists "system_assets_delete_own" on public.system_assets;
+create policy "system_assets_delete_own"
+  on public.system_assets for delete to authenticated
   using (
     exists (
-      select 1
-      from public.portfolios p
-      where p.id = portfolio_assets.portfolio_id
-        and p.user_id = (select auth.uid())
+      select 1 from public.systems s
+      where s.id = system_assets.system_id
+        and s.user_id = (select auth.uid())
     )
   );
 
--- 2.4 trades · solo el propietario, y el portafolio debe ser también suyo.
+-- 2.5 portfolio_rules · la cuenta Y el sistema deben ser del usuario.
+drop policy if exists "portfolio_rules_select_own" on public.portfolio_rules;
+create policy "portfolio_rules_select_own"
+  on public.portfolio_rules for select to authenticated
+  using (
+    exists (
+      select 1 from public.portfolios p
+      where p.id = portfolio_rules.portfolio_id
+        and p.user_id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.systems s
+      where s.id = portfolio_rules.system_id
+        and s.user_id = (select auth.uid())
+    )
+  );
+
+drop policy if exists "portfolio_rules_insert_own" on public.portfolio_rules;
+create policy "portfolio_rules_insert_own"
+  on public.portfolio_rules for insert to authenticated
+  with check (
+    exists (
+      select 1 from public.portfolios p
+      where p.id = portfolio_rules.portfolio_id
+        and p.user_id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.systems s
+      where s.id = portfolio_rules.system_id
+        and s.user_id = (select auth.uid())
+    )
+  );
+
+drop policy if exists "portfolio_rules_update_own" on public.portfolio_rules;
+create policy "portfolio_rules_update_own"
+  on public.portfolio_rules for update to authenticated
+  using (
+    exists (
+      select 1 from public.portfolios p
+      where p.id = portfolio_rules.portfolio_id
+        and p.user_id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.systems s
+      where s.id = portfolio_rules.system_id
+        and s.user_id = (select auth.uid())
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.portfolios p
+      where p.id = portfolio_rules.portfolio_id
+        and p.user_id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.systems s
+      where s.id = portfolio_rules.system_id
+        and s.user_id = (select auth.uid())
+    )
+  );
+
+drop policy if exists "portfolio_rules_delete_own" on public.portfolio_rules;
+create policy "portfolio_rules_delete_own"
+  on public.portfolio_rules for delete to authenticated
+  using (
+    exists (
+      select 1 from public.portfolios p
+      where p.id = portfolio_rules.portfolio_id
+        and p.user_id = (select auth.uid())
+    )
+    and exists (
+      select 1 from public.systems s
+      where s.id = portfolio_rules.system_id
+        and s.user_id = (select auth.uid())
+    )
+  );
+
+-- 2.6 trades · solo el propietario y con un sistema que también le pertenece.
 drop policy if exists "trades_select_own" on public.trades;
 create policy "trades_select_own"
-  on public.trades for select
-  to authenticated
+  on public.trades for select to authenticated
   using ((select auth.uid()) = user_id);
 
 drop policy if exists "trades_insert_own" on public.trades;
 create policy "trades_insert_own"
-  on public.trades for insert
-  to authenticated
+  on public.trades for insert to authenticated
   with check (
     (select auth.uid()) = user_id
     and exists (
-      select 1
-      from public.portfolios p
-      where p.id = trades.portfolio_id
-        and p.user_id = (select auth.uid())
+      select 1 from public.systems s
+      where s.id = trades.system_id
+        and s.user_id = (select auth.uid())
     )
   );
 
 drop policy if exists "trades_update_own" on public.trades;
 create policy "trades_update_own"
-  on public.trades for update
-  to authenticated
+  on public.trades for update to authenticated
   using ((select auth.uid()) = user_id)
   with check (
     (select auth.uid()) = user_id
     and exists (
-      select 1
-      from public.portfolios p
-      where p.id = trades.portfolio_id
-        and p.user_id = (select auth.uid())
+      select 1 from public.systems s
+      where s.id = trades.system_id
+        and s.user_id = (select auth.uid())
     )
   );
 
 drop policy if exists "trades_delete_own" on public.trades;
 create policy "trades_delete_own"
-  on public.trades for delete
-  to authenticated
+  on public.trades for delete to authenticated
   using ((select auth.uid()) = user_id);
 
--- ----------------------------------------------------------------------------
---  3. DATOS INICIALES · catálogo base
--- ----------------------------------------------------------------------------
---  orden_intradia: 1 XAUUSD · 2 JP225 · 3 HK50 · 4 UK100.
---  UK100 cuenta para el mismo día (0); los otros tres para el día siguiente (1).
+-- Permisos de tabla (defensa en profundidad junto a RLS).
+revoke all on table public.portfolios, public.assets, public.systems,
+  public.system_assets, public.portfolio_rules, public.trades from anon;
 
-insert into public.assets (simbolo, rr_objetivo, desplazamiento_dia, orden_intradia)
-values
-  ('XAUUSD', 0.5, 1, 1),
-  ('JP225',  0.5, 1, 2),
-  ('HK50',   0.5, 1, 3),
-  ('UK100',  0.5, 0, 4)
+revoke all on table public.assets from authenticated;
+grant select, insert, update on table public.assets to authenticated;
+
+grant select, insert, update, delete on table
+  public.portfolios, public.systems, public.system_assets,
+  public.portfolio_rules, public.trades
+  to authenticated;
+
+grant usage, select on sequence public.assets_id_seq to authenticated;
+grant usage, select on sequence public.system_assets_id_seq to authenticated;
+grant usage, select on sequence public.portfolio_rules_id_seq to authenticated;
+
+grant all privileges on table
+  public.portfolios, public.assets, public.systems, public.system_assets,
+  public.portfolio_rules, public.trades
+  to service_role;
+grant all privileges on sequence
+  public.assets_id_seq, public.system_assets_id_seq, public.portfolio_rules_id_seq
+  to service_role;
+
+-- ----------------------------------------------------------------------------
+--  3. DATOS INICIALES · catálogo base y bootstrap por usuario
+-- ----------------------------------------------------------------------------
+--  Los 4 símbolos base son globales. Cada usuario recibe DOS sistemas:
+--    «Sistema 1:0.5»  → XAUUSD(1,1), JP225(1,2), HK50(1,3), UK100(0,4)
+--    «Sistema 1:0.75» → los mismos activos, con su propia configuración.
+--  El orden intradía es 1 XAUUSD · 2 JP225 · 3 HK50 · 4 UK100 y el
+--  desplazamiento es 1 (día siguiente) salvo UK100 que es 0 (mismo día).
+
+insert into public.assets (simbolo)
+values ('XAUUSD'), ('JP225'), ('HK50'), ('UK100')
 on conflict (simbolo) do nothing;
 
--- ----------------------------------------------------------------------------
---  4. ALTA DE USUARIOS · «Cuenta Principal» automática
--- ----------------------------------------------------------------------------
-
-create or replace function public.bootstrap_default_portfolio(p_user_id uuid)
+create or replace function public.bootstrap_default_workspace(p_user_id uuid)
 returns uuid
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
+  v_default record;
+  v_system_id uuid;
   v_portfolio_id uuid;
 begin
   if p_user_id is null then
     raise exception 'p_user_id no puede ser nulo';
   end if;
 
-  -- Solo crea el portafolio si de verdad es nuevo. Si ya existe, no vuelve a
-  -- vincular activos que el usuario hubiese quitado a propósito.
-  insert into public.portfolios (
-    user_id, nombre, capital_base, riesgo_por_operacion,
-    interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total
-  )
-  values (
-    p_user_id, 'Cuenta Principal', 1000, 0.01,
-    true, 'USD', null, null, 'estatico'
-  )
-  on conflict (user_id, nombre) do nothing
-  returning id into v_portfolio_id;
+  -- Crea cada sistema base si falta y, solo si acaba de nacer, le siembra
+  -- sus 4 activos. Si el usuario ya lo tenía, no se re-añade ni se sobrescribe
+  -- nada: así se respetan los activos que haya personalizado.
+  for v_default in
+    select *
+    from (
+      values
+        ('Sistema 1:0.5'::text, 0.5::numeric(8, 3)),
+        ('Sistema 1:0.75'::text, 0.75::numeric(8, 3))
+    ) as defaults(nombre, rr)
+  loop
+    v_system_id := null;
+
+    insert into public.systems (user_id, nombre, rr_objetivo, activo)
+    values (p_user_id, v_default.nombre, v_default.rr, true)
+    on conflict do nothing
+    returning id into v_system_id;
+
+    if v_system_id is not null then
+      insert into public.system_assets (
+        system_id, asset_id, desplazamiento_dia, orden_intradia
+      )
+      select v_system_id, a.id, seed.desplazamiento_dia, seed.orden_intradia
+      from (
+        values
+          ('XAUUSD', 1, 1),
+          ('JP225',  1, 2),
+          ('HK50',   1, 3),
+          ('UK100',  0, 4)
+      ) as seed(simbolo, desplazamiento_dia, orden_intradia)
+      join public.assets a on a.simbolo = seed.simbolo
+      on conflict (system_id, asset_id) do nothing;
+    end if;
+  end loop;
+
+  -- Solo crea la Cuenta Principal si el usuario aún no tiene ninguna cuenta.
+  -- Si ya existe, no toca sus reglas (podría haberlas personalizado).
+  select p.id into v_portfolio_id
+  from public.portfolios p
+  where p.user_id = p_user_id
+  order by p.created_at asc, p.id asc
+  limit 1;
 
   if v_portfolio_id is null then
-    return null;
-  end if;
+    insert into public.portfolios (
+      user_id, nombre, capital_base, riesgo_por_operacion,
+      interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct,
+      tipo_dd_total, es_demo
+    )
+    values (
+      p_user_id, 'Cuenta Principal', 1000, 0.01,
+      true, 'USD', null, null, 'estatico', false
+    )
+    on conflict (user_id, nombre) do nothing
+    returning id into v_portfolio_id;
 
-  insert into public.portfolio_assets (portfolio_id, asset_id, activo_en_simulacion)
-  select v_portfolio_id, a.id, true
-  from public.assets a
-  where a.simbolo in ('XAUUSD', 'JP225', 'HK50', 'UK100')
-  on conflict (portfolio_id, asset_id) do nothing;
+    if v_portfolio_id is not null then
+      -- La Cuenta Principal lee por defecto el Sistema 1:0.5 con sus 4 activos.
+      insert into public.portfolio_rules (
+        portfolio_id, system_id, asset_id, incluido_en_simulacion
+      )
+      select v_portfolio_id, s.id, a.id, true
+      from public.systems s
+      join public.system_assets sa on sa.system_id = s.id
+      join public.assets a on a.id = sa.asset_id
+      where s.user_id = p_user_id
+        and s.rr_objetivo = 0.5
+        and a.simbolo in ('XAUUSD', 'JP225', 'HK50', 'UK100')
+      on conflict (portfolio_id, system_id, asset_id) do nothing;
+    end if;
+  end if;
 
   return v_portfolio_id;
 end;
 $$;
 
-comment on function public.bootstrap_default_portfolio(uuid) is
-  'Crea la Cuenta Principal (1000 USD, riesgo 1 %) y la vincula a los 4 activos base. Uso interno.';
+comment on function public.bootstrap_default_workspace(uuid) is
+  'Crea (si faltan) los sistemas base con sus activos, la Cuenta Principal y sus reglas por defecto. No pisa configuraciones existentes. Uso interno.';
 
-revoke all on function public.bootstrap_default_portfolio(uuid) from public, anon, authenticated;
-grant execute on function public.bootstrap_default_portfolio(uuid) to service_role;
+revoke all on function public.bootstrap_default_workspace(uuid) from public, anon, authenticated;
+grant execute on function public.bootstrap_default_workspace(uuid) to service_role;
 
 create or replace function public.handle_new_user()
 returns trigger
@@ -353,7 +545,7 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform public.bootstrap_default_portfolio(new.id);
+  perform public.bootstrap_default_workspace(new.id);
   return new;
 end;
 $$;
@@ -366,60 +558,26 @@ create trigger on_auth_user_created
   for each row
   execute function public.handle_new_user();
 
--- Portafolio por defecto para los usuarios que ya existan antes de ejecutar
--- este script. Los usuarios nuevos lo reciben mediante el trigger anterior.
+-- Bootstrap para los usuarios que ya existían antes de ejecutar este esquema.
+-- La función solo crea lo que falta y no modifica reglas existentes.
 do $$
 declare
   v_user record;
 begin
   for v_user in select id from auth.users loop
-    if not exists (
-      select 1 from public.portfolios p where p.user_id = v_user.id
-    ) then
-      perform public.bootstrap_default_portfolio(v_user.id);
-    end if;
+    perform public.bootstrap_default_workspace(v_user.id);
   end loop;
 end;
 $$;
 
 -- ----------------------------------------------------------------------------
---  5. PERMISOS DE TABLA (defensa en profundidad junto a RLS)
+--  4. STORAGE · capturas de operaciones (bucket privado)
 -- ----------------------------------------------------------------------------
-
-revoke all on table public.portfolios, public.assets, public.portfolio_assets, public.trades from anon;
-
--- assets: lectura + alta + edición para usuarios autenticados (sin DELETE).
-revoke all on table public.assets from authenticated;
-grant select, insert, update on table public.assets to authenticated;
-
-grant select, insert, update, delete
-  on table public.portfolios, public.portfolio_assets, public.trades
-  to authenticated;
-
-revoke all on sequence public.assets_id_seq from anon;
-grant usage, select on sequence public.assets_id_seq to authenticated;
-grant usage, select on sequence public.portfolio_assets_id_seq to authenticated;
-
-grant all privileges
-  on table public.portfolios, public.assets, public.portfolio_assets, public.trades
-  to service_role;
-grant all privileges
-  on sequence public.assets_id_seq, public.portfolio_assets_id_seq
-  to service_role;
-
--- ----------------------------------------------------------------------------
---  6. STORAGE · capturas de operaciones (bucket privado)
--- ----------------------------------------------------------------------------
---  Convención de ruta:  {user_id}/{trade_id}/{archivo}
---  Solo el dueño de la primera carpeta puede leer, subir, cambiar o borrar.
---  Límite: 5 MB · JPEG, PNG o WebP. El bucket NO es público.
+--  Convención de ruta: {user_id}/{trade_id}/{archivo}. Límite 5 MB.
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
-  'trade-images',
-  'trade-images',
-  false,
-  5242880,
+  'trade-images', 'trade-images', false, 5242880,
   array['image/jpeg', 'image/png', 'image/webp']
 )
 on conflict (id) do update
@@ -429,8 +587,7 @@ on conflict (id) do update
 
 drop policy if exists "racha_trade_images_select_own" on storage.objects;
 create policy "racha_trade_images_select_own"
-  on storage.objects for select
-  to authenticated
+  on storage.objects for select to authenticated
   using (
     bucket_id = 'trade-images'
     and (storage.foldername(name))[1] = (select auth.uid())::text
@@ -438,8 +595,7 @@ create policy "racha_trade_images_select_own"
 
 drop policy if exists "racha_trade_images_insert_own" on storage.objects;
 create policy "racha_trade_images_insert_own"
-  on storage.objects for insert
-  to authenticated
+  on storage.objects for insert to authenticated
   with check (
     bucket_id = 'trade-images'
     and (storage.foldername(name))[1] = (select auth.uid())::text
@@ -447,8 +603,7 @@ create policy "racha_trade_images_insert_own"
 
 drop policy if exists "racha_trade_images_update_own" on storage.objects;
 create policy "racha_trade_images_update_own"
-  on storage.objects for update
-  to authenticated
+  on storage.objects for update to authenticated
   using (
     bucket_id = 'trade-images'
     and (storage.foldername(name))[1] = (select auth.uid())::text
@@ -460,8 +615,7 @@ create policy "racha_trade_images_update_own"
 
 drop policy if exists "racha_trade_images_delete_own" on storage.objects;
 create policy "racha_trade_images_delete_own"
-  on storage.objects for delete
-  to authenticated
+  on storage.objects for delete to authenticated
   using (
     bucket_id = 'trade-images'
     and (storage.foldername(name))[1] = (select auth.uid())::text
@@ -469,19 +623,25 @@ create policy "racha_trade_images_delete_own"
 
 commit;
 
--- Fuerza a PostgREST (la API REST de Supabase) a recargar la caché del esquema
--- para que las tablas nuevas estén disponibles de inmediato.
+-- Fuerza a PostgREST a recargar la caché del esquema.
 notify pgrst, 'reload schema';
 
 -- ============================================================================
---  VERIFICACIÓN RÁPIDA (opcional, ejecuta después del commit)
+--  VERIFICACIÓN RÁPIDA (opcional, después del commit)
 -- ============================================================================
---  select relname, relrowsecurity
---    from pg_class
---   where relname in ('portfolios', 'assets', 'portfolio_assets', 'trades');
+--  select s.nombre, s.rr_objetivo, count(sa.id) as activos
+--    from public.systems s
+--    left join public.system_assets sa on sa.system_id = s.id
+--   group by s.id, s.nombre, s.rr_objetivo
+--   order by s.user_id, s.rr_objetivo;
 --
---  select simbolo, rr_objetivo, desplazamiento_dia, orden_intradia
---    from public.assets order by orden_intradia;
+--  select p.nombre as cuenta, s.nombre as sistema, a.simbolo, r.incluido_en_simulacion
+--    from public.portfolio_rules r
+--    join public.portfolios p on p.id = r.portfolio_id
+--    join public.systems s on s.id = r.system_id
+--    join public.assets a on a.id = r.asset_id
+--   where p.nombre = 'Cuenta Principal'
+--   order by s.rr_objetivo, a.simbolo;
 --
---  select count(*) as operaciones from public.trades; -- debe ser 0
+--  select count(*) as operaciones_reales from public.trades where es_demo = false;
 -- ============================================================================

@@ -2,11 +2,13 @@ import { cache } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   Asset,
-  DrawdownType,
   Portfolio,
-  PortfolioAssetLink,
+  PortfolioRule,
+  System,
+  SystemAsset,
   Trade,
   TradeAsset,
+  TradeSystem,
 } from "@/types/trading";
 
 export type WorkspaceErrorKind =
@@ -29,36 +31,29 @@ export type QueryResult<T> = {
 type PostgrestErrorLike = {
   code?: string | null;
   message?: string | null;
-  details?: string | null;
-  hint?: string | null;
 };
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, created_at";
-
-const ASSET_COLUMNS = "id, simbolo, rr_objetivo, desplazamiento_dia, orden_intradia";
-
-const TRADE_WITH_ASSET_COLUMNS =
-  "id, portfolio_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, asset:assets(id, simbolo, orden_intradia)";
-
-/** Columnas mínimas que consume el motor estadístico (sin notas ni etiquetas). */
-const ANALYTICS_TRADE_COLUMNS =
-  "id, portfolio_id, asset_id, fecha_operativa, resultado_r, rr_planificado, created_at";
-
-export type AnalyticsTradeRecord = Pick<
-  Trade,
-  | "id"
-  | "portfolio_id"
-  | "asset_id"
-  | "fecha_operativa"
-  | "resultado_r"
-  | "rr_planificado"
-  | "created_at"
->;
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, created_at";
+const ASSET_COLUMNS = "id, simbolo";
+const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
+const SYSTEM_ASSET_COLUMNS =
+  "id, system_id, asset_id, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
+const RULE_COLUMNS =
+  "id, portfolio_id, system_id, asset_id, incluido_en_simulacion, created_at";
+const TRADE_COLUMNS =
+  "id, system_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo)";
 
 function toNumber(value: unknown, fallback = 0): number {
   const parsed = typeof value === "number" ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function relationRecord(value: unknown): Record<string, unknown> | null {
+  if (Array.isArray(value)) value = value[0];
+  return value !== null && typeof value === "object"
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 function mapDatabaseError(error: PostgrestErrorLike, context: string): WorkspaceError {
@@ -77,7 +72,7 @@ function mapDatabaseError(error: PostgrestErrorLike, context: string): Workspace
     return {
       kind: "schema_missing",
       message:
-        "Las tablas del diario aún no están disponibles. Ejecuta schema_supabase.sql en el SQL Editor de Supabase y recarga esta página.",
+        "Las tablas de la Bitácora Maestra aún no están disponibles. Ejecuta schema_supabase.sql (instalación nueva) o la migración de Bitácora Maestra en el SQL Editor de Supabase y recarga esta página.",
     };
   }
 
@@ -95,9 +90,7 @@ function mapDatabaseError(error: PostgrestErrorLike, context: string): Workspace
     };
   }
 
-  // El detalle queda en los logs del servidor, no en la interfaz.
   console.error(`[racha] Error de Supabase en ${context}: ${code || "sin código"} · ${message}`);
-
   return {
     kind: "unknown",
     message: "No pudimos cargar tu información en este momento. Inténtalo de nuevo en unos segundos.",
@@ -106,11 +99,9 @@ function mapDatabaseError(error: PostgrestErrorLike, context: string): Workspace
 
 function mapThrownError(context: string, error: unknown): WorkspaceError {
   console.error(`[racha] Error inesperado en ${context}:`, error);
-
   return {
     kind: "network",
-    message:
-      "No pudimos conectar con tu espacio de trabajo. Revisa la conexión e inténtalo de nuevo.",
+    message: "No pudimos conectar con tu espacio de trabajo. Revisa la conexión e inténtalo de nuevo.",
   };
 }
 
@@ -123,10 +114,6 @@ function notConfigured<T>(): QueryResult<T> {
         "Supabase aún no está conectado. Copia .env.example a .env.local, añade tus claves y reinicia la app.",
     },
   };
-}
-
-function normalizeDrawdownType(value: unknown): DrawdownType {
-  return value === "trailing" ? "trailing" : "estatico";
 }
 
 function normalizePortfolio(row: Portfolio): Portfolio {
@@ -142,169 +129,188 @@ function normalizePortfolio(row: Portfolio): Portfolio {
       row.max_total_dd_pct === null || row.max_total_dd_pct === undefined
         ? null
         : toNumber(row.max_total_dd_pct),
-    tipo_dd_total: normalizeDrawdownType(row.tipo_dd_total),
+    tipo_dd_total: row.tipo_dd_total === "trailing" ? "trailing" : "estatico",
+    es_demo: Boolean(row.es_demo),
   };
 }
 
-function normalizeAsset(row: Asset): Asset {
+function normalizeAsset(row: Record<string, unknown>): Asset {
+  return { id: toNumber(row.id), simbolo: String(row.simbolo ?? "") };
+}
+
+function normalizeSystem(row: Record<string, unknown>): System {
+  return {
+    id: String(row.id),
+    nombre: String(row.nombre ?? ""),
+    rr_objetivo: toNumber(row.rr_objetivo),
+    activo: row.activo !== false,
+    created_at: String(row.created_at ?? ""),
+  };
+}
+
+function normalizeSystemAsset(row: Record<string, unknown>): SystemAsset | null {
+  const assetRow = relationRecord(row.asset);
+  if (!assetRow) return null;
   return {
     id: toNumber(row.id),
-    simbolo: String(row.simbolo ?? ""),
-    rr_objetivo: toNumber(row.rr_objetivo),
+    system_id: String(row.system_id),
+    asset_id: toNumber(row.asset_id),
     desplazamiento_dia: toNumber(row.desplazamiento_dia) === 1 ? 1 : 0,
     orden_intradia: toNumber(row.orden_intradia),
+    asset: normalizeAsset(assetRow),
   };
 }
 
-/**
- * Cuentas del usuario autenticado (RLS filtra por auth.uid()).
- * `cache` deduplica la misma lectura entre layout y página en una petición.
- */
+function normalizeRule(row: PortfolioRule): PortfolioRule {
+  return {
+    ...row,
+    id: toNumber(row.id),
+    asset_id: toNumber(row.asset_id),
+    incluido_en_simulacion: Boolean(row.incluido_en_simulacion),
+  };
+}
+
+function normalizeTrade(row: Record<string, unknown>): Trade {
+  const assetRow = relationRecord(row.asset);
+  const systemRow = relationRecord(row.system);
+  const asset: TradeAsset | null = assetRow
+    ? {
+        id: toNumber(assetRow.id),
+        simbolo: String(assetRow.simbolo ?? ""),
+        orden_intradia: 0,
+      }
+    : null;
+  const system: TradeSystem | null = systemRow
+    ? {
+        id: String(systemRow.id),
+        nombre: String(systemRow.nombre ?? ""),
+        rr_objetivo: toNumber(systemRow.rr_objetivo),
+        activo: systemRow.activo !== false,
+      }
+    : null;
+  return {
+    id: String(row.id),
+    system_id: String(row.system_id),
+    asset_id: toNumber(row.asset_id),
+    fecha_operativa: String(row.fecha_operativa ?? ""),
+    resultado_r: toNumber(row.resultado_r),
+    rr_planificado: toNumber(row.rr_planificado),
+    etiqueta_ejecucion:
+      row.etiqueta_ejecucion === null || row.etiqueta_ejecucion === undefined
+        ? null
+        : String(row.etiqueta_ejecucion),
+    notas: row.notas === null || row.notas === undefined ? null : String(row.notas),
+    imagen_url: null,
+    es_demo: Boolean(row.es_demo),
+    created_at: String(row.created_at ?? ""),
+    asset,
+    system,
+  };
+}
+
+/** Cuentas del usuario autenticado (RLS filtra por auth.uid()). */
 export const getPortfolios = cache(async (): Promise<QueryResult<Portfolio[]>> => {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
-
     const { data, error } = await supabase
       .from("portfolios")
       .select(PORTFOLIO_COLUMNS)
       .order("created_at", { ascending: true })
       .returns<Portfolio[]>();
-
     if (error) return { data: null, error: mapDatabaseError(error, "portfolios") };
-
     return { data: (data ?? []).map(normalizePortfolio), error: null };
   } catch (error) {
     return { data: null, error: mapThrownError("portfolios", error) };
   }
 });
 
-/** Catálogo global y compartido de activos (lectura para authenticated; escritura vía RLS). */
+/** Catálogo global de símbolos. */
 export const getAssets = cache(async (): Promise<QueryResult<Asset[]>> => {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
-
     const { data, error } = await supabase
       .from("assets")
       .select(ASSET_COLUMNS)
-      .order("orden_intradia", { ascending: true })
       .order("simbolo", { ascending: true })
       .returns<Asset[]>();
-
     if (error) return { data: null, error: mapDatabaseError(error, "assets") };
-
     return { data: (data ?? []).map(normalizeAsset), error: null };
   } catch (error) {
     return { data: null, error: mapThrownError("assets", error) };
   }
 });
 
-/** Vínculos cuenta ↔ activo de todas las cuentas visibles para el usuario. */
-export const getPortfolioAssetLinks = cache(async (): Promise<
-  QueryResult<PortfolioAssetLink[]>
-> => {
+/** Sistemas operativos propios. */
+export const getSystems = cache(async (): Promise<QueryResult<System[]>> => {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
-
     const { data, error } = await supabase
-      .from("portfolio_assets")
-      .select(
-        `id, portfolio_id, asset_id, activo_en_simulacion, asset:assets(${ASSET_COLUMNS})`,
-      )
+      .from("systems")
+      .select(SYSTEM_COLUMNS)
+      .order("rr_objetivo", { ascending: true })
+      .returns<Record<string, unknown>[]>();
+    if (error) return { data: null, error: mapDatabaseError(error, "systems") };
+    return { data: (data ?? []).map(normalizeSystem), error: null };
+  } catch (error) {
+    return { data: null, error: mapThrownError("systems", error) };
+  }
+});
+
+/** Activos configurados dentro de cada sistema. */
+export const getSystemAssets = cache(async (): Promise<QueryResult<SystemAsset[]>> => {
+  try {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) return notConfigured();
+    const { data, error } = await supabase
+      .from("system_assets")
+      .select(SYSTEM_ASSET_COLUMNS)
       .order("id", { ascending: true })
-      .returns<PortfolioAssetLink[]>();
-
-    if (error) return { data: null, error: mapDatabaseError(error, "portfolio_assets") };
-
-    const links = (data ?? [])
-      .filter((link) => Boolean(link.asset))
-      .map((link) => ({
-        ...link,
-        id: toNumber(link.id),
-        asset_id: toNumber(link.asset_id),
-        asset: normalizeAsset(link.asset),
-      }));
-
-    return { data: links, error: null };
-  } catch (error) {
-    return { data: null, error: mapThrownError("portfolio_assets", error) };
-  }
-});
-
-/** Operaciones del diario para una cuenta, en orden cronológico ascendente. */
-export const getTradesForPortfolio = cache(async (
-  portfolioId: string,
-): Promise<QueryResult<Trade[]>> => {
-  try {
-    const supabase = await createSupabaseServerClient();
-    if (!supabase) return notConfigured();
-
-    const { data, error } = await supabase
-      .from("trades")
-      .select(TRADE_WITH_ASSET_COLUMNS)
-      .eq("portfolio_id", portfolioId)
-      .order("fecha_operativa", { ascending: true })
-      .order("created_at", { ascending: true })
-      .returns<Trade[]>();
-
-    if (error) return { data: null, error: mapDatabaseError(error, "trades") };
-
-    const trades = (data ?? []).map((trade) => {
-      const asset = trade.asset as TradeAsset | null;
-      return {
-        ...trade,
-        // La Fase 3 aún no usa capturas: no pedimos la columna para aligerar la respuesta.
-        imagen_url: null,
-        resultado_r: toNumber(trade.resultado_r),
-        rr_planificado: toNumber(trade.rr_planificado),
-        asset: asset
-          ? {
-              id: toNumber(asset.id),
-              simbolo: String(asset.simbolo ?? ""),
-              orden_intradia: toNumber(asset.orden_intradia),
-            }
-          : null,
-      };
-    });
-
-    return { data: trades, error: null };
-  } catch (error) {
-    return { data: null, error: mapThrownError("trades", error) };
-  }
-});
-
-/**
- * Lectura ligera para `/analitica`: el motor solo necesita estos siete campos.
- * Evita traer notas, etiquetas y la relación embebida de activos que esa
- * página no muestra.
- */
-export const getAnalyticsTradesForPortfolio = cache(async (
-  portfolioId: string,
-): Promise<QueryResult<AnalyticsTradeRecord[]>> => {
-  try {
-    const supabase = await createSupabaseServerClient();
-    if (!supabase) return notConfigured();
-
-    const { data, error } = await supabase
-      .from("trades")
-      .select(ANALYTICS_TRADE_COLUMNS)
-      .eq("portfolio_id", portfolioId)
-      .order("fecha_operativa", { ascending: true })
-      .order("created_at", { ascending: true })
-      .returns<AnalyticsTradeRecord[]>();
-
-    if (error) return { data: null, error: mapDatabaseError(error, "trades") };
-
+      .returns<Record<string, unknown>[]>();
+    if (error) return { data: null, error: mapDatabaseError(error, "system_assets") };
     return {
-      data: (data ?? []).map((trade) => ({
-        ...trade,
-        resultado_r: toNumber(trade.resultado_r),
-        rr_planificado: toNumber(trade.rr_planificado),
-      })),
+      data: (data ?? [])
+        .map(normalizeSystemAsset)
+        .filter((configured): configured is SystemAsset => configured !== null),
       error: null,
     };
+  } catch (error) {
+    return { data: null, error: mapThrownError("system_assets", error) };
+  }
+});
+
+/** Reglas (cuenta ↔ par sistema + activo) de las cuentas propias. */
+export const getPortfolioRules = cache(async (): Promise<QueryResult<PortfolioRule[]>> => {
+  try {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) return notConfigured();
+    const { data, error } = await supabase
+      .from("portfolio_rules")
+      .select(RULE_COLUMNS)
+      .order("id", { ascending: true })
+      .returns<PortfolioRule[]>();
+    if (error) return { data: null, error: mapDatabaseError(error, "portfolio_rules") };
+    return { data: (data ?? []).map(normalizeRule), error: null };
+  } catch (error) {
+    return { data: null, error: mapThrownError("portfolio_rules", error) };
+  }
+});
+
+/** Bitácora Maestra completa (operaciones reales y demo marcadas). */
+export const getMasterTrades = cache(async (): Promise<QueryResult<Trade[]>> => {
+  try {
+    const supabase = await createSupabaseServerClient();
+    if (!supabase) return notConfigured();
+    const { data, error } = await supabase
+      .from("trades")
+      .select(TRADE_COLUMNS)
+      .order("fecha_operativa", { ascending: true })
+      .order("created_at", { ascending: true })
+      .returns<Record<string, unknown>[]>();
+    if (error) return { data: null, error: mapDatabaseError(error, "trades") };
+    return { data: (data ?? []).map(normalizeTrade), error: null };
   } catch (error) {
     return { data: null, error: mapThrownError("trades", error) };
   }

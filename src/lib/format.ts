@@ -67,6 +67,17 @@ export function formatRR(rr: number): string {
   return `1:${formatted}`;
 }
 
+/** Valor numérico canónico de un R:R: 0.5 → «0.5», 1 → «1», 0.750 → «0.75». */
+export function formatRRValue(rr: number): string {
+  const safe = Number.isFinite(rr) ? Math.round(rr * 1000) / 1000 : 0;
+  return String(safe);
+}
+
+/** Nombre por defecto de un sistema: 0.75 → «Sistema 1:0.75». */
+export function systemNameForRR(rr: number): string {
+  return `Sistema 1:${formatRRValue(rr)}`;
+}
+
 /** Convierte una fecha YYYY-MM-DD en una fecha local (mediodía) sin saltos de zona. */
 export function parseDateOnly(value: string): Date {
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);

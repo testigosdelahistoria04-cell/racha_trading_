@@ -14,38 +14,30 @@ import { SimulationAssetChips } from "@/components/simulation/SimulationAssetChi
 import { QuickTradeButton } from "@/components/trades/QuickTradeControls";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { calculateTradingMetrics, toMetricTrades } from "@/lib/trading/metrics";
-import {
-  calculateTradingAnalytics,
-  simulationAssetsFromLinks,
-} from "@/lib/tradingAnalytics";
+import { calculateTradingAnalytics } from "@/lib/tradingAnalytics";
 
 export function DashboardView() {
-  const { links, trades, activePortfolio: selected } = useWorkspace();
+  const {
+    portfolioTrades,
+    assignedPortfolioTrades,
+    activePortfolioRules,
+    activeSimulationAssets,
+    systems,
+    systemAssets,
+    activePortfolio: selected,
+  } = useWorkspace();
 
-  const accountLinks = selected
-    ? links
-        .filter((link) => link.portfolio_id === selected.id)
-        .sort((a, b) => a.asset.orden_intradia - b.asset.orden_intradia)
-    : [];
-
-  const portfolioTrades = selected
-    ? trades.filter((trade) => trade.portfolio_id === selected.id)
-    : [];
-
-  const activeLinks = accountLinks.filter((link) => link.activo_en_simulacion);
-  const activeAssetIds = new Set(activeLinks.map((link) => link.asset_id));
-  const simulationAssets = simulationAssetsFromLinks(activeLinks);
-
-  // KPIs y curva del panel: solo operaciones de los activos que están DENTRO
-  // de la simulación. El historial de la tarjeta inferior muestra todo el diario.
-  const simulationTrades = portfolioTrades.filter((trade) => activeAssetIds.has(trade.asset_id));
-  const metrics = calculateTradingMetrics(toMetricTrades(simulationTrades));
+  // KPIs y curva del panel: solo las operaciones que hoy alimentan la cuenta,
+  // es decir, las que coinciden con sus pares (sistema + activo) activos.
+  const metrics = calculateTradingMetrics(toMetricTrades(portfolioTrades));
 
   const analytics = selected
     ? calculateTradingAnalytics({
-        trades: portfolioTrades,
+        // La entrada incluye los pares asignados aunque estén pausados para que
+        // el motor pueda informar cuántas operaciones quedan fuera.
+        trades: assignedPortfolioTrades,
         portfolio: selected,
-        assets: simulationAssets,
+        assets: activeSimulationAssets,
         now: new Date(),
       })
     : null;
@@ -114,7 +106,11 @@ export function DashboardView() {
           </div>
 
           <div className="grid gap-4 xl:grid-cols-2 xl:gap-5">
-            <AccountAssetsCard links={accountLinks} />
+            <AccountAssetsCard
+              rules={activePortfolioRules}
+              systems={systems}
+              systemAssets={systemAssets}
+            />
             <RecentTradesCard
               trades={portfolioTrades}
               historyHref={`/historial?cuenta=${encodeURIComponent(selected.id)}`}

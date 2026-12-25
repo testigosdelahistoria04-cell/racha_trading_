@@ -1017,14 +1017,14 @@ function EmptyAnalytics({ analytics }: { analytics: TradingAnalytics }) {
             </h2>
             <p className="mt-2 max-w-2xl text-[13px] leading-[1.75] text-mist">
               La salud de la cuenta ya está calculada arriba con tus reglas actuales. Cuando
-              registres operaciones reales en los activos activos, aquí verás el edge, la curva
+              registres operaciones reales en los pares activos, aquí verás el edge, la curva
               diaria, los desgloses por día/semana/mes, las rachas y el análisis de día siguiente.
             </p>
             {meta.excludedInactiveAssetTrades > 0 ? (
               <p className="mt-2 text-[11.5px] leading-relaxed text-gold/80">
                 Hay {meta.excludedInactiveAssetTrades}{" "}
                 {plural(meta.excludedInactiveAssetTrades, "operación excluida", "operaciones excluidas")}{" "}
-                porque su activo está fuera de la simulación. Actívalo en la cuenta para volver a
+                porque su par Activo + Sistema R:R está fuera de la simulación. Actívalo en la cuenta para volver a
                 incluirlo.
               </p>
             ) : null}
@@ -1036,7 +1036,7 @@ function EmptyAnalytics({ analytics }: { analytics: TradingAnalytics }) {
         </Link>
       </div>
       <p className="mt-5 border-t border-line pt-4 text-[10.5px] leading-relaxed text-dim">
-        {meta.includedTrades} operaciones incluidas · {meta.activeAssets.length} activos activos ·{" "}
+        {meta.includedTrades} operaciones incluidas · {meta.activeAssets.length} pares activos ·{" "}
         {meta.bogotaToday} en Bogotá
         {accountHealth.pendingFutureTrades > 0
           ? ` · ${accountHealth.pendingFutureTrades} con fecha operativa futura pendientes`
@@ -1065,7 +1065,7 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
         <span className="hidden text-faint sm:inline" aria-hidden="true">
           /
         </span>
-        <span>{meta.activeAssets.length} {plural(meta.activeAssets.length, "activo activo", "activos activos")} en simulación</span>
+        <span>{meta.activeAssets.length} {plural(meta.activeAssets.length, "par activo", "pares activos")} en simulación</span>
         <span className="hidden text-faint sm:inline" aria-hidden="true">
           /
         </span>
@@ -1075,7 +1075,7 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
         </span>
         {meta.excludedInactiveAssetTrades > 0 ? (
           <span className="text-gold/75">
-            · {meta.excludedInactiveAssetTrades} {plural(meta.excludedInactiveAssetTrades, "excluida", "excluidas")} por activo pausado
+            · {meta.excludedInactiveAssetTrades} {plural(meta.excludedInactiveAssetTrades, "excluida", "excluidas")} por par pausado
           </span>
         ) : null}
         {accountHealth.pendingFutureTrades > 0 ? (

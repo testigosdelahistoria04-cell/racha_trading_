@@ -14,24 +14,38 @@ import {
   DEMO_BASE_SYMBOLS,
   DEMO_PORTFOLIO_CONFIG,
   DEMO_PORTFOLIO_NAME,
+  DEMO_TRADE_COUNT,
   buildDemoTrades,
-  resolveDemoBaseAssets,
+  resolveDemoSystems,
+  type DemoTradeInsert,
 } from "@/lib/demo/demoPortfolio";
 import type { WorkspaceError } from "@/lib/data/workspace";
+import { systemNameForRR } from "@/lib/format";
 import {
   ACTIVE_PORTFOLIO_COOKIE,
   chooseActivePortfolio,
   readClientCookie,
   writeClientActivePortfolioCookie,
 } from "@/lib/portfolio/active";
+import {
+  buildSimulationAssetsForRules,
+  pairKey,
+  selectPortfolioTrades,
+  sortSystemAssets,
+  sortSystems,
+} from "@/lib/portfolio/selection";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import type { SimulationAsset } from "@/lib/tradingAnalytics";
 import type {
   Asset,
   DrawdownType,
   Portfolio,
-  PortfolioAssetLink,
+  PortfolioRule,
+  System,
+  SystemAsset,
   Trade,
   TradeAsset,
+  TradeSystem,
 } from "@/types/trading";
 
 /* ========================================================================== */
@@ -41,7 +55,7 @@ import type {
 export type WorkspaceStatus = "loading" | "ready" | "error" | "unauthenticated";
 
 export type TradeWriteInput = {
-  portfolio_id: string;
+  system_id: string;
   asset_id: number;
   fecha_operativa: string;
   resultado_r: number;
@@ -50,7 +64,7 @@ export type TradeWriteInput = {
   notas: string | null;
 };
 
-export type TradeUpdateInput = Omit<TradeWriteInput, "portfolio_id">;
+export type TradeUpdateInput = TradeWriteInput;
 
 export type PortfolioWriteInput = Pick<
   Portfolio,
@@ -64,19 +78,30 @@ export type PortfolioWriteInput = Pick<
   | "tipo_dd_total"
 >;
 
-export type AssetWriteInput = Pick<
-  Asset,
-  "simbolo" | "rr_objetivo" | "desplazamiento_dia" | "orden_intradia"
->;
+export type PortfolioRuleInput = { system_id: string; asset_id: number };
+
+export type SystemWriteInput = { rr_objetivo: number };
+
+export type SystemAssetWriteInput = {
+  desplazamiento_dia: number;
+  orden_intradia: number;
+};
+
+export type AssetWriteInput = { simbolo: string };
 
 export type MutationField = "nombre" | "simbolo";
 export type MutationFailure = { message: string; field?: MutationField };
 export type MutationResult = { error: MutationFailure | null };
+export type SystemMutationResult = MutationResult & { systemId?: string };
+export type AssetMutationResult = MutationResult & { assetId?: number };
 
 type WorkspaceData = {
   portfolios: Portfolio[];
   assets: Asset[];
-  links: PortfolioAssetLink[];
+  systems: System[];
+  systemAssets: SystemAsset[];
+  rules: PortfolioRule[];
+  /** Toda la Bitácora Maestra del usuario (operaciones reales y demo marcadas). */
   trades: Trade[];
 };
 
@@ -89,22 +114,44 @@ type WorkspaceState = WorkspaceData & {
 
 type WorkspaceContextValue = WorkspaceState & {
   activePortfolio: Portfolio | null;
+  /** Reglas de la cuenta activa, incluidas las pausadas, para los chips en vivo. */
+  activePortfolioRules: PortfolioRule[];
+  /** Pares activos de la cuenta activa listos para el motor estadístico. */
+  activeSimulationAssets: SimulationAsset[];
+  /** Operaciones que hoy alimentan la cuenta activa (pares incluidos y sistema activo). */
+  portfolioTrades: Trade[];
+  /** Operaciones de los pares asignados (incluye pausados) para que el motor informe exclusiones. */
+  assignedPortfolioTrades: Trade[];
   refreshWorkspace: () => Promise<void>;
   setActivePortfolio: (portfolioId: string) => void;
   createTrade: (input: TradeWriteInput) => Promise<MutationResult>;
   updateTrade: (tradeId: string, input: TradeUpdateInput) => Promise<MutationResult>;
   deleteTrade: (tradeId: string) => Promise<MutationResult>;
-  createPortfolio: (input: PortfolioWriteInput, assetIds: number[]) => Promise<MutationResult>;
-  createDemoPortfolio: () => Promise<MutationResult>;
+  createSystem: (input: SystemWriteInput) => Promise<SystemMutationResult>;
+  setSystemActive: (systemId: string, active: boolean) => Promise<MutationResult>;
+  createAsset: (input: AssetWriteInput) => Promise<AssetMutationResult>;
+  addSystemAsset: (
+    systemId: string,
+    assetId: number,
+    input: SystemAssetWriteInput,
+  ) => Promise<MutationResult>;
+  updateSystemAsset: (
+    systemAssetId: number,
+    input: SystemAssetWriteInput,
+  ) => Promise<MutationResult>;
+  removeSystemAsset: (systemAssetId: number) => Promise<MutationResult>;
+  setSimulation: (ruleId: number, active: boolean) => Promise<MutationResult>;
+  createPortfolio: (
+    input: PortfolioWriteInput,
+    pairs: PortfolioRuleInput[],
+  ) => Promise<MutationResult>;
   updatePortfolio: (
     portfolioId: string,
     input: PortfolioWriteInput,
-    assetIds: number[],
+    pairs: PortfolioRuleInput[],
   ) => Promise<MutationResult>;
   deletePortfolio: (portfolioId: string) => Promise<MutationResult>;
-  createAsset: (input: AssetWriteInput) => Promise<MutationResult>;
-  updateAsset: (assetId: number, input: AssetWriteInput) => Promise<MutationResult>;
-  setSimulation: (linkId: number, active: boolean) => Promise<MutationResult>;
+  createDemoPortfolio: () => Promise<MutationResult>;
 };
 
 /* ========================================================================== */
@@ -112,12 +159,16 @@ type WorkspaceContextValue = WorkspaceState & {
 /* ========================================================================== */
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, created_at";
-const ASSET_COLUMNS = "id, simbolo, rr_objetivo, desplazamiento_dia, orden_intradia";
-const LINK_COLUMNS = `id, portfolio_id, asset_id, activo_en_simulacion, asset:assets(${ASSET_COLUMNS})`;
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, created_at";
+const ASSET_COLUMNS = "id, simbolo";
+const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
+const SYSTEM_ASSET_COLUMNS =
+  "id, system_id, asset_id, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
+const RULE_COLUMNS =
+  "id, portfolio_id, system_id, asset_id, incluido_en_simulacion, created_at";
 // `imagen_url` no se usa en ninguna vista: no se pide al servidor.
 const TRADE_COLUMNS =
-  "id, portfolio_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, asset:assets(id, simbolo, orden_intradia)";
+  "id, system_id, asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo)";
 
 type SupabaseBrowser = NonNullable<ReturnType<typeof getSupabaseBrowserClient>>;
 type DbErrorLike = { code?: string | null; message?: string | null };
@@ -128,7 +179,9 @@ const INITIAL_STATE: WorkspaceState = {
   userEmail: "",
   portfolios: [],
   assets: [],
-  links: [],
+  systems: [],
+  systemAssets: [],
+  rules: [],
   trades: [],
   activePortfolioId: null,
 };
@@ -170,6 +223,7 @@ function normalizePortfolioRow(row: Record<string, unknown>): Portfolio {
         ? null
         : toNumber(row.max_total_dd_pct),
     tipo_dd_total: normalizeDrawdownType(row.tipo_dd_total),
+    es_demo: Boolean(row.es_demo),
     created_at: String(row.created_at ?? ""),
   };
 }
@@ -178,9 +232,40 @@ function normalizeAssetRow(row: Record<string, unknown>): Asset {
   return {
     id: toNumber(row.id),
     simbolo: String(row.simbolo ?? ""),
+  };
+}
+
+function normalizeSystemRow(row: Record<string, unknown>): System {
+  return {
+    id: String(row.id),
+    nombre: String(row.nombre ?? ""),
     rr_objetivo: toNumber(row.rr_objetivo),
+    activo: row.activo !== false,
+    created_at: String(row.created_at ?? ""),
+  };
+}
+
+function normalizeSystemAssetRow(row: Record<string, unknown>): SystemAsset | null {
+  const assetRow = relationRecord(row.asset);
+  if (!assetRow) return null;
+  return {
+    id: toNumber(row.id),
+    system_id: String(row.system_id),
+    asset_id: toNumber(row.asset_id),
     desplazamiento_dia: toNumber(row.desplazamiento_dia) === 1 ? 1 : 0,
     orden_intradia: toNumber(row.orden_intradia),
+    asset: normalizeAssetRow(assetRow),
+  };
+}
+
+function normalizeRuleRow(row: Record<string, unknown>): PortfolioRule {
+  return {
+    id: toNumber(row.id),
+    portfolio_id: String(row.portfolio_id),
+    system_id: String(row.system_id),
+    asset_id: toNumber(row.asset_id),
+    incluido_en_simulacion: Boolean(row.incluido_en_simulacion),
+    created_at: String(row.created_at ?? ""),
   };
 }
 
@@ -194,10 +279,21 @@ function normalizeTradeAsset(value: unknown): TradeAsset | null {
   };
 }
 
+function normalizeTradeSystem(value: unknown): TradeSystem | null {
+  const row = relationRecord(value);
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    nombre: String(row.nombre ?? ""),
+    rr_objetivo: toNumber(row.rr_objetivo),
+    activo: row.activo !== false,
+  };
+}
+
 function normalizeTradeRow(row: Record<string, unknown>): Trade {
   return {
     id: String(row.id),
-    portfolio_id: String(row.portfolio_id),
+    system_id: String(row.system_id),
     asset_id: toNumber(row.asset_id),
     fecha_operativa: String(row.fecha_operativa ?? ""),
     resultado_r: toNumber(row.resultado_r),
@@ -208,29 +304,16 @@ function normalizeTradeRow(row: Record<string, unknown>): Trade {
         : String(row.etiqueta_ejecucion),
     notas: row.notas === null || row.notas === undefined ? null : String(row.notas),
     imagen_url: row.imagen_url === null || row.imagen_url === undefined ? null : String(row.imagen_url),
+    es_demo: Boolean(row.es_demo),
     created_at: String(row.created_at ?? ""),
     asset: normalizeTradeAsset(row.asset),
-  };
-}
-
-function normalizeLinkRow(row: Record<string, unknown>): PortfolioAssetLink | null {
-  const assetRow = relationRecord(row.asset);
-  if (!assetRow) return null;
-  return {
-    id: toNumber(row.id),
-    portfolio_id: String(row.portfolio_id),
-    asset_id: toNumber(row.asset_id),
-    activo_en_simulacion: Boolean(row.activo_en_simulacion),
-    asset: normalizeAssetRow(assetRow),
+    system: normalizeTradeSystem(row.system),
   };
 }
 
 function sortAssets(assets: readonly Asset[]): Asset[] {
   return [...assets].sort(
-    (a, b) =>
-      a.orden_intradia - b.orden_intradia ||
-      a.simbolo.localeCompare(b.simbolo) ||
-      a.id - b.id,
+    (a, b) => a.simbolo.localeCompare(b.simbolo) || a.id - b.id,
   );
 }
 
@@ -246,6 +329,31 @@ function sortTrades(trades: readonly Trade[]): Trade[] {
       a.fecha_operativa.localeCompare(b.fecha_operativa) ||
       a.created_at.localeCompare(b.created_at) ||
       a.id.localeCompare(b.id),
+  );
+}
+
+/** El orden intradía pertenece al par (sistema + activo), no al símbolo global. */
+function applyConfiguredOrder(
+  trades: readonly Trade[],
+  systemAssets: readonly SystemAsset[],
+): Trade[] {
+  const orderByPair = new Map(
+    systemAssets.map((configured) => [
+      pairKey(configured.system_id, configured.asset_id),
+      configured.orden_intradia,
+    ]),
+  );
+  return trades.map((trade) =>
+    trade.asset
+      ? {
+          ...trade,
+          asset: {
+            ...trade.asset,
+            orden_intradia:
+              orderByPair.get(pairKey(trade.system_id, trade.asset_id)) ?? 0,
+          },
+        }
+      : trade,
   );
 }
 
@@ -282,7 +390,7 @@ function mapDatabaseError(error: DbErrorLike, context: string): WorkspaceError {
     return {
       kind: "schema_missing",
       message:
-        "Las tablas del diario aún no están disponibles. Ejecuta schema_supabase.sql en el SQL Editor de Supabase y recarga esta página.",
+        "Las tablas de la Bitácora Maestra aún no están disponibles. Ejecuta schema_supabase.sql en una instalación nueva o la migración de Bitácora Maestra en el SQL Editor de Supabase y recarga esta página.",
     };
   }
 
@@ -322,31 +430,33 @@ async function fetchWorkspaceSnapshot(supabase: SupabaseBrowser): Promise<FetchO
 
     const userEmail = sessionData.session.user.email ?? "Cuenta privada";
 
-    const [portfoliosRes, assetsRes, linksRes, tradesRes] = await Promise.all([
-      supabase
-        .from("portfolios")
-        .select(PORTFOLIO_COLUMNS)
-        .order("created_at", { ascending: true }),
-      supabase
-        .from("assets")
-        .select(ASSET_COLUMNS)
-        .order("orden_intradia", { ascending: true })
-        .order("simbolo", { ascending: true }),
-      supabase
-        .from("portfolio_assets")
-        .select(LINK_COLUMNS)
-        .order("id", { ascending: true }),
-      supabase
-        .from("trades")
-        .select(TRADE_COLUMNS)
-        .order("fecha_operativa", { ascending: true })
-        .order("created_at", { ascending: true }),
-    ]);
+    const [portfoliosRes, assetsRes, systemsRes, systemAssetsRes, rulesRes, tradesRes] =
+      await Promise.all([
+        supabase
+          .from("portfolios")
+          .select(PORTFOLIO_COLUMNS)
+          .order("created_at", { ascending: true }),
+        supabase.from("assets").select(ASSET_COLUMNS).order("simbolo", { ascending: true }),
+        supabase
+          .from("systems")
+          .select(SYSTEM_COLUMNS)
+          .order("rr_objetivo", { ascending: true })
+          .order("created_at", { ascending: true }),
+        supabase.from("system_assets").select(SYSTEM_ASSET_COLUMNS).order("id", { ascending: true }),
+        supabase.from("portfolio_rules").select(RULE_COLUMNS).order("id", { ascending: true }),
+        supabase
+          .from("trades")
+          .select(TRADE_COLUMNS)
+          .order("fecha_operativa", { ascending: true })
+          .order("created_at", { ascending: true }),
+      ]);
 
     const firstFailure = [
       ["portfolios", portfoliosRes.error],
       ["assets", assetsRes.error],
-      ["portfolio_assets", linksRes.error],
+      ["systems", systemsRes.error],
+      ["system_assets", systemAssetsRes.error],
+      ["portfolio_rules", rulesRes.error],
       ["trades", tradesRes.error],
     ].find(([, error]) => error) as [string, DbErrorLike] | undefined;
 
@@ -358,19 +468,36 @@ async function fetchWorkspaceSnapshot(supabase: SupabaseBrowser): Promise<FetchO
     }
 
     const portfolios = sortPortfolios(
-      ((portfoliosRes.data ?? []) as unknown as Record<string, unknown>[]).map(normalizePortfolioRow),
+      ((portfoliosRes.data ?? []) as unknown as Record<string, unknown>[]).map(
+        normalizePortfolioRow,
+      ),
     );
     const assets = sortAssets(
       ((assetsRes.data ?? []) as unknown as Record<string, unknown>[]).map(normalizeAssetRow),
     );
-    const links = ((linksRes.data ?? []) as unknown as Record<string, unknown>[])
-      .map(normalizeLinkRow)
-      .filter((link): link is PortfolioAssetLink => link !== null);
+    const systems = sortSystems(
+      ((systemsRes.data ?? []) as unknown as Record<string, unknown>[]).map(normalizeSystemRow),
+    );
+    const systemAssets = sortSystemAssets(
+      ((systemAssetsRes.data ?? []) as unknown as Record<string, unknown>[])
+        .map(normalizeSystemAssetRow)
+        .filter((configured): configured is SystemAsset => configured !== null),
+    );
+    const rules = ((rulesRes.data ?? []) as unknown as Record<string, unknown>[]).map(
+      normalizeRuleRow,
+    );
     const trades = sortTrades(
-      ((tradesRes.data ?? []) as unknown as Record<string, unknown>[]).map(normalizeTradeRow),
+      applyConfiguredOrder(
+        ((tradesRes.data ?? []) as unknown as Record<string, unknown>[]).map(normalizeTradeRow),
+        systemAssets,
+      ),
     );
 
-    return { kind: "ok", userEmail, data: { portfolios, assets, links, trades } };
+    return {
+      kind: "ok",
+      userEmail,
+      data: { portfolios, assets, systems, systemAssets, rules, trades },
+    };
   } catch (error) {
     return { kind: "error", error: mapThrownError("workspace", error) };
   }
@@ -399,10 +526,10 @@ function tradeFailure(error: DbErrorLike): MutationFailure {
     return { message: "Algún valor no cumple las reglas de la operación. Revisa el resultado y la fecha." };
   }
   if (code === "23503" || message.includes("foreign key")) {
-    return { message: "El activo o la cuenta ya no están disponibles. Cierra el formulario y recarga la página." };
+    return { message: "El sistema o el activo ya no están disponibles. Cierra el formulario y recarga la página." };
   }
   if (isPermissionError(error)) {
-    return { message: "No tienes permiso para guardar esta operación en la cuenta seleccionada." };
+    return { message: "No tienes permiso para guardar esta operación en tu Bitácora Maestra." };
   }
   if (code === "PGRST116") {
     return { message: "La operación ya no existe. Cierra el formulario y recarga la página." };
@@ -434,7 +561,7 @@ function portfolioFailure(error: DbErrorLike): MutationFailure {
     return { message: "No tienes permiso para modificar esta cuenta. Vuelve a iniciar sesión e inténtalo de nuevo." };
   }
   if (code === "23503" || message.includes("foreign key")) {
-    return { message: "Uno de los activos ya no existe. Recarga la página e inténtalo de nuevo." };
+    return { message: "Uno de los pares activo + sistema ya no existe. Recarga la página e inténtalo de nuevo." };
   }
   console.error("[racha] Error guardando cuenta:", code, error.message);
   return { message: "No pudimos guardar la cuenta. Revisa tu conexión e inténtalo de nuevo." };
@@ -446,6 +573,23 @@ function portfolioDeleteFailure(error: DbErrorLike): MutationFailure {
   return { message: "No pudimos eliminar la cuenta. Revisa tu conexión e inténtalo de nuevo." };
 }
 
+function systemFailure(error: DbErrorLike): MutationFailure {
+  const code = error.code ?? "";
+  const message = (error.message ?? "").toLowerCase();
+
+  if (code === "23505" || message.includes("duplicate key")) {
+    return { message: "Ya existe un sistema con ese R:R. Usa otro objetivo o edita el existente." };
+  }
+  if (code === "23514" || message.includes("check constraint")) {
+    return { message: "El R:R objetivo debe ser mayor que 0 (máximo 3 decimales)." };
+  }
+  if (isPermissionError(error)) {
+    return { message: "No tienes permiso para crear sistemas operativos. Vuelve a iniciar sesión." };
+  }
+  console.error("[racha] Error guardando sistema:", code, error.message);
+  return { message: "No pudimos guardar el sistema. Revisa tu conexión e inténtalo de nuevo." };
+}
+
 function assetFailure(error: DbErrorLike): MutationFailure {
   const code = error.code ?? "";
   const message = (error.message ?? "").toLowerCase();
@@ -454,20 +598,32 @@ function assetFailure(error: DbErrorLike): MutationFailure {
     return { field: "simbolo", message: "Ya existe un activo con ese símbolo. El símbolo es único en el catálogo." };
   }
   if (code === "23514" || message.includes("check constraint")) {
-    return {
-      message: "Algún valor no cumple las reglas del catálogo. Revisa el R:R, el desplazamiento y el orden intradía.",
-    };
+    return { message: "El símbolo debe estar en mayúsculas, sin espacios, entre 1 y 20 caracteres." };
   }
   if (isPermissionError(error)) {
-    return {
-      message:
-        "No tienes permiso para guardar activos. Ejecuta el parche SQL de permisos de assets en Supabase y vuelve a intentarlo.",
-    };
+    return { message: "No tienes permiso para crear activos. Revisa los permisos de la tabla assets." };
   }
-  if (code === "23502") return { message: "Faltan datos obligatorios para guardar el activo." };
-
   console.error("[racha] Error guardando activo:", code, error.message);
-  return { message: "No pudimos guardar el activo. Revisa tu conexión e inténtalo de nuevo en unos segundos." };
+  return { message: "No pudimos guardar el activo. Revisa tu conexión e inténtalo de nuevo." };
+}
+
+function systemAssetFailure(error: DbErrorLike): MutationFailure {
+  const code = error.code ?? "";
+  const message = (error.message ?? "").toLowerCase();
+  if (code === "23505" || message.includes("duplicate key")) {
+    return { message: "Ese activo ya pertenece a este sistema." };
+  }
+  if (code === "23514" || message.includes("check constraint")) {
+    return { message: "Revisa el orden intradía (entero) y el desplazamiento de jornada." };
+  }
+  if (code === "23503" || message.includes("foreign key")) {
+    return { message: "El activo o el sistema ya no existe. Recarga la página e inténtalo de nuevo." };
+  }
+  if (isPermissionError(error)) {
+    return { message: "No tienes permiso para modificar los activos de este sistema." };
+  }
+  console.error("[racha] Error guardando activo del sistema:", code, error.message);
+  return { message: "No pudimos guardar la configuración del activo. Revísala e inténtalo de nuevo." };
 }
 
 /* ========================================================================== */
@@ -557,7 +713,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             error: null,
             portfolios: [],
             assets: [],
-            links: [],
+            systems: [],
+            systemAssets: [],
+            rules: [],
             trades: [],
             activePortfolioId: null,
           }));
@@ -575,10 +733,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         // Si una mutación optimista ocurrió mientras llegaba esta respuesta, o
         // todavía hay escrituras en curso, la foto puede ser anterior a ellas.
         // La descartamos y esperamos a que terminen antes de volver a pedirla.
-        if (
-          revisionAtStart !== mutationRevision.current ||
-          pendingMutationsRef.current > 0
-        ) {
+        if (revisionAtStart !== mutationRevision.current || pendingMutationsRef.current > 0) {
           refreshAgainRef.current = true;
           while (pendingMutationsRef.current > 0) {
             await new Promise((resolve) => setTimeout(resolve, 25));
@@ -601,7 +756,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             userEmail: outcome.userEmail,
             portfolios: outcome.data.portfolios,
             assets: outcome.data.assets,
-            links: outcome.data.links,
+            systems: outcome.data.systems,
+            systemAssets: outcome.data.systemAssets,
+            rules: outcome.data.rules,
             trades: outcome.data.trades,
             activePortfolioId: active?.id ?? null,
           };
@@ -637,14 +794,33 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
       const id = crypto.randomUUID();
-      const asset = stateRef.current.assets.find((candidate) => candidate.id === input.asset_id) ?? null;
+      const current = stateRef.current;
+      const asset = current.assets.find((candidate) => candidate.id === input.asset_id) ?? null;
+      const system = current.systems.find((candidate) => candidate.id === input.system_id) ?? null;
+      const configured = current.systemAssets.find(
+        (candidate) =>
+          candidate.system_id === input.system_id && candidate.asset_id === input.asset_id,
+      );
       const optimistic: Trade = {
         id,
         ...input,
+        es_demo: false,
         imagen_url: null,
         created_at: new Date().toISOString(),
         asset: asset
-          ? { id: asset.id, simbolo: asset.simbolo, orden_intradia: asset.orden_intradia }
+          ? {
+              id: asset.id,
+              simbolo: asset.simbolo,
+              orden_intradia: configured?.orden_intradia ?? 0,
+            }
+          : null,
+        system: system
+          ? {
+              id: system.id,
+              nombre: system.nombre,
+              rr_objetivo: system.rr_objetivo,
+              activo: system.activo,
+            }
           : null,
       };
 
@@ -664,6 +840,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const { error } = await supabase.from("trades").insert({
           id,
           ...input,
+          es_demo: false,
         });
         if (error) {
           rollback();
@@ -687,17 +864,35 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const supabase = getSupabaseBrowserClient();
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
-      const original = stateRef.current.trades.find((trade) => trade.id === tradeId);
+      const current = stateRef.current;
+      const original = current.trades.find((trade) => trade.id === tradeId);
       if (!original) {
         return { error: { message: "La operación ya no existe. Cierra el formulario y recarga la página." } };
       }
 
-      const asset = stateRef.current.assets.find((candidate) => candidate.id === input.asset_id) ?? null;
+      const asset = current.assets.find((candidate) => candidate.id === input.asset_id) ?? null;
+      const system = current.systems.find((candidate) => candidate.id === input.system_id) ?? null;
+      const configured = current.systemAssets.find(
+        (candidate) =>
+          candidate.system_id === input.system_id && candidate.asset_id === input.asset_id,
+      );
       const optimistic: Trade = {
         ...original,
         ...input,
         asset: asset
-          ? { id: asset.id, simbolo: asset.simbolo, orden_intradia: asset.orden_intradia }
+          ? {
+              id: asset.id,
+              simbolo: asset.simbolo,
+              orden_intradia: configured?.orden_intradia ?? 0,
+            }
+          : null,
+        system: system
+          ? {
+              id: system.id,
+              nombre: system.nombre,
+              rr_objetivo: system.rr_objetivo,
+              activo: system.activo,
+            }
           : null,
       };
 
@@ -795,33 +990,146 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [refreshWorkspace],
   );
 
-  /* ------------------------------ Assets ------------------------------- */
+  /* ------------------------------ Systems ------------------------------- */
 
-  const replaceAssetEverywhere = useCallback((asset: Asset) => {
-    setState((current) => ({
-      ...current,
-      assets: sortAssets(current.assets.map((item) => (item.id === asset.id ? asset : item))),
-      links: current.links.map((link) =>
-        link.asset_id === asset.id ? { ...link, asset } : link,
-      ),
-      trades: current.trades.map((trade) =>
-        trade.asset_id === asset.id
-          ? {
-              ...trade,
-              asset: { id: asset.id, simbolo: asset.simbolo, orden_intradia: asset.orden_intradia },
-            }
-          : trade,
-      ),
-    }));
-  }, []);
-
-  const createAsset = useCallback(
-    async (input: AssetWriteInput): Promise<MutationResult> => {
+  const createSystem = useCallback(
+    async (input: SystemWriteInput): Promise<SystemMutationResult> => {
       const supabase = getSupabaseBrowserClient();
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
+      const rr = Math.round(Number(input.rr_objetivo) * 1000) / 1000;
+      if (!Number.isFinite(rr) || rr <= 0) {
+        return { error: { message: "El R:R objetivo debe ser mayor que 0." } };
+      }
+      if (stateRef.current.systems.some((system) => Math.abs(system.rr_objetivo - rr) < 1e-9)) {
+        return { error: { message: "Ya existe un sistema con ese R:R. Usa otro objetivo." } };
+      }
+
+      const id = crypto.randomUUID();
+      const optimistic: System = {
+        id,
+        nombre: systemNameForRR(rr),
+        rr_objetivo: rr,
+        activo: true,
+        created_at: new Date().toISOString(),
+      };
+
+      pendingMutationsRef.current += 1;
+      mutationRevision.current += 1;
+      setState((current) => ({ ...current, systems: sortSystems([...current.systems, optimistic]) }));
+
+      const rollback = () => {
+        mutationRevision.current += 1;
+        setState((current) => ({
+          ...current,
+          systems: current.systems.filter((system) => system.id !== id),
+        }));
+      };
+
+      try {
+        const { data, error } = await supabase
+          .from("systems")
+          .insert({ id, nombre: optimistic.nombre, rr_objetivo: rr, activo: true })
+          .select(SYSTEM_COLUMNS)
+          .single();
+        if (error || !data) {
+          rollback();
+          return { error: error ? systemFailure(error) : { message: "Supabase no devolvió el sistema guardado. Recarga la página." } };
+        }
+        const saved = normalizeSystemRow(data as Record<string, unknown>);
+        mutationRevision.current += 1;
+        setState((current) => ({
+          ...current,
+          systems: sortSystems(current.systems.map((system) => (system.id === id ? saved : system))),
+        }));
+        void refreshWorkspace();
+        return { error: null, systemId: id };
+      } catch (caught) {
+        console.error("[racha] Error inesperado creando sistema:", caught);
+        rollback();
+        return { error: { message: "No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo." } };
+      } finally {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+      }
+    },
+    [refreshWorkspace],
+  );
+
+  const setSystemActive = useCallback(
+    async (systemId: string, active: boolean): Promise<MutationResult> => {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) return { error: { message: notConfiguredError().message } };
+
+      const original = stateRef.current.systems.find((system) => system.id === systemId);
+      if (!original) return { error: { message: "El sistema ya no existe. Recarga la página." } };
+
+      pendingMutationsRef.current += 1;
+      mutationRevision.current += 1;
+      setState((current) => ({
+        ...current,
+        systems: current.systems.map((system) =>
+          system.id === systemId ? { ...system, activo: active } : system,
+        ),
+        trades: current.trades.map((trade) =>
+          trade.system_id === systemId && trade.system
+            ? { ...trade, system: { ...trade.system, activo: active } }
+            : trade,
+        ),
+      }));
+
+      const rollback = () => {
+        mutationRevision.current += 1;
+        setState((current) => ({
+          ...current,
+          systems: current.systems.map((system) =>
+            system.id === systemId ? { ...system, activo: original.activo } : system,
+          ),
+          trades: current.trades.map((trade) =>
+            trade.system_id === systemId && trade.system
+              ? { ...trade, system: { ...trade.system, activo: original.activo } }
+              : trade,
+          ),
+        }));
+      };
+
+      try {
+        const { data, error } = await supabase
+          .from("systems")
+          .update({ activo: active })
+          .eq("id", systemId)
+          .select("id");
+        if (error || !data || data.length === 0) {
+          rollback();
+          return { error: error ? systemFailure(error) : { message: "El sistema ya no existe. Recarga la página." } };
+        }
+        void refreshWorkspace();
+        return { error: null };
+      } catch (caught) {
+        console.error("[racha] Error inesperado actualizando sistema:", caught);
+        rollback();
+        return { error: { message: "No pudimos conectar con Supabase. El sistema no cambió de estado." } };
+      } finally {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+      }
+    },
+    [refreshWorkspace],
+  );
+
+  /* ------------------------------- Assets ------------------------------- */
+
+  const createAsset = useCallback(
+    async (input: AssetWriteInput): Promise<AssetMutationResult> => {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) return { error: { message: notConfiguredError().message } };
+
+      const simbolo = input.simbolo.trim().toUpperCase();
+      if (!simbolo) return { error: { field: "simbolo", message: "Escribe el símbolo del activo." } };
+      if (stateRef.current.assets.some((asset) => asset.simbolo === simbolo)) {
+        return { error: { field: "simbolo", message: "Ya existe un activo con ese símbolo." } };
+      }
+
       const tempId = nextTempLinkId();
-      const optimistic: Asset = { id: tempId, ...input };
+      const optimistic: Asset = { id: tempId, simbolo };
 
       pendingMutationsRef.current += 1;
       mutationRevision.current += 1;
@@ -838,12 +1146,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         const { data, error } = await supabase
           .from("assets")
-          .insert(input)
+          .insert({ simbolo })
           .select(ASSET_COLUMNS)
           .single();
         if (error || !data) {
           rollback();
-          return { error: error ? assetFailure(error) : { message: "Supabase no devolvió el activo guardado. Recarga la página para ver el resultado." } };
+          return {
+            error: error
+              ? assetFailure(error)
+              : { message: "Supabase no devolvió el activo guardado. Recarga la página para ver el resultado." },
+          };
         }
 
         const saved = normalizeAssetRow(data as Record<string, unknown>);
@@ -855,7 +1167,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           ),
         }));
         void refreshWorkspace();
-        return { error: null };
+        return { error: null, assetId: saved.id };
       } catch (caught) {
         console.error("[racha] Error inesperado guardando activo:", caught);
         rollback();
@@ -867,64 +1179,216 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [nextTempLinkId, refreshWorkspace],
   );
 
-  const updateAsset = useCallback(
-    async (assetId: number, input: AssetWriteInput): Promise<MutationResult> => {
+  const addSystemAsset = useCallback(
+    async (
+      systemId: string,
+      assetId: number,
+      input: SystemAssetWriteInput,
+    ): Promise<MutationResult> => {
       const supabase = getSupabaseBrowserClient();
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
-      const original = stateRef.current.assets.find((asset) => asset.id === assetId);
-      if (!original) return { error: { message: "El activo ya no existe. Recarga la página." } };
-
-      const optimistic = { ...original, ...input };
-      pendingMutationsRef.current += 1;
-      mutationRevision.current += 1;
-      replaceAssetEverywhere(optimistic);
-
-      try {
+      const current = stateRef.current;
+      let asset = current.assets.find((candidate) => candidate.id === assetId);
+      if (!asset) {
+        // Un símbolo recién creado puede no estar aún en el snapshot de React
+        // (createAsset + addSystemAsset se encadenan). Lo leemos de Supabase
+        // antes de construir la fila optimista del sistema.
         const { data, error } = await supabase
           .from("assets")
-          .update(input)
-          .eq("id", assetId)
           .select(ASSET_COLUMNS)
+          .eq("id", assetId)
           .single();
         if (error || !data) {
-          mutationRevision.current += 1;
-          replaceAssetEverywhere(original);
-          return { error: error ? assetFailure(error) : { message: "Supabase no devolvió el activo guardado. Recarga la página para ver el resultado." } };
+          return { error: { message: "El activo ya no existe en el catálogo." } };
         }
-        const saved = normalizeAssetRow(data as Record<string, unknown>);
-        mutationRevision.current += 1;
-        replaceAssetEverywhere(saved);
-        void refreshWorkspace();
-        return { error: null };
-      } catch (caught) {
-        console.error("[racha] Error inesperado actualizando activo:", caught);
-        mutationRevision.current += 1;
-        replaceAssetEverywhere(original);
-        return { error: { message: "No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo." } };
-      } finally {
-        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+        asset = normalizeAssetRow(data as Record<string, unknown>);
+        setState((state) => ({
+          ...state,
+          assets: state.assets.some((candidate) => candidate.id === assetId)
+            ? state.assets
+            : sortAssets([...state.assets, asset as Asset]),
+        }));
       }
-    },
-    [refreshWorkspace, replaceAssetEverywhere],
-  );
+      if (
+        current.systemAssets.some(
+          (configured) => configured.system_id === systemId && configured.asset_id === assetId,
+        )
+      ) {
+        return { error: { message: "Ese activo ya pertenece a este sistema." } };
+      }
 
-  /* --------------------------- Portfolio links -------------------------- */
-
-  const setSimulation = useCallback(
-    async (linkId: number, active: boolean): Promise<MutationResult> => {
-      const supabase = getSupabaseBrowserClient();
-      if (!supabase) return { error: { message: notConfiguredError().message } };
-
-      const original = stateRef.current.links.find((link) => link.id === linkId);
-      if (!original) return { error: { message: "El vínculo con este activo ya no existe. Recarga la página." } };
+      const tempId = nextTempLinkId();
+      const optimistic: SystemAsset = {
+        id: tempId,
+        system_id: systemId,
+        asset_id: assetId,
+        desplazamiento_dia: input.desplazamiento_dia === 1 ? 1 : 0,
+        orden_intradia: input.orden_intradia,
+        asset,
+      };
 
       pendingMutationsRef.current += 1;
       mutationRevision.current += 1;
       setState((current) => ({
         ...current,
-        links: current.links.map((link) =>
-          link.id === linkId ? { ...link, activo_en_simulacion: active } : link,
+        systemAssets: sortSystemAssets([...current.systemAssets, optimistic]),
+      }));
+
+      const rollback = () => {
+        mutationRevision.current += 1;
+        setState((current) => ({
+          ...current,
+          systemAssets: current.systemAssets.filter((configured) => configured.id !== tempId),
+        }));
+      };
+
+      try {
+        const { data, error } = await supabase
+          .from("system_assets")
+          .insert({
+            system_id: systemId,
+            asset_id: assetId,
+            desplazamiento_dia: optimistic.desplazamiento_dia,
+            orden_intradia: input.orden_intradia,
+          })
+          .select("id, system_id, asset_id, desplazamiento_dia, orden_intradia")
+          .single();
+        if (error || !data) {
+          rollback();
+          return {
+            error: error
+              ? systemAssetFailure(error)
+              : { message: "Supabase no devolvió el activo configurado. Recarga la página." },
+          };
+        }
+        const row = data as Record<string, unknown>;
+        const saved: SystemAsset = {
+          id: toNumber(row.id),
+          system_id: String(row.system_id),
+          asset_id: toNumber(row.asset_id),
+          desplazamiento_dia: toNumber(row.desplazamiento_dia) === 1 ? 1 : 0,
+          orden_intradia: toNumber(row.orden_intradia),
+          asset,
+        };
+        mutationRevision.current += 1;
+        setState((current) => ({
+          ...current,
+          systemAssets: sortSystemAssets(
+            current.systemAssets.map((configured) => (configured.id === tempId ? saved : configured)),
+          ),
+        }));
+        void refreshWorkspace();
+        return { error: null };
+      } catch (caught) {
+        console.error("[racha] Error inesperado añadiendo activo al sistema:", caught);
+        rollback();
+        return { error: { message: "No pudimos conectar con Supabase. Revisa tu conexión e inténtalo de nuevo." } };
+      } finally {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+      }
+    },
+    [nextTempLinkId, refreshWorkspace],
+  );
+
+  const replaceSystemAssetEverywhere = useCallback((updated: SystemAsset) => {
+    setState((current) => ({
+      ...current,
+      systemAssets: sortSystemAssets(
+        current.systemAssets.map((configured) =>
+          configured.id === updated.id ? updated : configured,
+        ),
+      ),
+      trades: current.trades.map((trade) =>
+        trade.asset &&
+        trade.system_id === updated.system_id &&
+        trade.asset_id === updated.asset_id
+          ? { ...trade, asset: { ...trade.asset, orden_intradia: updated.orden_intradia } }
+          : trade,
+      ),
+    }));
+  }, []);
+
+  const updateSystemAsset = useCallback(
+    async (
+      systemAssetId: number,
+      input: SystemAssetWriteInput,
+    ): Promise<MutationResult> => {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) return { error: { message: notConfiguredError().message } };
+
+      const original = stateRef.current.systemAssets.find(
+        (configured) => configured.id === systemAssetId,
+      );
+      if (!original) return { error: { message: "La configuración del activo ya no existe. Recarga la página." } };
+
+      const optimistic: SystemAsset = {
+        ...original,
+        desplazamiento_dia: input.desplazamiento_dia === 1 ? 1 : 0,
+        orden_intradia: input.orden_intradia,
+      };
+
+      pendingMutationsRef.current += 1;
+      mutationRevision.current += 1;
+      replaceSystemAssetEverywhere(optimistic);
+
+      const rollback = () => {
+        mutationRevision.current += 1;
+        replaceSystemAssetEverywhere(original);
+      };
+
+      try {
+        const { data, error } = await supabase
+          .from("system_assets")
+          .update({
+            desplazamiento_dia: optimistic.desplazamiento_dia,
+            orden_intradia: optimistic.orden_intradia,
+          })
+          .eq("id", systemAssetId)
+          .select("id");
+        if (error || !data || data.length === 0) {
+          rollback();
+          return {
+            error: error
+              ? systemAssetFailure(error)
+              : { message: "La configuración del activo ya no existe. Recarga la página." },
+          };
+        }
+        void refreshWorkspace();
+        return { error: null };
+      } catch (caught) {
+        console.error("[racha] Error inesperado actualizando activo del sistema:", caught);
+        rollback();
+        return { error: { message: "No pudimos conectar con Supabase. La configuración no cambió." } };
+      } finally {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+      }
+    },
+    [refreshWorkspace, replaceSystemAssetEverywhere],
+  );
+
+  const removeSystemAsset = useCallback(
+    async (systemAssetId: number): Promise<MutationResult> => {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) return { error: { message: notConfiguredError().message } };
+
+      const current = stateRef.current;
+      const original = current.systemAssets.find((configured) => configured.id === systemAssetId);
+      if (!original) return { error: { message: "El activo del sistema ya no existe. Recarga la página." } };
+
+      const originalRules = current.rules.filter(
+        (rule) =>
+          rule.system_id === original.system_id && rule.asset_id === original.asset_id,
+      );
+
+      pendingMutationsRef.current += 1;
+      mutationRevision.current += 1;
+      setState((current) => ({
+        ...current,
+        systemAssets: current.systemAssets.filter((configured) => configured.id !== systemAssetId),
+        rules: current.rules.filter(
+          (rule) =>
+            !(rule.system_id === original.system_id && rule.asset_id === original.asset_id),
         ),
       }));
 
@@ -932,17 +1396,74 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         mutationRevision.current += 1;
         setState((current) => ({
           ...current,
-          links: current.links.map((link) =>
-            link.id === linkId ? { ...link, activo_en_simulacion: original.activo_en_simulacion } : link,
+          systemAssets: sortSystemAssets([...current.systemAssets, original]),
+          rules: [...current.rules.filter((rule) => !originalRules.some((item) => item.id === rule.id)), ...originalRules],
+        }));
+      };
+
+      try {
+        const { data, error } = await supabase
+          .from("system_assets")
+          .delete()
+          .eq("id", systemAssetId)
+          .select("id");
+        if (error || !data || data.length === 0) {
+          rollback();
+          return {
+            error: error
+              ? { message: "No se pudo quitar el activo del sistema. Revisa tu sesión e inténtalo de nuevo." }
+              : { message: "El activo del sistema ya no existe. Recarga la página." },
+          };
+        }
+        void refreshWorkspace();
+        return { error: null };
+      } catch (caught) {
+        console.error("[racha] Error inesperado quitando activo del sistema:", caught);
+        rollback();
+        return { error: { message: "No pudimos conectar con Supabase. El activo sigue en el sistema." } };
+      } finally {
+        pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
+      }
+    },
+    [refreshWorkspace],
+  );
+
+  /* ------------------------------- Rules -------------------------------- */
+
+  const setSimulation = useCallback(
+    async (ruleId: number, active: boolean): Promise<MutationResult> => {
+      const supabase = getSupabaseBrowserClient();
+      if (!supabase) return { error: { message: notConfiguredError().message } };
+
+      const original = stateRef.current.rules.find((rule) => rule.id === ruleId);
+      if (!original) return { error: { message: "La regla de esta cuenta ya no existe. Recarga la página." } };
+
+      pendingMutationsRef.current += 1;
+      mutationRevision.current += 1;
+      setState((current) => ({
+        ...current,
+        rules: current.rules.map((rule) =>
+          rule.id === ruleId ? { ...rule, incluido_en_simulacion: active } : rule,
+        ),
+      }));
+
+      const rollback = () => {
+        mutationRevision.current += 1;
+        setState((current) => ({
+          ...current,
+          rules: current.rules.map((rule) =>
+            rule.id === ruleId
+              ? { ...rule, incluido_en_simulacion: original.incluido_en_simulacion }
+              : rule,
           ),
         }));
       };
 
       try {
         const { data, error } = await supabase
-          .from("portfolio_assets")
-          .update({ activo_en_simulacion: active })
-          .eq("id", linkId)
+          .from("portfolio_rules")
+          .update({ incluido_en_simulacion: active })
+          .eq("id", ruleId)
           .eq("portfolio_id", original.portfolio_id)
           .select("id");
         if (error || !data || data.length === 0) {
@@ -951,7 +1472,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             error: {
               message: error
                 ? "No se pudo guardar el cambio de simulación. Revisa tu sesión e inténtalo de nuevo."
-                : "El vínculo con este activo ya no existe. Recarga la página.",
+                : "La regla de esta cuenta ya no existe. Recarga la página.",
             },
           };
         }
@@ -960,7 +1481,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } catch (caught) {
         console.error("[racha] Error inesperado actualizando simulación:", caught);
         rollback();
-        return { error: { message: "No pudimos conectar con Supabase. El activo no cambió de estado." } };
+        return { error: { message: "No pudimos conectar con Supabase. El par no cambió de estado." } };
       } finally {
         pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
       }
@@ -970,34 +1491,61 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   /* ----------------------------- Portfolios ----------------------------- */
 
+  const validPairs = useCallback((pairs: readonly PortfolioRuleInput[]): PortfolioRuleInput[] => {
+    const current = stateRef.current;
+    const seen = new Set<string>();
+    const result: PortfolioRuleInput[] = [];
+    for (const pair of pairs) {
+      const key = pairKey(pair.system_id, pair.asset_id);
+      if (seen.has(key)) continue;
+      const exists = current.systemAssets.some(
+        (configured) =>
+          configured.system_id === pair.system_id && configured.asset_id === pair.asset_id,
+      );
+      if (!exists) continue;
+      seen.add(key);
+      result.push({ system_id: pair.system_id, asset_id: pair.asset_id });
+    }
+    return result;
+  }, []);
+
+  const makeOptimisticRule = useCallback(
+    (portfolioId: string, pair: PortfolioRuleInput): PortfolioRule => ({
+      id: nextTempLinkId(),
+      portfolio_id: portfolioId,
+      system_id: pair.system_id,
+      asset_id: pair.asset_id,
+      incluido_en_simulacion: true,
+      created_at: new Date().toISOString(),
+    }),
+    [nextTempLinkId],
+  );
+
   const createPortfolio = useCallback(
-    async (input: PortfolioWriteInput, assetIds: number[]): Promise<MutationResult> => {
+    async (
+      input: PortfolioWriteInput,
+      pairs: PortfolioRuleInput[],
+    ): Promise<MutationResult> => {
       const supabase = getSupabaseBrowserClient();
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
       const id = crypto.randomUUID();
       const previousActive = stateRef.current.activePortfolioId;
-      const wantedIds = [...new Set(assetIds)];
+      const wantedPairs = validPairs(pairs);
       const optimisticPortfolio: Portfolio = {
         id,
         ...input,
+        es_demo: false,
         created_at: new Date().toISOString(),
       };
-      const optimisticLinks: PortfolioAssetLink[] = wantedIds
-        .map((assetId) => {
-          const asset = stateRef.current.assets.find((candidate) => candidate.id === assetId);
-          return asset
-            ? { id: nextTempLinkId(), portfolio_id: id, asset_id: asset.id, activo_en_simulacion: true, asset }
-            : null;
-        })
-        .filter((link): link is PortfolioAssetLink => link !== null);
+      const optimisticRules = wantedPairs.map((pair) => makeOptimisticRule(id, pair));
 
       pendingMutationsRef.current += 1;
       mutationRevision.current += 1;
       setState((current) => ({
         ...current,
         portfolios: sortPortfolios([...current.portfolios, optimisticPortfolio]),
-        links: [...current.links, ...optimisticLinks],
+        rules: [...current.rules, ...optimisticRules],
       }));
       applyActivePortfolio(id);
 
@@ -1006,7 +1554,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setState((current) => ({
           ...current,
           portfolios: current.portfolios.filter((portfolio) => portfolio.id !== id),
-          links: current.links.filter((link) => link.portfolio_id !== id),
+          rules: current.rules.filter((rule) => rule.portfolio_id !== id),
         }));
         applyActivePortfolio(previousActive);
       };
@@ -1014,35 +1562,37 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         const { data: created, error: createError } = await supabase
           .from("portfolios")
-          .insert({ id, ...input })
+          .insert({ id, ...input, es_demo: false })
           .select(PORTFOLIO_COLUMNS)
           .single();
 
         if (createError || !created) {
           rollback();
-          return { error: createError ? portfolioFailure(createError) : { message: "Supabase no devolvió la cuenta creada. Recarga la página para ver el resultado." } };
+          return {
+            error: createError
+              ? portfolioFailure(createError)
+              : { message: "Supabase no devolvió la cuenta creada. Recarga la página para ver el resultado." },
+          };
         }
 
-        if (wantedIds.length > 0) {
-          const { error: linkError } = await supabase.from("portfolio_assets").insert(
-            wantedIds.map((assetId) => ({
+        if (wantedPairs.length > 0) {
+          const { error: ruleError } = await supabase.from("portfolio_rules").insert(
+            wantedPairs.map((pair) => ({
               portfolio_id: id,
-              asset_id: assetId,
-              activo_en_simulacion: true,
+              system_id: pair.system_id,
+              asset_id: pair.asset_id,
+              incluido_en_simulacion: true,
             })),
           );
-          if (linkError) {
-            const { error: rollbackError } = await supabase
-              .from("portfolios")
-              .delete()
-              .eq("id", id);
+          if (ruleError) {
+            const { error: rollbackError } = await supabase.from("portfolios").delete().eq("id", id);
             rollback();
             if (rollbackError) void refreshWorkspace();
             return {
               error: {
                 message: !rollbackError
-                  ? "No se pudieron vincular los activos, así que la cuenta no se creó. Inténtalo de nuevo."
-                  : "La cuenta se creó, pero no se pudieron vincular los activos. Búscala en la lista y edítala para completarla.",
+                  ? "No se pudieron asignar los pares activo + sistema, así que la cuenta no se creó. Inténtalo de nuevo."
+                  : "La cuenta se creó, pero no se pudieron asignar sus pares. Búscala en la lista y edítala para completarla.",
               },
             };
           }
@@ -1066,48 +1616,51 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
       }
     },
-    [applyActivePortfolio, nextTempLinkId, refreshWorkspace],
+    [applyActivePortfolio, makeOptimisticRule, refreshWorkspace, validPairs],
   );
 
   const updatePortfolio = useCallback(
     async (
       portfolioId: string,
       input: PortfolioWriteInput,
-      assetIds: number[],
+      pairs: PortfolioRuleInput[],
     ): Promise<MutationResult> => {
       const supabase = getSupabaseBrowserClient();
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
-      const originalPortfolio = stateRef.current.portfolios.find((portfolio) => portfolio.id === portfolioId);
+      const current = stateRef.current;
+      const originalPortfolio = current.portfolios.find((portfolio) => portfolio.id === portfolioId);
       if (!originalPortfolio) return { error: { message: "La cuenta ya no existe. Recarga la página." } };
 
-      const wantedIds = new Set(assetIds);
-      const originalLinks = stateRef.current.links.filter((link) => link.portfolio_id === portfolioId);
-      const existingAssetIds = new Set(originalLinks.map((link) => link.asset_id));
-      const removeIds = originalLinks
-        .filter((link) => !wantedIds.has(link.asset_id))
-        .map((link) => link.id);
-      const addAssetIds = [...wantedIds].filter((assetId) => !existingAssetIds.has(assetId));
-      const optimisticLinks: PortfolioAssetLink[] = addAssetIds
-        .map((assetId) => {
-          const asset = stateRef.current.assets.find((candidate) => candidate.id === assetId);
-          return asset
-            ? { id: nextTempLinkId(), portfolio_id: portfolioId, asset_id: asset.id, activo_en_simulacion: true, asset }
-            : null;
-        })
-        .filter((link): link is PortfolioAssetLink => link !== null);
+      const wantedPairs = validPairs(pairs);
+      const wantedKeys = new Set(wantedPairs.map((pair) => pairKey(pair.system_id, pair.asset_id)));
+      const originalRules = current.rules.filter((rule) => rule.portfolio_id === portfolioId);
+      const existingKeys = new Set(
+        originalRules.map((rule) => pairKey(rule.system_id, rule.asset_id)),
+      );
+      const removeIds = originalRules
+        .filter((rule) => !wantedKeys.has(pairKey(rule.system_id, rule.asset_id)))
+        .map((rule) => rule.id);
+      const addPairs = wantedPairs.filter(
+        (pair) => !existingKeys.has(pairKey(pair.system_id, pair.asset_id)),
+      );
+      const optimisticRules = addPairs.map((pair) => makeOptimisticRule(portfolioId, pair));
       const optimistic = { ...originalPortfolio, ...input };
 
       pendingMutationsRef.current += 1;
       mutationRevision.current += 1;
       setState((current) => ({
         ...current,
-        portfolios: current.portfolios.map((portfolio) => (portfolio.id === portfolioId ? optimistic : portfolio)),
-        links: [
-          ...current.links.filter(
-            (link) => link.portfolio_id !== portfolioId || wantedIds.has(link.asset_id),
+        portfolios: current.portfolios.map((portfolio) =>
+          portfolio.id === portfolioId ? optimistic : portfolio,
+        ),
+        rules: [
+          ...current.rules.filter(
+            (rule) =>
+              rule.portfolio_id !== portfolioId ||
+              wantedKeys.has(pairKey(rule.system_id, rule.asset_id)),
           ),
-          ...optimisticLinks,
+          ...optimisticRules,
         ],
       }));
 
@@ -1115,10 +1668,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         mutationRevision.current += 1;
         setState((current) => ({
           ...current,
-          portfolios: current.portfolios.map((portfolio) => (portfolio.id === portfolioId ? originalPortfolio : portfolio)),
-          links: [
-            ...current.links.filter((link) => link.portfolio_id !== portfolioId),
-            ...originalLinks,
+          portfolios: current.portfolios.map((portfolio) =>
+            portfolio.id === portfolioId ? originalPortfolio : portfolio,
+          ),
+          rules: [
+            ...current.rules.filter((rule) => rule.portfolio_id !== portfolioId),
+            ...originalRules,
           ],
         }));
       };
@@ -1131,32 +1686,37 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           .select("id");
         if (updateError || !data || data.length === 0) {
           rollbackAll();
-          return { error: updateError ? portfolioFailure(updateError) : { message: "La cuenta ya no existe. Recarga la página." } };
+          return {
+            error: updateError
+              ? portfolioFailure(updateError)
+              : { message: "La cuenta ya no existe. Recarga la página." },
+          };
         }
 
-        let linkSyncError: DbErrorLike | null = null;
+        let ruleSyncError: DbErrorLike | null = null;
         if (removeIds.length > 0) {
-          const { error } = await supabase.from("portfolio_assets").delete().in("id", removeIds);
-          if (error) linkSyncError = error;
+          const { error } = await supabase.from("portfolio_rules").delete().in("id", removeIds);
+          if (error) ruleSyncError = error;
         }
-        if (!linkSyncError && addAssetIds.length > 0) {
-          const { error } = await supabase.from("portfolio_assets").insert(
-            addAssetIds.map((assetId) => ({
+        if (!ruleSyncError && addPairs.length > 0) {
+          const { error } = await supabase.from("portfolio_rules").insert(
+            addPairs.map((pair) => ({
               portfolio_id: portfolioId,
-              asset_id: assetId,
-              activo_en_simulacion: true,
+              system_id: pair.system_id,
+              asset_id: pair.asset_id,
+              incluido_en_simulacion: true,
             })),
           );
-          if (error) linkSyncError = error;
+          if (error) ruleSyncError = error;
         }
 
-        if (linkSyncError) {
-          console.error("[racha] Error sincronizando vínculos de cuenta:", linkSyncError.message);
+        if (ruleSyncError) {
+          console.error("[racha] Error sincronizando reglas de cuenta:", ruleSyncError.message);
           void refreshWorkspace();
           return {
             error: {
               message:
-                "Los datos de la cuenta se guardaron, pero no se pudieron actualizar todos los activos vinculados. Vuelve a intentarlo para completar el cambio.",
+                "Los datos de la cuenta se guardaron, pero no se pudieron actualizar todos sus pares activo + sistema. Vuelve a intentarlo para completar el cambio.",
             },
           };
         }
@@ -1171,7 +1731,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         pendingMutationsRef.current = Math.max(0, pendingMutationsRef.current - 1);
       }
     },
-    [nextTempLinkId, refreshWorkspace],
+    [makeOptimisticRule, refreshWorkspace, validPairs],
   );
 
   const deletePortfolio = useCallback(
@@ -1179,15 +1739,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const supabase = getSupabaseBrowserClient();
       if (!supabase) return { error: { message: notConfiguredError().message } };
 
-      const originalPortfolio = stateRef.current.portfolios.find((portfolio) => portfolio.id === portfolioId);
+      const current = stateRef.current;
+      const originalPortfolio = current.portfolios.find((portfolio) => portfolio.id === portfolioId);
       if (!originalPortfolio) return { error: { message: "La cuenta ya no existe. Recarga la página." } };
 
-      const originalLinks = stateRef.current.links.filter((link) => link.portfolio_id === portfolioId);
-      const originalTrades = stateRef.current.trades.filter((trade) => trade.portfolio_id === portfolioId);
-      const previousActive = stateRef.current.activePortfolioId;
+      const originalRules = current.rules.filter((rule) => rule.portfolio_id === portfolioId);
+      // Una cuenta real NUNCA posee ni borra operaciones de la Bitácora Maestra.
+      // Solo la cuenta demo se lleva sus propias operaciones marcadas `es_demo`.
+      const originalDemoTrades = originalPortfolio.es_demo
+        ? current.trades.filter((trade) => trade.es_demo)
+        : [];
+      const previousActive = current.activePortfolioId;
       const wasActive = previousActive === portfolioId;
       const nextActive = wasActive
-        ? stateRef.current.portfolios.find((portfolio) => portfolio.id !== portfolioId)?.id ?? null
+        ? current.portfolios.find((portfolio) => portfolio.id !== portfolioId)?.id ?? null
         : previousActive;
 
       pendingMutationsRef.current += 1;
@@ -1195,8 +1760,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setState((current) => ({
         ...current,
         portfolios: current.portfolios.filter((portfolio) => portfolio.id !== portfolioId),
-        links: current.links.filter((link) => link.portfolio_id !== portfolioId),
-        trades: current.trades.filter((trade) => trade.portfolio_id !== portfolioId),
+        rules: current.rules.filter((rule) => rule.portfolio_id !== portfolioId),
+        trades: current.trades.filter(
+          (trade) => !originalDemoTrades.some((demoTrade) => demoTrade.id === trade.id),
+        ),
       }));
       if (wasActive) applyActivePortfolio(nextActive);
 
@@ -1208,8 +1775,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             ...current.portfolios.filter((portfolio) => portfolio.id !== portfolioId),
             originalPortfolio,
           ]),
-          links: [...current.links, ...originalLinks],
-          trades: sortTrades([...current.trades, ...originalTrades]),
+          rules: [
+            ...current.rules.filter((rule) => rule.portfolio_id !== portfolioId),
+            ...originalRules,
+          ],
+          trades: sortTrades([...current.trades, ...originalDemoTrades]),
           activePortfolioId: previousActive,
         }));
         applyActivePortfolio(previousActive);
@@ -1229,6 +1799,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           rollback();
           return { error: { message: "La cuenta ya no existe. Cierra el diálogo y recarga la página." } };
         }
+
+        if (originalPortfolio.es_demo) {
+          const { error: cleanupError } = await supabase
+            .from("trades")
+            .delete()
+            .eq("es_demo", true);
+          if (cleanupError) {
+            console.error("[racha] No se pudieron limpiar las operaciones demo:", cleanupError.message);
+          }
+        }
+
         void refreshWorkspace();
         return { error: null };
       } catch (caught) {
@@ -1242,99 +1823,128 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [applyActivePortfolio, refreshWorkspace],
   );
 
+  /* -------------------------------- Demo -------------------------------- */
+
   /**
-   * Crea un portafolio demo independiente con sus propios vínculos y 60 trades.
-   * Las escrituras van al mismo cliente autenticado y RLS del usuario; nunca
-   * reutiliza ni modifica cuentas reales. Si algo falla, se borra el portafolio
-   * temporal y la cascada limpia vínculos/operaciones ya insertados.
+   * Crea la cuenta demo y sus operaciones en la Bitácora Maestra. Los datos
+   * demo quedan aislados por `es_demo`: ninguna cuenta real los lee. Al borrar
+   * la cuenta demo se limpian también sus operaciones demo, nunca las reales.
    */
   const createDemoPortfolio = useCallback(async (): Promise<MutationResult> => {
     const supabase = getSupabaseBrowserClient();
     if (!supabase) return { error: { message: notConfiguredError().message } };
 
-    if (stateRef.current.portfolios.some((portfolio) => portfolio.nombre === DEMO_PORTFOLIO_NAME)) {
+    const current = stateRef.current;
+    if (
+      current.portfolios.some(
+        (portfolio) => portfolio.es_demo || portfolio.nombre === DEMO_PORTFOLIO_NAME,
+      )
+    ) {
       return {
         error: {
           message:
-            "Ya existe la cuenta «Demo Algorítmica (Prueba)». Elimínala antes de crear otra demo.",
+            "Ya existe una cuenta demo («Demo Algorítmica (Prueba)»). Elimínala antes de crear otra.",
         },
       };
     }
 
-    const baseAssets = resolveDemoBaseAssets(stateRef.current.assets);
-    if (baseAssets.length !== DEMO_BASE_SYMBOLS.length) {
-      const present = new Set(baseAssets.map((asset) => asset.simbolo));
-      const missing = DEMO_BASE_SYMBOLS.filter((symbol) => !present.has(symbol));
+    const demoSystems = resolveDemoSystems(current.systems, current.systemAssets);
+    if (demoSystems.length !== 2) {
       return {
         error: {
-          message: `No se puede crear la demo: faltan los activos base ${missing.join(", ")} en el catálogo.`,
+          message:
+            "No se puede crear la demo: activa los sistemas base «Sistema 1:0.5» y «Sistema 1:0.75» en la Bitácora.",
         },
       };
+    }
+    for (const system of demoSystems) {
+      if (system.assets.length !== DEMO_BASE_SYMBOLS.length) {
+        const present = new Set(system.assets.map((asset) => asset.simbolo));
+        const missing = DEMO_BASE_SYMBOLS.filter((symbol) => !present.has(symbol));
+        return {
+          error: {
+            message: `No se puede crear la demo: a ${system.nombre} le faltan los activos base ${missing.join(", ")}.`,
+          },
+        };
+      }
     }
 
     const portfolioId = crypto.randomUUID();
-    let demoRows;
+    let demoRows: DemoTradeInsert[];
     try {
-      demoRows = buildDemoTrades({
-        portfolioId,
-        assets: baseAssets,
-        now: new Date(),
-      });
+      demoRows = buildDemoTrades({ systems: demoSystems, now: new Date() });
     } catch (caught) {
       console.error("[racha] No se pudieron construir los datos demo:", caught);
       return {
-        error: { message: "No se pudieron construir las 60 operaciones de la cuenta demo." },
+        error: { message: "No se pudieron construir las operaciones demo de ambos sistemas." },
       };
     }
 
+    const cleanup = async () => {
+      const { error: portfolioError } = await supabase
+        .from("portfolios")
+        .delete()
+        .eq("id", portfolioId);
+      const { error: tradesError } = await supabase
+        .from("trades")
+        .delete()
+        .eq("es_demo", true);
+      if (portfolioError || tradesError) {
+        console.error("[racha] Limpieza incompleta de la demo:", portfolioError?.message, tradesError?.message);
+      }
+      void refreshWorkspace();
+    };
+
     try {
+      // Restos de una demo anterior que haya quedado sin cuenta asociada.
+      const { error: previousDemoError } = await supabase
+        .from("trades")
+        .delete()
+        .eq("es_demo", true);
+      if (previousDemoError) {
+        return { error: { message: "No se pudieron limpiar restos de una demo anterior. Recarga e inténtalo de nuevo." } };
+      }
+
       const { error: createError } = await supabase
         .from("portfolios")
         .insert({
           id: portfolioId,
           nombre: DEMO_PORTFOLIO_NAME,
           ...DEMO_PORTFOLIO_CONFIG,
+          es_demo: true,
         })
         .select("id")
         .single();
       if (createError) return { error: portfolioFailure(createError) };
 
-      const { error: linkError } = await supabase.from("portfolio_assets").insert(
-        baseAssets.map((asset) => ({
+      const demoPairs = demoSystems.flatMap((system) =>
+        system.assets.map((asset) => ({ system_id: system.id, asset_id: asset.asset_id })),
+      );
+      const { error: ruleError } = await supabase.from("portfolio_rules").insert(
+        demoPairs.map((pair) => ({
           portfolio_id: portfolioId,
-          asset_id: asset.id,
-          activo_en_simulacion: true,
+          system_id: pair.system_id,
+          asset_id: pair.asset_id,
+          incluido_en_simulacion: true,
         })),
       );
-      if (linkError) {
-        const { error: cleanupError } = await supabase
-          .from("portfolios")
-          .delete()
-          .eq("id", portfolioId);
-        console.error("[racha] Error vinculando activos de la demo:", linkError.code, linkError.message);
-        if (cleanupError) void refreshWorkspace();
+      if (ruleError) {
+        console.error("[racha] Error asignando pares de la demo:", ruleError.code, ruleError.message);
+        await cleanup();
         return {
           error: {
-            message: cleanupError
-              ? "No se pudo completar la cuenta demo y la limpieza falló. Recarga y revisa si quedó una cuenta sin activos."
-              : "No se pudo crear la cuenta demo: fallaron los vínculos con los activos base. No se guardó ninguna operación.",
+            message: "No se pudo crear la cuenta demo: fallaron sus reglas de pares activo + sistema. No se guardó ninguna operación.",
           },
         };
       }
 
       const { error: tradesError } = await supabase.from("trades").insert(demoRows);
       if (tradesError) {
-        const { error: cleanupError } = await supabase
-          .from("portfolios")
-          .delete()
-          .eq("id", portfolioId);
         console.error("[racha] Error insertando trades de la demo:", tradesError.code, tradesError.message);
-        if (cleanupError) void refreshWorkspace();
+        await cleanup();
         return {
           error: {
-            message: cleanupError
-              ? "No se pudieron guardar las operaciones demo y la limpieza falló. Recarga y revisa la cuenta demo antes de intentarlo de nuevo."
-              : "No se pudieron guardar las 60 operaciones de la demo. La cuenta temporal se eliminó; inténtalo de nuevo.",
+            message: `No se pudieron guardar las ${DEMO_TRADE_COUNT} operaciones demo. La cuenta temporal se eliminó; inténtalo de nuevo.`,
           },
         };
       }
@@ -1345,7 +1955,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     } catch (caught) {
       console.error("[racha] Error inesperado creando la cuenta demo:", caught);
       try {
-        await supabase.from("portfolios").delete().eq("id", portfolioId);
+        await cleanup();
       } catch (cleanupCaught) {
         console.error("[racha] Error limpiando la cuenta demo incompleta:", cleanupCaught);
       }
@@ -1358,38 +1968,99 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [state.portfolios, state.activePortfolioId],
   );
 
+  const activePortfolioRules = useMemo(
+    () =>
+      state.activePortfolioId
+        ? state.rules.filter((rule) => rule.portfolio_id === state.activePortfolioId)
+        : [],
+    [state.rules, state.activePortfolioId],
+  );
+
+  const activeSimulationAssets = useMemo(
+    () =>
+      state.activePortfolioId
+        ? buildSimulationAssetsForRules({
+            rules: state.rules,
+            systems: state.systems,
+            systemAssets: state.systemAssets,
+            portfolioId: state.activePortfolioId,
+          })
+        : [],
+    [state.rules, state.systems, state.systemAssets, state.activePortfolioId],
+  );
+
+  const portfolioTrades = useMemo(
+    () =>
+      selectPortfolioTrades({
+        trades: state.trades,
+        rules: state.rules,
+        systems: state.systems,
+        portfolio: activePortfolio,
+        onlyIncluded: true,
+      }),
+    [state.trades, state.rules, state.systems, activePortfolio],
+  );
+
+  const assignedPortfolioTrades = useMemo(
+    () =>
+      selectPortfolioTrades({
+        trades: state.trades,
+        rules: state.rules,
+        systems: state.systems,
+        portfolio: activePortfolio,
+        onlyIncluded: false,
+      }),
+    [state.trades, state.rules, state.systems, activePortfolio],
+  );
+
   const contextValue = useMemo<WorkspaceContextValue>(
     () => ({
       ...state,
       activePortfolio,
+      activePortfolioRules,
+      activeSimulationAssets,
+      portfolioTrades,
+      assignedPortfolioTrades,
       refreshWorkspace,
       setActivePortfolio,
       createTrade,
       updateTrade,
       deleteTrade,
+      createSystem,
+      setSystemActive,
+      createAsset,
+      addSystemAsset,
+      updateSystemAsset,
+      removeSystemAsset,
+      setSimulation,
       createPortfolio,
       updatePortfolio,
       deletePortfolio,
       createDemoPortfolio,
-      createAsset,
-      updateAsset,
-      setSimulation,
     }),
     [
       state,
       activePortfolio,
+      activePortfolioRules,
+      activeSimulationAssets,
+      portfolioTrades,
+      assignedPortfolioTrades,
       refreshWorkspace,
       setActivePortfolio,
       createTrade,
       updateTrade,
       deleteTrade,
+      createSystem,
+      setSystemActive,
+      createAsset,
+      addSystemAsset,
+      updateSystemAsset,
+      removeSystemAsset,
+      setSimulation,
       createPortfolio,
       updatePortfolio,
       deletePortfolio,
       createDemoPortfolio,
-      createAsset,
-      updateAsset,
-      setSimulation,
     ],
   );
 

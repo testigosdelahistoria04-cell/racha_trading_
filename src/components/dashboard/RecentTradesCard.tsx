@@ -79,6 +79,7 @@ export function RecentTradesCard({ trades, historyHref }: RecentTradesCardProps)
             {recent.map((trade) => {
               const result = Number(trade.resultado_r);
               const symbol = trade.asset?.simbolo ?? "—";
+              const systemName = trade.system?.nombre ?? "Sistema";
               const label = trade.etiqueta_ejecucion?.trim();
 
               return (
@@ -95,7 +96,7 @@ export function RecentTradesCard({ trades, historyHref }: RecentTradesCardProps)
                         {symbol}
                       </p>
                       <p className="mt-0.5 truncate text-[10.5px] text-dim">
-                        {formatDateShort(trade.fecha_operativa)}
+                        {formatDateShort(trade.fecha_operativa)} · {systemName}
                         {label ? ` · ${label}` : ""}
                       </p>
                     </div>

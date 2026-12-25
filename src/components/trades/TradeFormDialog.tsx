@@ -2,28 +2,26 @@
 
 import {
   ArrowDownRight,
+  BookOpenText,
   CalendarDays,
   Check,
+  Layers,
   LoaderCircle,
   TrendingUp,
   TriangleAlert,
-  WalletCards,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useModalDialog } from "@/components/ui/useModalDialog";
-import {
-  cn,
-  formatDateShort,
-  formatRR,
-} from "@/lib/format";
+import { cn, formatDateShort, formatRR } from "@/lib/format";
 import {
   getBogotaDateTime,
   getOperationalDateForAsset,
   isValidIsoDate,
 } from "@/lib/tradingAnalytics";
+import type { System, SystemAsset } from "@/types/trading";
 import type { EditableTrade } from "./types";
 
 const EXECUTION_LABELS = [
@@ -35,15 +33,15 @@ const EXECUTION_LABELS = [
 
 type TradeFormDialogProps = {
   mode: "create" | "edit";
-  /** Cuenta activa al abrir el alta. */
-  initialPortfolioId?: string | null;
+  /** Sistema que se preselecciona al abrir el alta desde la Bitácora. */
+  initialSystemId?: string | null;
   /** Operación a editar (modo edit). */
   trade?: EditableTrade;
   onClose: () => void;
   onSaved: (message: string) => void;
 };
 
-type FieldErrors = Partial<Record<"asset" | "fecha" | "resultado" | "form", string>>;
+type FieldErrors = Partial<Record<"system" | "asset" | "fecha" | "resultado" | "form", string>>;
 
 function parseDecimal(value: string): number {
   return Number(value.trim().replace(",", "."));
@@ -71,68 +69,99 @@ function FieldError({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
+function sortSystemAssets(configured: readonly SystemAsset[]): SystemAsset[] {
+  return [...configured].sort(
+    (a, b) =>
+      a.orden_intradia - b.orden_intradia ||
+      a.asset.simbolo.localeCompare(b.asset.simbolo) ||
+      a.id - b.id,
+  );
+}
+
 /**
- * Formulario táctil de alta/edición de operaciones. Se usa desde el botón
- * global «Registrar trade» y desde las acciones de recientes/historial.
+ * Formulario táctil de alta/edición de operaciones. El destino es siempre la
+ * Bitácora Maestra: se elige el Sistema (R:R) y el Activo, nunca una cuenta.
+ * Los botones rápidos y la fecha operativa se adaptan al sistema y al activo.
  */
 export function TradeFormDialog({
   mode,
-  initialPortfolioId,
+  initialSystemId,
   trade,
   onClose,
   onSaved,
 }: TradeFormDialogProps) {
-  const { portfolios, links, createTrade, updateTrade } = useWorkspace();
+  const { systems, systemAssets, rules, portfolios, createTrade, updateTrade } = useWorkspace();
   const dialogRef = useModalDialog(true);
   const isEdit = mode === "edit" && Boolean(trade);
 
-  const requestedPortfolioId = isEdit ? trade?.portfolio_id : initialPortfolioId;
-  const portfolio =
-    portfolios.find((candidate) => candidate.id === requestedPortfolioId) ??
-    portfolios[0] ??
-    null;
-  const portfolioId = portfolio?.id ?? "";
+  const activeSystems = systems.filter((system) => system.activo);
+  const originalSystem =
+    isEdit && trade ? systems.find((system) => system.id === trade.system_id) ?? null : null;
+  // Si se edita una operación de un sistema pausado, ese sistema sigue disponible.
+  const selectableSystems: System[] =
+    originalSystem && !originalSystem.activo
+      ? [...activeSystems, originalSystem]
+      : activeSystems;
 
-  const portfolioLinks = links
-    .filter((link) => link.portfolio_id === portfolioId)
-    .sort(
-      (a, b) =>
-        a.asset.orden_intradia - b.asset.orden_intradia ||
-        a.asset.simbolo.localeCompare(b.asset.simbolo),
-    );
+  const requestedSystemId = isEdit && trade ? trade.system_id : initialSystemId;
+  const initialSystem =
+    selectableSystems.find((system) => system.id === requestedSystemId) ??
+    selectableSystems[0] ??
+    null;
+
+  const configuredFor = (systemId: string | null) =>
+    systemId
+      ? sortSystemAssets(systemAssets.filter((configured) => configured.system_id === systemId))
+      : [];
+
+  // Si el activo original fue retirado del sistema, conservamos una opción
+  // sintética para que editar notas/fecha no cambie en silencio el activo ni
+  // el sistema de una operación histórica.
+  const linksForSystem = (systemId: string | null): SystemAsset[] => {
+    const configured = configuredFor(systemId);
+    if (
+      isEdit &&
+      trade?.asset &&
+      systemId === trade.system_id &&
+      !configured.some((item) => item.asset_id === trade.asset_id)
+    ) {
+      return [
+        ...configured,
+        {
+          id: -1,
+          system_id: trade.system_id,
+          asset_id: trade.asset_id,
+          desplazamiento_dia: 0,
+          orden_intradia: trade.asset.orden_intradia,
+          asset: { id: trade.asset.id, simbolo: trade.asset.simbolo },
+        },
+      ];
+    }
+    return configured;
+  };
 
   const originalAssetId = isEdit && trade ? trade.asset_id : null;
-  const originalAssetIsLinked =
-    originalAssetId === null ||
-    portfolioLinks.some((link) => link.asset.id === originalAssetId);
-  const originalAssetMissing = isEdit && originalAssetId !== null && !originalAssetIsLinked;
-  // Si el activo original ya no está vinculado a la cuenta, no preseleccionamos
-  // otro activo: el usuario debe elegir explícitamente uno para editar.
-  const initialLink = originalAssetMissing
-    ? null
-    : (portfolioLinks.find((link) => link.asset.id === originalAssetId) ??
-      portfolioLinks.find((link) => link.activo_en_simulacion) ??
-      portfolioLinks[0] ??
-      null);
+  const initialConfigured = linksForSystem(initialSystem?.id ?? null);
+  const initialLink =
+    initialConfigured.find((configured) => configured.asset_id === originalAssetId) ??
+    initialConfigured[0] ??
+    null;
 
-  const [selectedAssetId, setSelectedAssetId] = useState<number | null>(
-    initialLink?.asset.id ?? null,
+  const [selectedSystemId, setSelectedSystemId] = useState<string | null>(
+    initialSystem?.id ?? null,
   );
-  const initialAsset = initialLink?.asset ?? null;
-
+  const [selectedAssetId, setSelectedAssetId] = useState<number | null>(
+    initialLink?.asset_id ?? null,
+  );
   const [fechaOperativa, setFechaOperativa] = useState<string>(() => {
     if (isEdit && trade) return trade.fecha_operativa;
-    if (initialAsset) return getOperationalDateForAsset(initialAsset, new Date()).operationalDate;
+    if (initialLink) return getOperationalDateForAsset(initialLink).operationalDate;
     return getBogotaDateTime(new Date()).date;
   });
-
   const [rrPlanificado, setRrPlanificado] = useState<number>(() => {
-    if (isEdit && trade && initialAsset && trade.asset_id === initialAsset.id) {
-      return trade.rr_planificado;
-    }
-    return initialAsset?.rr_objetivo ?? 0;
+    if (isEdit && trade) return trade.rr_planificado;
+    return initialSystem?.rr_objetivo ?? 0;
   });
-
   const [resultadoR, setResultadoR] = useState<string>(() =>
     isEdit && trade ? String(trade.resultado_r) : "",
   );
@@ -143,19 +172,40 @@ export function TradeFormDialog({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSaving, setIsSaving] = useState(false);
 
-  const selectedLink = portfolioLinks.find((link) => link.asset.id === selectedAssetId) ?? null;
+  const selectedSystem = systems.find((system) => system.id === selectedSystemId) ?? null;
+  const systemLinks = linksForSystem(selectedSystemId);
+  const selectedLink =
+    systemLinks.find((configured) => configured.asset_id === selectedAssetId) ?? null;
   const selectedAsset = selectedLink?.asset ?? null;
 
   const bogotaNow = getBogotaDateTime(new Date());
-  const autoDate = selectedAsset
-    ? getOperationalDateForAsset(selectedAsset, new Date()).operationalDate
+  const autoDate = selectedLink && selectedLink.id > 0
+    ? getOperationalDateForAsset(selectedLink, new Date()).operationalDate
     : null;
 
-  const canSave = Boolean(portfolio && selectedAsset);
-  const rrTarget = selectedAsset?.rr_objetivo ?? 0;
+  const canSave = Boolean(selectedSystem && selectedLink);
+  const rrTarget = selectedSystem?.rr_objetivo ?? 0;
   const parsedResult = parseResultValue(resultadoR);
   const isTargetSelected = roughlyEqual(parsedResult, rrTarget) && rrTarget > 0;
   const isLossSelected = roughlyEqual(parsedResult, -1);
+
+  // La operación alimentará todas las cuentas (reales o demo, según su origen)
+  // que tengan activo este mismo par y no lo hayan pausado en la simulación.
+  const isDemoOperation = isEdit && trade ? trade.es_demo : false;
+  const affectedAccounts =
+    selectedSystem?.activo && selectedLink
+      ? portfolios.filter(
+          (portfolio) =>
+            portfolio.es_demo === isDemoOperation &&
+            rules.some(
+              (rule) =>
+                rule.portfolio_id === portfolio.id &&
+                rule.system_id === selectedLink.system_id &&
+                rule.asset_id === selectedLink.asset_id &&
+                rule.incluido_en_simulacion,
+            ),
+        )
+      : [];
 
   const labelOptions: string[] = [...EXECUTION_LABELS];
   if (etiqueta && !labelOptions.includes(etiqueta)) labelOptions.push(etiqueta);
@@ -170,19 +220,54 @@ export function TradeFormDialog({
     });
   }
 
-  function selectAsset(assetId: number) {
-    if (isSaving) return;
+  function selectSystem(systemId: string) {
+    if (isSaving || systemId === selectedSystemId) return;
 
-    const nextLink = portfolioLinks.find((link) => link.asset.id === assetId);
+    const nextSystem = systems.find((system) => system.id === systemId) ?? null;
+    const nextLinks = linksForSystem(systemId);
+    const nextLink =
+      nextLinks.find((configured) => configured.asset_id === selectedAssetId) ??
+      nextLinks[0] ??
+      null;
+
+    setSelectedSystemId(systemId);
+    setSelectedAssetId(nextLink?.asset_id ?? null);
+    clearFieldError("system");
+    clearFieldError("asset");
+    clearFieldError("fecha");
+
+    const backToOriginal =
+      isEdit && trade && systemId === trade.system_id && nextLink?.asset_id === trade.asset_id;
+    setRrPlanificado(backToOriginal && trade ? trade.rr_planificado : nextSystem?.rr_objetivo ?? 0);
+    setFechaOperativa(
+      backToOriginal && trade
+        ? trade.fecha_operativa
+        : nextLink
+          ? getOperationalDateForAsset(nextLink, new Date()).operationalDate
+          : bogotaNow.date,
+    );
+  }
+
+  function selectAsset(assetId: number) {
+    if (isSaving || !selectedSystemId) return;
+
+    const nextLink = systemLinks.find((configured) => configured.asset_id === assetId);
     if (!nextLink) return;
 
     setSelectedAssetId(assetId);
     clearFieldError("asset");
     clearFieldError("fecha");
 
-    const backToOriginal = isEdit && trade && assetId === trade.asset_id;
-    setRrPlanificado(backToOriginal ? trade.rr_planificado : nextLink.asset.rr_objetivo);
-    setFechaOperativa(getOperationalDateForAsset(nextLink.asset, new Date()).operationalDate);
+    const backToOriginal =
+      isEdit && trade && selectedSystemId === trade.system_id && assetId === trade.asset_id;
+    setRrPlanificado(
+      backToOriginal && trade ? trade.rr_planificado : selectedSystem?.rr_objetivo ?? 0,
+    );
+    setFechaOperativa(
+      backToOriginal && trade
+        ? trade.fecha_operativa
+        : getOperationalDateForAsset(nextLink, new Date()).operationalDate,
+    );
   }
 
   function setQuickResult(value: number) {
@@ -192,68 +277,53 @@ export function TradeFormDialog({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSaving || !canSave || !selectedAsset) return;
+    if (isSaving) return;
 
     const nextErrors: FieldErrors = {};
-
+    if (!selectedSystem) nextErrors.system = "Elige un sistema operativo.";
+    if (!selectedLink) nextErrors.asset = "Elige un activo configurado en el sistema.";
     if (!fechaOperativa || !isValidIsoDate(fechaOperativa)) {
       nextErrors.fecha = "Elige una fecha operativa válida.";
     }
-
     const result = parseResultValue(resultadoR);
     if (!resultadoR.trim() || !Number.isFinite(result) || Math.abs(result) > 99_999_999.9999) {
       nextErrors.resultado = "Escribe un resultado válido en R. Puede ser positivo, cero o negativo.";
     }
-
-    if (Object.keys(nextErrors).length > 0) {
+    if (Object.keys(nextErrors).length > 0 || !selectedSystem || !selectedLink) {
       setErrors(nextErrors);
       return;
     }
 
     const roundedResult = Math.round(result * 10000) / 10000;
-    const roundedRR = Math.round((Number.isFinite(rrPlanificado) && rrPlanificado > 0 ? rrPlanificado : rrTarget) * 1000) / 1000;
+    const roundedRR =
+      Math.round(
+        (Number.isFinite(rrPlanificado) && rrPlanificado > 0 ? rrPlanificado : rrTarget) * 1000,
+      ) / 1000;
     const cleanLabel = etiqueta?.trim() ? etiqueta.trim() : null;
     const cleanNotes = notas.trim() ? notas.trim() : null;
+    const payload = {
+      system_id: selectedSystem.id,
+      asset_id: selectedLink.asset_id,
+      fecha_operativa: fechaOperativa,
+      resultado_r: roundedResult,
+      rr_planificado: roundedRR,
+      etiqueta_ejecucion: cleanLabel,
+      notas: cleanNotes,
+    };
 
     setErrors({});
     setIsSaving(true);
 
     try {
-      if (isEdit && trade) {
-        const result = await updateTrade(trade.id, {
-            asset_id: selectedAsset.id,
-            fecha_operativa: fechaOperativa,
-            resultado_r: roundedResult,
-            rr_planificado: roundedRR,
-            etiqueta_ejecucion: cleanLabel,
-            notas: cleanNotes,
-          });
+      const response =
+        isEdit && trade ? await updateTrade(trade.id, payload) : await createTrade(payload);
 
-        if (result.error) {
-          setErrors({ form: result.error.message });
-          return;
-        }
-
-        onSaved("Operación actualizada.");
+      if (response.error) {
+        setErrors({ form: response.error.message });
         return;
       }
 
-      const result = await createTrade({
-        portfolio_id: portfolioId,
-        asset_id: selectedAsset.id,
-        fecha_operativa: fechaOperativa,
-        resultado_r: roundedResult,
-        rr_planificado: roundedRR,
-        etiqueta_ejecucion: cleanLabel,
-        notas: cleanNotes,
-      });
-
-      if (result.error) {
-        setErrors({ form: result.error.message });
-        return;
-      }
-
-      onSaved("Operación registrada.");
+      onSaved(isEdit ? "Operación actualizada." : "Operación registrada en la Bitácora Maestra.");
     } catch (error) {
       console.error("[racha] Error inesperado guardando operación:", error);
       setErrors({
@@ -282,17 +352,19 @@ export function TradeFormDialog({
       <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[min(92dvh,860px)]">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
           <div>
-            <p className="eyebrow text-mint/75">{isEdit ? "Editar operación" : "Registro rápido"}</p>
+            <p className="eyebrow text-mint/75">
+              {isEdit ? "Editar registro" : "Bitácora Maestra · Registro rápido"}
+            </p>
             <h2
               id="trade-dialog-title"
               className="mt-1.5 text-[22px] font-semibold leading-tight tracking-[-0.04em] text-ink"
             >
-              {isEdit ? "Ajusta el registro" : "Nueva operación"}
+              {isEdit ? "Ajusta la operación" : "Nueva operación"}
             </h2>
             <p className="mt-1 text-[12px] leading-relaxed text-mist">
               {isEdit
-                ? "Cambia lo necesario; el resto del diario se recalcula al guardar."
-                : "Unos toques y queda registrada en tu diario."}
+                ? "Se edita una sola vez y todas las cuentas que lean su par se recalculan."
+                : "Se registra una vez en la Bitácora Maestra y alimenta las cuentas que incluyan su par."}
             </p>
           </div>
           <button
@@ -318,83 +390,70 @@ export function TradeFormDialog({
               </div>
             ) : null}
 
-            {/* Cuenta activa */}
-            <div className="surface-inset flex items-center justify-between gap-3 px-3.5 py-2.5">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <WalletCards className="size-4 shrink-0 text-mint/80" strokeWidth={1.8} aria-hidden="true" />
+            {/* Destino único: la Bitácora Maestra */}
+            <div className="surface-inset flex items-start justify-between gap-3 px-3.5 py-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <BookOpenText
+                  className="mt-0.5 size-4 shrink-0 text-mint/80"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
                 <div className="min-w-0">
                   <p className="text-[9px] font-medium uppercase tracking-[0.12em] text-faint">
-                    {isEdit ? "Cuenta de la operación" : "Cuenta activa"}
+                    Se guarda en
                   </p>
                   <p className="mt-0.5 truncate text-[12.5px] font-semibold text-ink">
-                    {portfolio?.nombre ?? "Sin cuenta disponible"}
+                    Bitácora Maestra
+                    {isDemoOperation ? " · demo" : ""}
+                  </p>
+                  <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
+                    {selectedLink
+                      ? affectedAccounts.length === 0
+                        ? "Ninguna cuenta lee todavía este par con la simulación activa."
+                        : `Alimenta a ${affectedAccounts.length} ${
+                            affectedAccounts.length === 1 ? "cuenta" : "cuentas"
+                          }: ${affectedAccounts.map((portfolio) => portfolio.nombre).join(", ")}.`
+                      : "Elige sistema y activo para ver qué cuentas lo leerán."}
                   </p>
                 </div>
               </div>
-              <span className="shrink-0 rounded-full border border-line px-2.5 py-1 font-mono text-[9px] uppercase tracking-[0.1em] text-dim">
-                {portfolioLinks.length} {portfolioLinks.length === 1 ? "activo" : "activos"}
-              </span>
             </div>
 
-            {!portfolio ? (
+            {selectableSystems.length === 0 ? (
               <div className="mt-5 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
-                <p className="font-semibold text-[#f4dcaa]">No hay una cuenta activa</p>
+                <p className="font-semibold text-[#f4dcaa]">No hay sistemas activos</p>
                 <p className="mt-1">
-                  Crea tu primera cuenta en Cuentas para poder registrar operaciones.
-                </p>
-                <Link href="/cuentas" prefetch={true} onClick={onClose} className="btn-ghost mt-4 px-4">
-                  Ir a Cuentas
-                </Link>
-              </div>
-            ) : portfolioLinks.length === 0 ? (
-              <div className="mt-5 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
-                <p className="font-semibold text-[#f4dcaa]">Esta cuenta no tiene activos vinculados</p>
-                <p className="mt-1">
-                  Edita la cuenta en Cuentas y vincula al menos un activo del catálogo para registrar
+                  Crea o reactiva un sistema operativo en la Bitácora para poder registrar
                   operaciones.
                 </p>
-                <Link href="/cuentas" prefetch={true} onClick={onClose} className="btn-ghost mt-4 px-4">
-                  Gestionar cuentas
+                <Link href="/bitacora" prefetch={true} onClick={onClose} className="btn-ghost mt-4 px-4">
+                  Ir a Bitácora
                 </Link>
               </div>
             ) : (
               <>
-                {originalAssetMissing ? (
-                  <div
-                    role="status"
-                    className="mt-4 flex items-start gap-2.5 rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[11.5px] leading-relaxed text-[#e5d2a7]"
-                  >
-                    <TriangleAlert className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden="true" />
-                    <p>
-                      El activo original de esta operación ya no está vinculado a la cuenta.
-                      Elige uno de los activos de la lista para guardar los cambios.
-                    </p>
-                  </div>
-                ) : null}
-                {/* Activo */}
+                {/* Sistema (R:R) */}
                 <div className="mt-4">
                   <div className="mb-2 flex items-center justify-between gap-3">
-                    <p id="trade-asset-label" className="text-[12.5px] font-semibold text-[#d2ded6]">
-                      Activo
+                    <p id="trade-system-label" className="text-[12.5px] font-semibold text-[#d2ded6]">
+                      Sistema operativo
                     </p>
-                    <span className="text-[10px] text-dim">Solo los vinculados a esta cuenta</span>
+                    <span className="text-[10px] text-dim">Define el R:R objetivo</span>
                   </div>
                   <div
                     role="group"
-                    aria-labelledby="trade-asset-label"
-                    className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+                    aria-labelledby="trade-system-label"
+                    className="grid grid-cols-2 gap-2"
                   >
-                    {portfolioLinks.map((link) => {
-                      const selected = link.asset.id === selectedAssetId;
-                      const asset = link.asset;
-
+                    {selectableSystems.map((system) => {
+                      const selected = system.id === selectedSystemId;
                       return (
                         <button
-                          key={link.id}
+                          key={system.id}
                           type="button"
                           aria-pressed={selected}
                           disabled={isSaving}
-                          onClick={() => selectAsset(asset.id)}
+                          onClick={() => selectSystem(system.id)}
                           className={cn(
                             "min-h-[3.55rem] rounded-2xl border px-3 py-2.5 text-left transition-colors duration-150",
                             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
@@ -404,225 +463,309 @@ export function TradeFormDialog({
                           )}
                         >
                           <span className="flex items-center justify-between gap-2">
-                            <span className="truncate font-mono text-[13px] font-semibold tracking-[0.01em] text-ink">
-                              {asset.simbolo}
+                            <span className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ink">
+                              {system.nombre}
                             </span>
                             {selected ? (
                               <Check className="size-3.5 shrink-0 text-mint" strokeWidth={2.2} aria-hidden="true" />
                             ) : null}
                           </span>
-                          <span className="mt-1 block truncate text-[9.5px] text-dim">
-                            {formatRR(asset.rr_objetivo)}
-                            {link.activo_en_simulacion ? "" : " · pausado en simulación"}
+                          <span className="mt-1 block truncate font-mono text-[9.5px] text-dim">
+                            +{formatButtonR(system.rr_objetivo)}R · −1R
+                            {!system.activo ? " · pausado" : ""}
                           </span>
                         </button>
                       );
                     })}
                   </div>
-                  {errors.asset ? <FieldError id="trade-asset-error">{errors.asset}</FieldError> : null}
+                  {errors.system ? <FieldError id="trade-system-error">{errors.system}</FieldError> : null}
                 </div>
 
-                {/* Fecha operativa */}
-                <div className="mt-4">
-                  <label
-                    htmlFor="trade-date"
-                    className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]"
-                  >
-                    Fecha operativa
-                  </label>
-                  <div className="relative">
-                    <CalendarDays
-                      className="pointer-events-none absolute left-4 top-1/2 size-[17px] -translate-y-1/2 text-dim"
-                      strokeWidth={1.8}
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="trade-date"
-                      name="fecha_operativa"
-                      type="date"
-                      value={fechaOperativa}
-                      onChange={(event) => {
-                        setFechaOperativa(event.target.value);
-                        clearFieldError("fecha");
-                      }}
-                      disabled={isSaving}
-                      aria-invalid={Boolean(errors.fecha)}
-                      aria-describedby={errors.fecha ? "trade-date-error" : "trade-date-hint"}
-                      className="field h-[52px] min-h-[52px] pl-11 pr-4 font-mono text-[13px] font-medium"
-                    />
+                {/* Activo del sistema */}
+                {!selectedSystem ? (
+                  <div className="mt-4 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
+                    <p className="font-semibold text-[#f4dcaa]">Elige un sistema</p>
+                    <p className="mt-1">Después podrás escoger uno de sus activos configurados.</p>
                   </div>
-                  {errors.fecha ? (
-                    <FieldError id="trade-date-error">{errors.fecha}</FieldError>
-                  ) : (
-                    <p id="trade-date-hint" className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] leading-relaxed text-dim">
-                      <span>
-                        {!selectedAsset
-                          ? "Elige un activo para calcular la fecha automática."
-                          : selectedAsset.desplazamiento_dia === 1
-                            ? "Este activo cuenta para el día siguiente."
-                            : "Este activo cuenta para el mismo día."}
+                ) : systemLinks.length === 0 ? (
+                  <div className="mt-4 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
+                    <p className="font-semibold text-[#f4dcaa]">
+                      {selectedSystem.nombre} no tiene activos configurados
+                    </p>
+                    <p className="mt-1">
+                      Añade al menos un activo a este sistema en la Bitácora para registrar
+                      operaciones en él.
+                    </p>
+                    <Link href="/bitacora" prefetch={true} onClick={onClose} className="btn-ghost mt-4 px-4">
+                      Configurar activos
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="mt-4">
+                    <div className="mb-2 flex items-center justify-between gap-3">
+                      <p id="trade-asset-label" className="text-[12.5px] font-semibold text-[#d2ded6]">
+                        Activo
+                      </p>
+                      <span className="inline-flex items-center gap-1 text-[10px] text-dim">
+                        <Layers className="size-3" aria-hidden="true" />
+                        Del sistema {selectedSystem.nombre}
                       </span>
-                      {autoDate ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFechaOperativa(autoDate);
+                    </div>
+                    <div
+                      role="group"
+                      aria-labelledby="trade-asset-label"
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+                    >
+                      {systemLinks.map((configured) => {
+                        const selected = configured.asset_id === selectedAssetId;
+                        const asset = configured.asset;
+                        return (
+                          <button
+                            key={configured.id}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={isSaving}
+                            onClick={() => selectAsset(configured.asset_id)}
+                            className={cn(
+                              "min-h-[3.55rem] rounded-2xl border px-3 py-2.5 text-left transition-colors duration-150",
+                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
+                              selected
+                                ? "border-mint/45 bg-mint/[0.09]"
+                                : "border-line bg-[#080d0a] hover:border-line-strong",
+                            )}
+                          >
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="truncate font-mono text-[13px] font-semibold tracking-[0.01em] text-ink">
+                                {asset.simbolo}
+                              </span>
+                              {selected ? (
+                                <Check className="size-3.5 shrink-0 text-mint" strokeWidth={2.2} aria-hidden="true" />
+                              ) : null}
+                            </span>
+                            <span className="mt-1 block truncate text-[9.5px] text-dim">
+                              {configured.id < 0
+                                ? "Activo histórico · sin configurar"
+                                : `+${formatButtonR(rrTarget)}R · ${
+                                    configured.desplazamiento_dia === 1
+                                      ? "día siguiente"
+                                      : "mismo día"
+                                  }`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {errors.asset ? <FieldError id="trade-asset-error">{errors.asset}</FieldError> : null}
+                  </div>
+                )}
+
+                {canSave ? (
+                  <>
+                    {/* Fecha operativa */}
+                    <div className="mt-4">
+                      <label
+                        htmlFor="trade-date"
+                        className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]"
+                      >
+                        Fecha operativa
+                      </label>
+                      <div className="relative">
+                        <CalendarDays
+                          className="pointer-events-none absolute left-4 top-1/2 size-[17px] -translate-y-1/2 text-dim"
+                          strokeWidth={1.8}
+                          aria-hidden="true"
+                        />
+                        <input
+                          id="trade-date"
+                          name="fecha_operativa"
+                          type="date"
+                          value={fechaOperativa}
+                          onChange={(event) => {
+                            setFechaOperativa(event.target.value);
                             clearFieldError("fecha");
                           }}
-                          className="font-mono text-mist underline decoration-line-strong underline-offset-2 transition-colors hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
-                        >
-                          Automática: {formatDateShort(autoDate)} · Bogotá {bogotaNow.time.slice(0, 5)}
-                        </button>
-                      ) : null}
-                    </p>
-                  )}
-                </div>
-
-                {/* Resultado */}
-                <div className="mt-4">
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <p className="text-[12.5px] font-semibold text-[#d2ded6]">Resultado</p>
-                    <span className="text-[10px] text-dim">en múltiplos de R</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      aria-label={`Usar resultado +${formatButtonR(rrTarget)} R`}
-                      aria-pressed={isTargetSelected}
-                      disabled={isSaving || rrTarget <= 0}
-                      onClick={() => setQuickResult(rrTarget)}
-                      className={cn(
-                        "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
-                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60 disabled:opacity-50",
-                        isTargetSelected
-                          ? "border-mint/55 bg-mint/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                          : "border-mint/20 bg-mint/[0.065] hover:border-mint/35 hover:bg-mint/[0.1]",
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5 font-mono text-[1.38rem] font-semibold leading-none text-mint">
-                        <TrendingUp className="size-4" strokeWidth={2} aria-hidden="true" />
-                        +{formatButtonR(rrTarget)}R
-                      </span>
-                      <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-mint/65">
-                        Objetivo del activo
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-label="Usar resultado -1 R"
-                      aria-pressed={isLossSelected}
-                      disabled={isSaving}
-                      onClick={() => setQuickResult(-1)}
-                      className={cn(
-                        "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
-                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:opacity-50",
-                        isLossSelected
-                          ? "border-coral/50 bg-coral/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                          : "border-coral/20 bg-coral/[0.06] hover:border-coral/35 hover:bg-coral/[0.09]",
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5 font-mono text-[1.38rem] font-semibold leading-none text-coral">
-                        <ArrowDownRight className="size-4" strokeWidth={2} aria-hidden="true" />
-                        −1R
-                      </span>
-                      <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-coral/65">
-                        Pérdida completa
-                      </span>
-                    </button>
-                  </div>
-
-                  <div className="relative mt-2.5">
-                    <label htmlFor="trade-result" className="sr-only">
-                      Otro resultado libre en R
-                    </label>
-                    <input
-                      id="trade-result"
-                      name="resultado_r"
-                      type="number"
-                      inputMode="decimal"
-                      step="0.01"
-                      value={resultadoR}
-                      onChange={(event) => {
-                        setResultadoR(event.target.value);
-                        clearFieldError("resultado");
-                      }}
-                      disabled={isSaving}
-                      placeholder="Otro resultado: 0.75 o -0.5"
-                      aria-invalid={Boolean(errors.resultado)}
-                      aria-describedby={errors.resultado ? "trade-result-error" : "trade-result-hint"}
-                      className="field h-[52px] min-h-[52px] pl-4 pr-11 font-mono text-[17px] font-semibold"
-                    />
-                    <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[13px] text-dim">
-                      R
-                    </span>
-                  </div>
-
-                  {errors.resultado ? (
-                    <FieldError id="trade-result-error">{errors.resultado}</FieldError>
-                  ) : (
-                    <p id="trade-result-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
-                      R:R planificado guardado:{" "}
-                      <span className="font-mono text-mist">{formatRR(rrPlanificado)}</span>
-                      {" · "}se toma del objetivo del activo.
-                    </p>
-                  )}
-                </div>
-
-                {/* Etiqueta de ejecución */}
-                <fieldset className="mt-4">
-                  <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
-                    Ejecución <span className="font-normal text-dim">(opcional)</span>
-                  </legend>
-                  <div className="flex flex-wrap gap-2">
-                    {labelOptions.map((label) => {
-                      const selected = etiqueta === label;
-                      return (
-                        <button
-                          key={label}
-                          type="button"
-                          aria-pressed={selected}
                           disabled={isSaving}
-                          onClick={() => setEtiqueta(selected ? null : label)}
+                          aria-invalid={Boolean(errors.fecha)}
+                          aria-describedby={errors.fecha ? "trade-date-error" : "trade-date-hint"}
+                          className="field h-[52px] min-h-[52px] pl-11 pr-4 font-mono text-[13px] font-medium"
+                        />
+                      </div>
+                      {errors.fecha ? (
+                        <FieldError id="trade-date-error">{errors.fecha}</FieldError>
+                      ) : (
+                        <p id="trade-date-hint" className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] leading-relaxed text-dim">
+                          <span>
+                            {!selectedLink
+                              ? "Elige un activo para calcular la fecha automática."
+                              : selectedLink.id < 0
+                                ? "Activo histórico sin configuración actual en el sistema; se conserva la fecha original al guardar."
+                              : selectedLink.desplazamiento_dia === 1
+                                ? "En este sistema, este activo cuenta para el día siguiente."
+                                : "En este sistema, este activo cuenta para el mismo día."}
+                          </span>
+                          {autoDate ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFechaOperativa(autoDate);
+                                clearFieldError("fecha");
+                              }}
+                              className="font-mono text-mist underline decoration-line-strong underline-offset-2 transition-colors hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                            >
+                              Automática: {formatDateShort(autoDate)} · Bogotá {bogotaNow.time.slice(0, 5)}
+                            </button>
+                          ) : null}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Resultado */}
+                    <div className="mt-4">
+                      <div className="mb-2 flex items-center justify-between gap-3">
+                        <p className="text-[12.5px] font-semibold text-[#d2ded6]">Resultado</p>
+                        <span className="text-[10px] text-dim">en múltiplos de R</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          aria-label={`Usar resultado +${formatButtonR(rrTarget)} R`}
+                          aria-pressed={isTargetSelected}
+                          disabled={isSaving || rrTarget <= 0}
+                          onClick={() => setQuickResult(rrTarget)}
                           className={cn(
-                            "min-h-10 rounded-full border px-3.5 py-2 text-[11.5px] font-medium transition-colors duration-150",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
-                            selected
-                              ? "border-mint/35 bg-mint/[0.1] text-mint"
-                              : "border-line bg-[#080d0a] text-mist hover:border-line-strong hover:text-ink",
+                            "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60 disabled:opacity-50",
+                            isTargetSelected
+                              ? "border-mint/55 bg-mint/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                              : "border-mint/20 bg-mint/[0.065] hover:border-mint/35 hover:bg-mint/[0.1]",
                           )}
                         >
-                          {label}
+                          <span className="flex items-center gap-1.5 font-mono text-[1.38rem] font-semibold leading-none text-mint">
+                            <TrendingUp className="size-4" strokeWidth={2} aria-hidden="true" />
+                            +{formatButtonR(rrTarget)}R
+                          </span>
+                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-mint/65">
+                            Objetivo del sistema
+                          </span>
                         </button>
-                      );
-                    })}
-                  </div>
-                  <p className="mt-1.5 text-[10.5px] text-dim">
-                    Toca una etiqueta para marcarla; tócala otra vez para quitarla.
-                  </p>
-                </fieldset>
 
-                {/* Notas */}
-                <div className="mt-4">
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <label htmlFor="trade-notes" className="text-[12.5px] font-semibold text-[#d2ded6]">
-                      Notas <span className="font-normal text-dim">(opcional)</span>
-                    </label>
-                    <span className="font-mono text-[9px] text-faint">{notas.length}/600</span>
-                  </div>
-                  <textarea
-                    id="trade-notes"
-                    name="notas"
-                    rows={2}
-                    maxLength={600}
-                    value={notas}
-                    onChange={(event) => setNotas(event.target.value)}
-                    disabled={isSaving}
-                    placeholder="¿Qué viste? ¿Cómo gestionaste?…"
-                    className="field min-h-[78px] resize-none px-4 py-3 text-[13px] leading-relaxed"
-                  />
-                </div>
+                        <button
+                          type="button"
+                          aria-label="Usar resultado -1 R"
+                          aria-pressed={isLossSelected}
+                          disabled={isSaving}
+                          onClick={() => setQuickResult(-1)}
+                          className={cn(
+                            "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:opacity-50",
+                            isLossSelected
+                              ? "border-coral/50 bg-coral/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                              : "border-coral/20 bg-coral/[0.06] hover:border-coral/35 hover:bg-coral/[0.09]",
+                          )}
+                        >
+                          <span className="flex items-center gap-1.5 font-mono text-[1.38rem] font-semibold leading-none text-coral">
+                            <ArrowDownRight className="size-4" strokeWidth={2} aria-hidden="true" />
+                            −1R
+                          </span>
+                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-coral/65">
+                            Pérdida completa
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="relative mt-2.5">
+                        <label htmlFor="trade-result" className="sr-only">
+                          Otro resultado libre en R
+                        </label>
+                        <input
+                          id="trade-result"
+                          name="resultado_r"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.01"
+                          value={resultadoR}
+                          onChange={(event) => {
+                            setResultadoR(event.target.value);
+                            clearFieldError("resultado");
+                          }}
+                          disabled={isSaving}
+                          placeholder="Otro resultado: 0.75 o -0.5"
+                          aria-invalid={Boolean(errors.resultado)}
+                          aria-describedby={errors.resultado ? "trade-result-error" : "trade-result-hint"}
+                          className="field h-[52px] min-h-[52px] pl-4 pr-11 font-mono text-[17px] font-semibold"
+                        />
+                        <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[13px] text-dim">
+                          R
+                        </span>
+                      </div>
+
+                      {errors.resultado ? (
+                        <FieldError id="trade-result-error">{errors.resultado}</FieldError>
+                      ) : (
+                        <p id="trade-result-hint" className="mt-1.5 text-[10.5px] leading-relaxed text-dim">
+                          R:R planificado guardado:{" "}
+                          <span className="font-mono text-mist">{formatRR(rrPlanificado)}</span>
+                          {" · "}objetivo del sistema {selectedSystem?.nombre}.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Etiqueta de ejecución */}
+                    <fieldset className="mt-4">
+                      <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
+                        Ejecución <span className="font-normal text-dim">(opcional)</span>
+                      </legend>
+                      <div className="flex flex-wrap gap-2">
+                        {labelOptions.map((label) => {
+                          const selected = etiqueta === label;
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              aria-pressed={selected}
+                              disabled={isSaving}
+                              onClick={() => setEtiqueta(selected ? null : label)}
+                              className={cn(
+                                "min-h-10 rounded-full border px-3.5 py-2 text-[11.5px] font-medium transition-colors duration-150",
+                                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
+                                selected
+                                  ? "border-mint/35 bg-mint/[0.1] text-mint"
+                                  : "border-line bg-[#080d0a] text-mist hover:border-line-strong hover:text-ink",
+                              )}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="mt-1.5 text-[10.5px] text-dim">
+                        Toca una etiqueta para marcarla; tócala otra vez para quitarla.
+                      </p>
+                    </fieldset>
+
+                    {/* Notas */}
+                    <div className="mt-4">
+                      <div className="mb-2 flex items-center justify-between gap-3">
+                        <label htmlFor="trade-notes" className="text-[12.5px] font-semibold text-[#d2ded6]">
+                          Notas <span className="font-normal text-dim">(opcional)</span>
+                        </label>
+                        <span className="font-mono text-[9px] text-faint">{notas.length}/600</span>
+                      </div>
+                      <textarea
+                        id="trade-notes"
+                        name="notas"
+                        rows={2}
+                        maxLength={600}
+                        value={notas}
+                        onChange={(event) => setNotas(event.target.value)}
+                        disabled={isSaving}
+                        placeholder="¿Qué viste? ¿Cómo gestionaste?…"
+                        className="field min-h-[78px] resize-none px-4 py-3 text-[13px] leading-relaxed"
+                      />
+                    </div>
+                  </>
+                ) : null}
               </>
             )}
           </div>
@@ -650,7 +793,7 @@ export function TradeFormDialog({
                 ) : (
                   <>
                     <Check className="size-4" strokeWidth={2.2} aria-hidden="true" />
-                    {isEdit ? "Guardar cambios" : "Registrar operación"}
+                    {isEdit ? "Guardar cambios" : "Registrar en Bitácora"}
                   </>
                 )}
               </button>
