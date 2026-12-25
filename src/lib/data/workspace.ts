@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { fetchAllTrades } from "@/lib/supabase/trades";
 import { normalizePortfolioStartDate } from "@/lib/tradingAnalytics";
 import type {
   Asset,
@@ -42,8 +43,6 @@ const SYSTEM_ASSET_COLUMNS =
   "id, system_id, asset_id, sesion, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
 const RULE_COLUMNS =
   "id, portfolio_id, system_id, asset_id, system_asset_id, incluido_en_simulacion, created_at";
-const TRADE_COLUMNS =
-  "id, system_id, asset_id, system_asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo), system_asset:system_assets(id, sesion, desplazamiento_dia, orden_intradia)";
 
 function toNumber(value: unknown, fallback = 0): number {
   const parsed = typeof value === "number" ? value : Number(value);
@@ -321,12 +320,7 @@ export const getMasterTrades = cache(async (): Promise<QueryResult<Trade[]>> => 
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return notConfigured();
-    const { data, error } = await supabase
-      .from("trades")
-      .select(TRADE_COLUMNS)
-      .order("fecha_operativa", { ascending: true })
-      .order("created_at", { ascending: true })
-      .returns<Record<string, unknown>[]>();
+    const { data, error } = await fetchAllTrades(supabase);
     if (error) return { data: null, error: mapDatabaseError(error, "trades") };
     return { data: (data ?? []).map(normalizeTrade), error: null };
   } catch (error) {

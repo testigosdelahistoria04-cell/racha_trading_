@@ -37,6 +37,8 @@ import {
 } from "@/lib/portfolio/selection";
 import { normalizeSessionLabel, sessionLabelError } from "@/lib/portfolio/session";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { fetchAllRows } from "@/lib/supabase/pagination";
+import { fetchAllTrades } from "@/lib/supabase/trades";
 import {
   isTradeIncludedByPortfolioStartDate,
   normalizePortfolioStartDate,
@@ -223,9 +225,6 @@ const SYSTEM_ASSET_COLUMNS =
   "id, system_id, asset_id, sesion, desplazamiento_dia, orden_intradia, asset:assets(id, simbolo)";
 const RULE_COLUMNS =
   "id, portfolio_id, system_id, asset_id, system_asset_id, incluido_en_simulacion, created_at";
-// `imagen_url` no se usa en ninguna vista: no se pide al servidor.
-const TRADE_COLUMNS =
-  "id, system_id, asset_id, system_asset_id, fecha_operativa, resultado_r, rr_planificado, etiqueta_ejecucion, notas, created_at, es_demo, asset:assets(id, simbolo), system:systems(id, nombre, rr_objetivo, activo), system_asset:system_assets(id, sesion, desplazamiento_dia, orden_intradia)";
 
 type SupabaseBrowser = NonNullable<ReturnType<typeof getSupabaseBrowserClient>>;
 type DbErrorLike = { code?: string | null; message?: string | null };
@@ -533,11 +532,8 @@ async function fetchWorkspaceSnapshot(supabase: SupabaseBrowser): Promise<FetchO
           .order("created_at", { ascending: true }),
         supabase.from("system_assets").select(SYSTEM_ASSET_COLUMNS).order("id", { ascending: true }),
         supabase.from("portfolio_rules").select(RULE_COLUMNS).order("id", { ascending: true }),
-        supabase
-          .from("trades")
-          .select(TRADE_COLUMNS)
-          .order("fecha_operativa", { ascending: true })
-          .order("created_at", { ascending: true }),
+        // Lee TODA la bitácora: PostgREST corta cada respuesta a 1,000 filas.
+        fetchAllTrades(supabase),
       ]);
 
     const firstFailure = [
@@ -652,10 +648,15 @@ async function countDemoTrades(
   if (count !== null) return { error: null, count };
 
   // Si el proxy no devuelve Content-Range, contar listando las filas.
-  const { data, error: listError } = await supabase
-    .from("trades")
-    .select("id")
-    .eq("es_demo", true);
+  const { data, error: listError } = await fetchAllRows<{ id: string }, DbErrorLike>(
+    (from, to) =>
+      supabase
+        .from("trades")
+        .select("id")
+        .eq("es_demo", true)
+        .order("id", { ascending: true })
+        .range(from, to),
+  );
   if (listError) return { error: listError, count: 0 };
   return { error: null, count: data?.length ?? 0 };
 }
