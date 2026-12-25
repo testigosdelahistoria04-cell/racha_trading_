@@ -2,6 +2,7 @@ import palette from "./reportPalette.json";
 import {
   buildPerformanceReportFilename,
   formatReportMoney,
+  formatReportMoneyAmount,
   formatReportPercent,
   formatReportR,
   type PerformanceReport,
@@ -39,6 +40,17 @@ const EMPTY_ROW_HEIGHT = 66;
 const FOOTER_PILL_HEIGHT = 37;
 const FOOTER_PILL_GAP = 5;
 const FOOTER_BRAND_HEIGHT = 24;
+const AXI_HERO_ROW_HEIGHT = 18;
+const AXI_NOTE_LINE_HEIGHT = 11.5;
+const AXI_FOOTER_BADGE_TOP_OFFSET = 10;
+const AXI_FOOTER_GRID_TOP_OFFSET = 26;
+const AXI_FOOTER_ROW_HEIGHT = 26;
+const AXI_FOOTER_NOTE_LINE_HEIGHT = 10.5;
+const AXI_FOOTER_BOTTOM_PADDING = 10;
+const AXI_HERO_LOSS_NOTE =
+  "Las pérdidas solo afectan tu cuenta base. El Profit Share solo aplica sobre ganancias netas positivas.";
+const AXI_FOOTER_LOSS_NOTE =
+  "Pérdidas solo en tu cuenta base · Profit Share no aplica sobre resultados negativos";
 
 type FontFamily = "sans" | "mono";
 
@@ -64,6 +76,33 @@ type KpiScene = {
   valueSize: number;
   subSize: number;
   subColor: string;
+};
+
+export type AxiSceneTone = "ink" | "mint" | "coral" | "mist";
+
+export type AxiSceneRow = {
+  label: string;
+  value: string;
+  tone: AxiSceneTone;
+};
+
+export type AxiHeroLayout = {
+  dividerY: number;
+  badgeY: number;
+  badgeSize: number;
+  rowsTop: number;
+  rowHeight: number;
+  rows: AxiSceneRow[];
+  noteY: number | null;
+  noteLines: string[];
+};
+
+export type AxiFooterLayout = {
+  top: number;
+  height: number;
+  badgeSize: number;
+  rows: AxiSceneRow[];
+  noteLines: string[];
 };
 
 export type ReportInfographicRowLayout = {
@@ -107,6 +146,10 @@ export type ReportInfographicLayout = {
   efficiencyPillTop: number;
   balancePillTop: number;
   footerBrandTop: number;
+  /** Proyección Axi Select dentro de la tarjeta principal (hero). */
+  axiHero: AxiHeroLayout | null;
+  /** Bloque Axi Select del pie; null si la cuenta no es del programa. */
+  axiFooter: AxiFooterLayout | null;
 };
 
 export type ReportInfographicRenderOptions = {
@@ -282,6 +325,18 @@ function rowColor(sign: PerformanceReportSign): string {
   return palette.gold;
 }
 
+function axiToneForValue(value: number): AxiSceneTone {
+  if (Math.abs(value) <= 1e-9) return "ink";
+  return value > 0 ? "mint" : "coral";
+}
+
+function axiToneColor(tone: AxiSceneTone): string {
+  if (tone === "mint") return palette.mintBright;
+  if (tone === "coral") return palette.coral;
+  if (tone === "mist") return palette.mist;
+  return palette.ink;
+}
+
 function signOfValue(value: number): PerformanceReportSign {
   if (Math.abs(value) <= 1e-9) return "flat";
   return value > 0 ? "positive" : "negative";
@@ -359,6 +414,55 @@ export function computeReportInfographicLayout(
 ): ReportInfographicLayout {
   const { displayMode } = options;
   const summary = report.summary;
+  const axi = report.axiSelect;
+  const axiHeroRows: AxiSceneRow[] = axi
+    ? [
+        {
+          label: "PNL DE LA CUENTA BASE",
+          value: formatReportMoney(axi.basePnlUsd, report.currency),
+          tone: axiToneForValue(axi.basePnlUsd),
+        },
+        {
+          label: "CAPITAL DE ASIGNACIÓN SIMULADO",
+          value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
+          tone: "ink",
+        },
+        {
+          label: "PNL DE ASIGNACIÓN",
+          value: formatReportMoney(axi.pnlAsignacion, report.currency),
+          tone: axiToneForValue(axi.pnlAsignacion),
+        },
+        {
+          label: "GANANCIA NETA RETIRABLE (PROFIT SHARE)",
+          value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
+          tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
+        },
+      ]
+    : [];
+  const axiFooterRows: AxiSceneRow[] = axi
+    ? [
+        {
+          label: "PNL CUENTA BASE",
+          value: formatReportMoney(axi.basePnlUsd, report.currency),
+          tone: axiToneForValue(axi.basePnlUsd),
+        },
+        {
+          label: "CAPITAL DE ASIGNACIÓN",
+          value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
+          tone: "ink",
+        },
+        {
+          label: "PNL DE ASIGNACIÓN",
+          value: formatReportMoney(axi.pnlAsignacion, report.currency),
+          tone: axiToneForValue(axi.pnlAsignacion),
+        },
+        {
+          label: "GANANCIA NETA RETIRABLE",
+          value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
+          tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
+        },
+      ]
+    : [];
   let cursor = 22;
 
   /* Cabecera --------------------------------------------------------------- */
@@ -450,9 +554,82 @@ export function computeReportInfographicLayout(
     color: palette.ink,
   });
   const heroAssetsY = heroY;
-  heroY += heroAssetLines.length * heroAssetLineHeight + 15;
+  const heroAssetsBottom = heroY + heroAssetLines.length * heroAssetLineHeight;
+  let axiHero: AxiHeroLayout | null = null;
+  if (axi) {
+    const dividerY = heroAssetsBottom + 5;
+    const badgeY = dividerY + 11;
+    const badgeSize = fitTextSize(
+      ctx,
+      axi.badgeLabel,
+      heroInnerWidth,
+      8,
+      6.4,
+      600,
+      "mono",
+      0.45,
+    );
+    const rowsTop = badgeY + 10 + 7;
+    let noteY: number | null = null;
+    let noteLines: string[] = [];
+    let bottom = rowsTop + axiHeroRows.length * AXI_HERO_ROW_HEIGHT;
+    if (axi.esNegativo) {
+      noteY = bottom + 4;
+      noteLines = wrapText(ctx, AXI_HERO_LOSS_NOTE, heroInnerWidth, {
+        size: 8.2,
+        weight: 550,
+        color: palette.mist,
+      });
+      bottom = noteY + noteLines.length * AXI_NOTE_LINE_HEIGHT;
+    }
+    heroY = bottom + 15;
+    axiHero = {
+      dividerY,
+      badgeY,
+      badgeSize,
+      rowsTop,
+      rowHeight: AXI_HERO_ROW_HEIGHT,
+      rows: axiHeroRows,
+      noteY,
+      noteLines,
+    };
+  } else {
+    heroY = heroAssetsBottom + 15;
+  }
   const heroHeight = heroY - heroTop;
   cursor = heroTop + heroHeight + 14;
+
+  const axiFooterNoteLines =
+    axi && axi.esNegativo
+      ? wrapText(ctx, AXI_FOOTER_LOSS_NOTE, CONTENT_WIDTH - 28, {
+          size: 7.5,
+          weight: 550,
+          color: palette.mist,
+        })
+      : [];
+  const axiFooterDraft: Omit<AxiFooterLayout, "top"> | null = axi
+    ? {
+        height:
+          AXI_FOOTER_GRID_TOP_OFFSET +
+          AXI_FOOTER_ROW_HEIGHT * 2 +
+          (axiFooterNoteLines.length > 0
+            ? 4 + axiFooterNoteLines.length * AXI_FOOTER_NOTE_LINE_HEIGHT
+            : 0) +
+          AXI_FOOTER_BOTTOM_PADDING,
+        badgeSize: fitTextSize(
+          ctx,
+          axi.badgeLabel,
+          CONTENT_WIDTH - 28,
+          7.6,
+          6.4,
+          600,
+          "mono",
+          0.45,
+        ),
+        rows: axiFooterRows,
+        noteLines: axiFooterNoteLines,
+      }
+    : null;
 
   /* KPI ------------------------------------------------------------------- */
   const kpiTop = cursor;
@@ -555,6 +732,8 @@ export function computeReportInfographicLayout(
       rows,
       emptyTop,
       emptyHeight: EMPTY_ROW_HEIGHT,
+      axiHero,
+      axiFooter: axiFooterDraft,
       contentBottom: cursor,
     });
   }
@@ -588,39 +767,56 @@ export function computeReportInfographicLayout(
     rows,
     emptyTop: cursor,
     emptyHeight: 0,
+    axiHero,
+    axiFooter: axiFooterDraft,
     contentBottom: cursor,
   });
 }
 
+type ReportInfographicLayoutDraft = Omit<
+  ReportInfographicLayout,
+  | "width"
+  | "height"
+  | "footerTop"
+  | "efficiencyPillTop"
+  | "balancePillTop"
+  | "footerBrandTop"
+  | "axiFooter"
+> & {
+  contentBottom: number;
+  axiFooter: Omit<AxiFooterLayout, "top"> | null;
+};
+
 function finishLayout(
-  partial: Omit<
-    ReportInfographicLayout,
-    | "width"
-    | "height"
-    | "footerTop"
-    | "efficiencyPillTop"
-    | "balancePillTop"
-    | "footerBrandTop"
-  > & { contentBottom: number },
+  partial: ReportInfographicLayoutDraft,
 ): ReportInfographicLayout {
-  const footerHeight =
+  const footerBaseHeight =
     FOOTER_PILL_HEIGHT * 2 + FOOTER_PILL_GAP + 14 + FOOTER_BRAND_HEIGHT;
+  const axiFooterExtraHeight = partial.axiFooter
+    ? partial.axiFooter.height + FOOTER_PILL_GAP
+    : 0;
+  const footerHeight = footerBaseHeight + axiFooterExtraHeight;
   const height = Math.max(
     REPORT_INFOGRAPHIC_MIN_HEIGHT,
     partial.contentBottom + footerHeight + 20,
   );
   const footerTop = Math.max(partial.contentBottom, height - 20 - footerHeight);
-  const efficiencyPillTop = footerTop;
+  const axiFooter = partial.axiFooter
+    ? { ...partial.axiFooter, top: footerTop }
+    : null;
+  const efficiencyPillTop = footerTop + axiFooterExtraHeight;
   const balancePillTop = efficiencyPillTop + FOOTER_PILL_HEIGHT + FOOTER_PILL_GAP;
   const footerBrandTop = balancePillTop + FOOTER_PILL_HEIGHT + 14;
 
-  const { contentBottom: _contentBottom, ...rest } = partial;
+  const { contentBottom: _contentBottom, axiFooter: _axiFooter, ...rest } = partial;
   void _contentBottom;
+  void _axiFooter;
 
   return {
     width: REPORT_INFOGRAPHIC_WIDTH,
     height,
     ...rest,
+    axiFooter,
     footerTop,
     efficiencyPillTop,
     balancePillTop,
@@ -764,13 +960,20 @@ export function drawPerformanceReportInfographic(
   drawPanel(ctx, heroX, layout.heroTop, CONTENT_WIDTH, layout.heroHeight, 20, style.fill, style.border, 1.1);
 
   const heroInnerX = heroX + 18;
-  drawTrackedText(ctx, "RESULTADO NETO DEL PERÍODO", heroInnerX, layout.heroEyebrowY, {
-    size: 8.4,
-    weight: 600,
-    family: "mono",
-    color: palette.mist,
-    tracking: 0.75,
-  });
+  const heroInnerWidth = CONTENT_WIDTH - 36;
+  drawTrackedText(
+    ctx,
+    report.axiSelect ? "PNL DE LA CUENTA BASE · PERÍODO" : "RESULTADO NETO DEL PERÍODO",
+    heroInnerX,
+    layout.heroEyebrowY,
+    {
+      size: 8.4,
+      weight: 600,
+      family: "mono",
+      color: palette.mist,
+      tracking: 0.75,
+    },
+  );
 
   if (displayMode === "BOTH" && layout.heroSecondaryTop !== null && layout.heroSecondarySize !== null) {
     drawTrackedText(ctx, formatReportR(summary.totalR), heroInnerX, layout.heroMainTop, {
@@ -815,6 +1018,72 @@ export function drawPerformanceReportInfographic(
       { size: 10.2, weight: 600, color: palette.ink },
     );
   });
+
+  if (layout.axiHero && report.axiSelect) {
+    const scene = layout.axiHero;
+    ctx.save();
+    ctx.strokeStyle = palette.cardBorderStrong;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(heroInnerX, scene.dividerY + 0.5);
+    ctx.lineTo(heroInnerX + heroInnerWidth, scene.dividerY + 0.5);
+    ctx.stroke();
+    ctx.restore();
+
+    drawTrackedText(ctx, report.axiSelect.badgeLabel, heroInnerX, scene.badgeY, {
+      size: scene.badgeSize,
+      weight: 600,
+      family: "mono",
+      color: palette.mint,
+      tracking: 0.45,
+    });
+
+    scene.rows.forEach((row, index) => {
+      const y = scene.rowsTop + index * scene.rowHeight;
+      drawTrackedText(ctx, row.label, heroInnerX, y + 2.4, {
+        size: 6.85,
+        weight: 600,
+        family: "mono",
+        color: palette.dim,
+        tracking: 0.4,
+      });
+      const valueSize = fitTextSize(
+        ctx,
+        row.value,
+        heroInnerWidth * 0.46,
+        10.7,
+        7.4,
+        700,
+        "sans",
+        -0.25,
+      );
+      drawTrackedText(
+        ctx,
+        row.value,
+        heroInnerX + heroInnerWidth,
+        y,
+        {
+          size: valueSize,
+          weight: 700,
+          color: axiToneColor(row.tone),
+          tracking: -0.25,
+        },
+        "right",
+      );
+    });
+
+    if (scene.noteY !== null) {
+      scene.noteLines.forEach((line, index) => {
+        drawTrackedText(
+          ctx,
+          line,
+          heroInnerX,
+          scene.noteY! + index * AXI_NOTE_LINE_HEIGHT,
+          { size: 8.2, weight: 550, color: palette.mist },
+        );
+      });
+    }
+  }
 
   /* KPI ------------------------------------------------------------------- */
   layout.kpiItems.forEach((item, index) => {
@@ -967,6 +1236,81 @@ export function drawPerformanceReportInfographic(
   }
 
   /* Pie ------------------------------------------------------------------- */
+  if (layout.axiFooter && report.axiSelect) {
+    const axiFooter = layout.axiFooter;
+    const axiFooterX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
+    const axiFooterTop = axiFooter.top;
+    drawPanel(
+      ctx,
+      axiFooterX,
+      axiFooterTop,
+      CONTENT_WIDTH,
+      axiFooter.height,
+      18,
+      palette.pillFill,
+      palette.cardBorder,
+    );
+    const axiInnerX = axiFooterX + 14;
+    const axiInnerWidth = CONTENT_WIDTH - 28;
+    drawTrackedText(
+      ctx,
+      report.axiSelect.badgeLabel,
+      axiInnerX,
+      axiFooterTop + AXI_FOOTER_BADGE_TOP_OFFSET,
+      {
+        size: axiFooter.badgeSize,
+        weight: 600,
+        family: "mono",
+        color: palette.mint,
+        tracking: 0.45,
+      },
+    );
+    const gridTop = axiFooterTop + AXI_FOOTER_GRID_TOP_OFFSET;
+    const columnGap = 16;
+    const cellWidth = (axiInnerWidth - columnGap) / 2;
+    axiFooter.rows.forEach((row, index) => {
+      const column = index % 2;
+      const rowIndex = Math.floor(index / 2);
+      const cellX = axiInnerX + column * (cellWidth + columnGap);
+      const cellY = gridTop + rowIndex * AXI_FOOTER_ROW_HEIGHT;
+      drawTrackedText(ctx, row.label, cellX, cellY, {
+        size: 6.8,
+        weight: 600,
+        family: "mono",
+        color: palette.dim,
+        tracking: 0.45,
+      });
+      const valueSize = fitTextSize(
+        ctx,
+        row.value,
+        cellWidth,
+        10.3,
+        7.2,
+        700,
+        "sans",
+        -0.2,
+      );
+      drawTrackedText(ctx, row.value, cellX, cellY + 11, {
+        size: valueSize,
+        weight: 700,
+        color: axiToneColor(row.tone),
+        tracking: -0.2,
+      });
+    });
+    if (axiFooter.noteLines.length > 0) {
+      const noteTop = gridTop + AXI_FOOTER_ROW_HEIGHT * 2 + 4;
+      axiFooter.noteLines.forEach((line, index) => {
+        drawTrackedText(
+          ctx,
+          line,
+          axiInnerX,
+          noteTop + index * AXI_FOOTER_NOTE_LINE_HEIGHT,
+          { size: 7.5, weight: 550, color: palette.mist },
+        );
+      });
+    }
+  }
+
   const efficiencyText =
     summary.totalTrades > 0
       ? `${summary.wins} de ${summary.totalTrades} ganados (${formatReportPercent(summary.winRatePct)})`

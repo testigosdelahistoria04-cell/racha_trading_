@@ -85,6 +85,10 @@ export type PortfolioWriteInput = Pick<
   | "max_total_dd_pct"
   | "tipo_dd_total"
   | "fecha_inicio"
+  | "es_axi_select"
+  | "axi_fase"
+  | "axi_multiplicador"
+  | "axi_profit_share"
 >;
 
 export type PortfolioRuleInput = {
@@ -212,7 +216,7 @@ type WorkspaceContextValue = WorkspaceState & {
 /* ========================================================================== */
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, created_at";
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, es_axi_select, axi_fase, axi_multiplicador, axi_profit_share, created_at";
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
@@ -267,6 +271,11 @@ function normalizeDrawdownType(value: unknown): DrawdownType {
 }
 
 function normalizePortfolioRow(row: Record<string, unknown>): Portfolio {
+  const rawAxiMultiplier = Number(row.axi_multiplicador);
+  const rawAxiShare =
+    row.axi_profit_share === null || row.axi_profit_share === undefined
+      ? 1
+      : Number(row.axi_profit_share);
   return {
     id: String(row.id),
     nombre: String(row.nombre ?? ""),
@@ -285,6 +294,18 @@ function normalizePortfolioRow(row: Record<string, unknown>): Portfolio {
     tipo_dd_total: normalizeDrawdownType(row.tipo_dd_total),
     es_demo: Boolean(row.es_demo),
     fecha_inicio: normalizePortfolioStartDate(row.fecha_inicio),
+    es_axi_select: Boolean(row.es_axi_select),
+    axi_fase:
+      typeof row.axi_fase === "string" && row.axi_fase.trim()
+        ? row.axi_fase.trim()
+        : null,
+    axi_multiplicador:
+      Number.isFinite(rawAxiMultiplier) && rawAxiMultiplier > 0
+        ? rawAxiMultiplier
+        : 1,
+    axi_profit_share: Number.isFinite(rawAxiShare)
+      ? Math.min(1, Math.max(0, rawAxiShare))
+      : 1,
     created_at: String(row.created_at ?? ""),
   };
 }
@@ -458,7 +479,7 @@ function mapDatabaseError(error: DbErrorLike, context: string): WorkspaceError {
     return {
       kind: "schema_missing",
       message:
-        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql en el SQL Editor de Supabase y recarga esta página.",
+        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql y supabase/migration_axi_select.sql en el SQL Editor de Supabase y recarga esta página.",
     };
   }
 
@@ -702,7 +723,18 @@ function portfolioFailure(error: DbErrorLike): MutationFailure {
   if (code === "23514" || message.includes("check constraint")) {
     return {
       message:
-        "Algún valor no cumple las reglas de la cuenta. Revisa capital, riesgo, moneda y límites de drawdown.",
+        "Algún valor no cumple las reglas de la cuenta. Revisa capital, riesgo, moneda, límites de drawdown y configuración Axi Select.",
+    };
+  }
+  if (
+    code === "42703" ||
+    code === "PGRST204" ||
+    message.includes("schema cache") ||
+    message.includes("does not exist")
+  ) {
+    return {
+      message:
+        "El esquema aún no incluye los campos de Axi Select. Ejecuta supabase/migration_axi_select.sql en el SQL Editor de Supabase y recarga la página.",
     };
   }
   if (isPermissionError(error)) {

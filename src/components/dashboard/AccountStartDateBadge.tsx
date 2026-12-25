@@ -78,6 +78,10 @@ function ActiveStartDateBadge({
         max_total_dd_pct: portfolio.max_total_dd_pct,
         tipo_dd_total: portfolio.tipo_dd_total,
         fecha_inicio: nextDate,
+        es_axi_select: portfolio.es_axi_select,
+        axi_fase: portfolio.axi_fase,
+        axi_multiplicador: portfolio.axi_multiplicador,
+        axi_profit_share: portfolio.axi_profit_share,
       },
       pairs,
     );

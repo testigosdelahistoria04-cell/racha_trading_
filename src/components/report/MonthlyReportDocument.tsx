@@ -1,4 +1,5 @@
 import { BrandLockup } from "@/components/brand/Brand";
+import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { WEEKDAY_SHORT_ES, type CalendarDaySign } from "@/lib/calendar";
 import {
   cn,
@@ -197,9 +198,14 @@ export function MonthlyReportDocument({ report }: { report: MonthlyReport }) {
             <p className="font-mono text-[8px] font-semibold uppercase tracking-[0.16em] text-mint">
               Cuenta auditada
             </p>
-            <h1 className="mt-1 break-words text-[27px] font-bold leading-[1.05] tracking-[-0.045em] text-ink">
-              {report.accountName}
-            </h1>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+              <h1 className="break-words text-[27px] font-bold leading-[1.05] tracking-[-0.045em] text-ink">
+                {report.accountName}
+              </h1>
+              {report.axiSelect ? (
+                <AxiSelectBadge label={report.axiSelect.badgeLabel} size="xs" />
+              ) : null}
+            </div>
           </div>
           <p className="shrink-0 text-right text-[17px] font-semibold leading-tight tracking-[-0.03em] text-ink">
             {report.monthLabel}
@@ -219,6 +225,65 @@ export function MonthlyReportDocument({ report }: { report: MonthlyReport }) {
           <Fact label="Límite drawdown máx." value={drawdownLimitLabel} />
         </dl>
       </header>
+
+      {report.axiSelect ? (
+        <section
+          className="mt-3 break-inside-avoid rounded-[10px] border border-sky/25 bg-sky/[0.055] px-3 py-2.5"
+          aria-label="Resumen Axi Select del mes"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <p className="font-mono text-[7.5px] font-semibold uppercase tracking-[0.12em] text-sky">
+              Axi Select · Ganancia Neta Retirable estimada
+            </p>
+            <p
+              className={cn(
+                "font-mono text-[17px] font-semibold leading-none tracking-[-0.04em] tabular-nums",
+                report.axiSelect.gananciaNetaRetirable > 0.005
+                  ? "text-mint"
+                  : "text-ink",
+              )}
+            >
+              {signedCurrency(report.axiSelect.gananciaNetaRetirable, currency)}
+            </p>
+          </div>
+          <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[8px] leading-snug">
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-dim">PnL cuenta base</dt>
+              <dd
+                className={cn(
+                  "font-mono text-[9px] font-semibold tabular-nums",
+                  toneForValue(report.axiSelect.basePnlUsd),
+                )}
+              >
+                {signedCurrency(report.axiSelect.basePnlUsd, currency)}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-dim">Capital de asignación simulado</dt>
+              <dd className="font-mono text-[9px] font-semibold tabular-nums text-ink">
+                {formatCurrency(report.axiSelect.capitalAsignacion, currency)}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-dim">PnL de asignación</dt>
+              <dd
+                className={cn(
+                  "font-mono text-[9px] font-semibold tabular-nums",
+                  toneForValue(report.axiSelect.pnlAsignacion),
+                )}
+              >
+                {signedCurrency(report.axiSelect.pnlAsignacion, currency)}
+              </dd>
+            </div>
+          </dl>
+          {report.axiSelect.esNegativo ? (
+            <p className="mt-1.5 text-[8px] leading-snug text-coral">
+              Las pérdidas solo afectan tu cuenta base: el Profit Share no aplica sobre
+              resultados negativos y lo retirable es {formatCurrency(0, currency)}.
+            </p>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* Tarjetas resumen */}
       <section className="mt-4" aria-label="Resumen ejecutivo del mes">

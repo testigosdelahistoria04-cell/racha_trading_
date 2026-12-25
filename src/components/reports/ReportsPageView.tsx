@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState, type KeyboardEvent } from "react";
+import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { ReportInfographicCanvas } from "@/components/reports/ReportInfographicCanvas";
@@ -19,6 +20,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { cn, formatPercent } from "@/lib/format";
 import {
   buildPerformanceReport,
+  formatReportMoney,
   hasTradesInReportPeriod,
   latestReportAnchor,
   normalizeReportAnchor,
@@ -373,14 +375,44 @@ export function ReportsPageView() {
                     Cuenta activa
                   </p>
                 </div>
-                <p className="mt-2 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
-                  {reportingPortfolio.nombre}
-                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                  <p className="break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
+                    {reportingPortfolio.nombre}
+                  </p>
+                  {report.axiSelect ? (
+                    <AxiSelectBadge label={report.axiSelect.badgeLabel} />
+                  ) : null}
+                </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-mist">
                   Riesgo {formatPercent(reportingPortfolio.riesgo_por_operacion, { fraction: true, decimals: 2 })} por operación ·{" "}
                   {reportingPortfolio.interes_compuesto ? "interés compuesto" : "riesgo fijo"} ·{" "}
                   {report.currency}
                 </p>
+                {report.axiSelect ? (
+                  <div className="mt-3 rounded-xl border border-sky/15 bg-sky/[0.045] px-3 py-2.5">
+                    <p className="font-mono text-[8.5px] font-semibold uppercase tracking-[0.13em] text-dim">
+                      Ganancia Neta Retirable estimada
+                    </p>
+                    <p
+                      className={cn(
+                        "mt-1 font-mono text-[17px] font-medium leading-none tracking-[-0.04em] tabular-nums",
+                        report.axiSelect.gananciaNetaRetirable > 0
+                          ? "text-mint"
+                          : "text-ink",
+                      )}
+                    >
+                      {formatReportMoney(
+                        report.axiSelect.gananciaNetaRetirable,
+                        report.currency,
+                      )}
+                    </p>
+                    <p className="mt-1.5 text-[10px] leading-snug text-dim">
+                      {report.axiSelect.esNegativo
+                        ? "Período negativo: las pérdidas solo afectan tu cuenta base y lo retirable es $0,00."
+                        : `Incluye el multiplicador ${report.axiSelect.multiplicador}x y el Profit Share.`}
+                    </p>
+                  </div>
+                ) : null}
                 <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
                   La infografía usa las operaciones y los ajustes de riesgo en vivo de esta cuenta.
                   No modifica ni guarda datos en Supabase.

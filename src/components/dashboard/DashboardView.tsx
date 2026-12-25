@@ -4,6 +4,7 @@ import { WalletCards } from "lucide-react";
 import Link from "next/link";
 import { DailyCapitalChart } from "@/components/analytics/DailyCapitalChart";
 import { HealthSection } from "@/components/analytics/AnalyticsView";
+import { AxiSelectSummaryCard } from "@/components/axi/AxiSelectSummaryCard";
 import { AccountAssetsCard } from "@/components/dashboard/AccountAssetsCard";
 import { AccountDnaCard } from "@/components/dashboard/AccountDnaCard";
 import { AccountStartDateBadge } from "@/components/dashboard/AccountStartDateBadge";
@@ -106,6 +107,11 @@ export function DashboardView() {
       ) : (
         <div className="mt-4 space-y-4 sm:mt-5 sm:space-y-5">
           <SimulationMoneyKpis analytics={analytics} />
+
+          <AxiSelectSummaryCard
+            portfolio={simulationPortfolio ?? selected}
+            analytics={analytics}
+          />
 
           <MetricsGrid metrics={metrics} />
 

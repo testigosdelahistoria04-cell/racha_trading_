@@ -1,4 +1,8 @@
 import type { Portfolio, Trade } from "@/types/trading";
+import {
+  buildAxiSelectProjectionForPortfolio,
+  type AxiSelectProjection,
+} from "./axiSelect";
 import { MONTH_NAMES_ES, WEEKDAY_NAMES_ES } from "./calendar";
 import { getBogotaDateTime, isValidIsoDate } from "./tradingAnalytics";
 
@@ -49,7 +53,13 @@ export type PerformanceReportTrade = Pick<
 export type PerformanceReportPortfolio = Pick<
   Portfolio,
   "nombre" | "capital_base" | "riesgo_por_operacion" | "interes_compuesto" | "moneda"
->;
+> &
+  Partial<
+    Pick<
+      Portfolio,
+      "es_axi_select" | "axi_fase" | "axi_multiplicador" | "axi_profit_share"
+    >
+  >;
 
 export type PerformanceReportInput = {
   trades: readonly PerformanceReportTrade[];
@@ -132,6 +142,11 @@ export type PerformanceReport = {
   statusLabel: string;
   todayBogota: string;
   generatedAtBogota: ReturnType<typeof getBogotaDateTime>;
+  /**
+   * Proyección Axi Select del período (PnL de cuenta base → asignación →
+   * neto retirable). null si la cuenta no pertenece al programa.
+   */
+  axiSelect: AxiSelectProjection | null;
 };
 
 /* ========================================================================== */
@@ -378,6 +393,12 @@ export function formatReportMoney(value: number, currency = "USD"): string {
   const amount = formatDecimal(Math.abs(safe), 2);
   if (safe === 0) return `${symbol}${amount}`;
   return `${safe > 0 ? "+" : MINUS}${symbol}${amount}`;
+}
+
+/** Magnitud sin signo, p. ej. «$25.000,00» para el capital de asignación. */
+export function formatReportMoneyAmount(value: number, currency = "USD"): string {
+  const safe = normalizedForDecimals(value, 2);
+  return `${reportCurrencySymbol(currency)}${formatDecimal(Math.abs(safe), 2)}`;
 }
 
 /** 75% · 66,7% · 0% · «—» cuando todavía no hay muestra. */
@@ -681,5 +702,9 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
     statusLabel: STATUS_LABELS[range.period][status],
     todayBogota,
     generatedAtBogota,
+    axiSelect: buildAxiSelectProjectionForPortfolio(input.portfolio, {
+      capitalBase,
+      basePnlUsd: totalUsd,
+    }),
   };
 }

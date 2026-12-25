@@ -25,6 +25,17 @@ export type Portfolio = {
    * inhabilitados para esta cuenta. `null` = todo el historial.
    */
   fecha_inicio: string | null;
+  /** Cuenta perteneciente al programa de fondeo Axi Select. */
+  es_axi_select: boolean;
+  /**
+   * Fase del programa (Seed, Incubation, Acceleration, Pro, Pro 500, Pro M o
+   * Personalizada). null cuando la cuenta no pertenece a Axi Select.
+   */
+  axi_fase: string | null;
+  /** Multiplicador de asignación: 25 = 25x. */
+  axi_multiplicador: number;
+  /** Fracción del Profit Share: 0.5 = 50 %. */
+  axi_profit_share: number;
   created_at: string;
 };
 

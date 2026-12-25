@@ -63,6 +63,15 @@ create table if not exists public.portfolios (
   -- Corte operativo opcional: NULL = toda la bitácora; con fecha solo cuentan
   -- las operaciones cuya fecha_operativa sea igual o posterior.
   fecha_inicio          date,
+  -- Programa Axi Select: la cuenta base proyecta su PnL a una cuenta de
+  -- asignación (capital × multiplicador) y el Profit Share define la parte
+  -- retirable. Los campos son inocuos cuando es_axi_select = false.
+  es_axi_select         boolean not null default false,
+  axi_fase              text,
+  axi_multiplicador     numeric(10, 2) not null default 1
+                          check (axi_multiplicador > 0),
+  axi_profit_share      numeric(5, 4) not null default 1
+                          check (axi_profit_share >= 0 and axi_profit_share <= 1),
   created_at            timestamptz not null default now(),
   constraint portfolios_user_nombre_key unique (user_id, nombre)
 );
@@ -71,6 +80,10 @@ comment on table  public.portfolios is 'Cuentas / portafolios. Solo guardan regl
 comment on column public.portfolios.riesgo_por_operacion is 'Fracción del capital arriesgada por operación: 0.01 = 1 %.';
 comment on column public.portfolios.es_demo is 'true = cuenta demo. Solo lee operaciones demo (trades.es_demo = true).';
 comment on column public.portfolios.fecha_inicio is 'Fecha de inicio operativa (YYYY-MM-DD). Solo cuentan las operaciones con fecha_operativa >= fecha_inicio. NULL = todo el historial.';
+comment on column public.portfolios.es_axi_select is 'true = la cuenta pertenece al programa Axi Select y proyecta su PnL a una cuenta de asignación.';
+comment on column public.portfolios.axi_fase is 'Fase Axi Select: Seed, Incubation, Acceleration, Pro, Pro 500, Pro M o Personalizada. NULL si no aplica.';
+comment on column public.portfolios.axi_multiplicador is 'Multiplicador de asignación Axi Select (25 = 25x). Solo aplica si es_axi_select = true.';
+comment on column public.portfolios.axi_profit_share is 'Profit Share como fracción 0–1 (0.50 = 50 %). Solo se aplica sobre ganancias netas positivas.';
 
 -- 1.2 Catálogo global de símbolos. El R:R ya no vive aquí: vive en systems.
 create table if not exists public.assets (

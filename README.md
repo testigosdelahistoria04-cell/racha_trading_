@@ -21,7 +21,7 @@ Next.js (App Router) · TypeScript · Tailwind CSS · Recharts · Supabase.
 | --- | --- | --- |
 | **Bitácora Maestra** | Cada operación real **una vez**, por usuario + sesión configurada (Sistema R:R + Activo + Sesión), con fecha, resultado, plan, etiqueta, notas y captura. | `trades` |
 | **Sistemas operativos** | Tipos de operativa R:R y las sesiones de cada activo, con su etiqueta (`Única`, `Noche (Asia)`…), desplazamiento de jornada y orden intradía. | `systems` + `system_assets` |
-| **Cuentas / Portafolios** | Capital base, riesgo por operación, interés compuesto, moneda y límites de drawdown. **No guardan operaciones.** | `portfolios` |
+| **Cuentas / Portafolios** | Capital base, riesgo por operación, interés compuesto, moneda, límites de drawdown y configuración opcional Axi Select (fase, multiplicador y Profit Share). **No guardan operaciones.** | `portfolios` |
 | **Reglas de cada Cuenta** | Sesiones (`system_asset_id`) que lee la cuenta y el interruptor `incluido_en_simulacion` para simular en vivo. | `portfolio_rules` |
 | **Aislamiento demo** | `trades.es_demo` y `portfolios.es_demo`: las cuentas reales nunca leen operaciones demo y la cuenta demo solo lee datos demo. | columnas booleanas |
 
@@ -56,11 +56,12 @@ Una operación de `XAUUSD` en `Sistema 1:0.75` es distinta de `XAUUSD` en `Siste
   - Alta, edición y borrado con confirmación: nombre, capital, riesgo %, interés compuesto, moneda, drawdown diario/total y tipo estático/trailing.
   - **Matriz agrupada por Sistema R:R** con checkboxes por activo + sesión para marcar exactamente qué sesiones alimentan la cuenta. Se pueden combinar sistemas y prender `JP225 · Noche` sin `JP225 · Día`.
   - Tarjetas con las sesiones asignadas precedidas de su etiqueta (p. ej. `JP225 · Noche (Asia)`) y su estado; badge `Demo` para la cuenta demo.
+  - **Axi Select nativo**: interruptor «¿Es cuenta del programa Axi Select?», selector rápido de fase (`Seed`, `Incubation`, `Acceleration`, `Pro`, `Pro 500`, `Pro M` o `Personalizada`), multiplicador de asignación y Profit Share editables con vista previa instantánea. La insignia de la cuenta resume `Axi Select · Fase X (25x · 50%)`.
   - **Crear cuenta demo**: genera **120 operaciones demo** (60 por sistema base: 1:0.5 y 1:0.75; 4 por día hábil en 30 días) en la Bitácora Maestra y una cuenta demo que combina los 4 activos de ambos sistemas. Los datos demo quedan aislados por `es_demo`.
-- **`/` — Panel**: selector de cuenta, chips del simulador por Activo + Sesión + Sistema R:R (ej. `JP225 · Noche (Asia)` y `JP225 · Día (Europa/NY)`), KPIs, curva, salud de prop firm, ADN de la cuenta, tarjeta de sesiones de la cuenta y últimas operaciones.
+- **`/` — Panel**: selector de cuenta, chips del simulador por Activo + Sesión + Sistema R:R (ej. `JP225 · Noche (Asia)` y `JP225 · Día (Europa/NY)`), KPIs, curva, salud de prop firm, ADN de la cuenta, tarjeta de sesiones de la cuenta y últimas operaciones. En cuentas Axi Select muestra la insignia de fase y una tarjeta con PnL base, capital y PnL de asignación simulados y la **Ganancia Neta Retirable estimada**.
 - **`/analitica` — Análisis**: los chips en vivo encienden o apagan cada sesión por separado y alimentan salud, edge, curva diaria R/$, Sharpe/Sortino, desgloses, rachas, análisis de día siguiente y Montecarlo. Incluye **desglose por activo y sesión** y un bloque comparativo **Sesión / Horario** (R neto, ops, días, acierto, expectativa, profit factor y mejor/peor R, agrupado por etiqueta + `desplazamiento_dia`), además del **gráfico de barras mensual con Recharts**.
 - **`/calendario` — Calendario mensual**: cuadrícula de lunes a domingo con navegación entre meses, selector de cuenta activa y resumen del mes (Total R, Total $, días verdes vs. rojos y % de días ganadores). Cada día con operaciones se colorea según su resultado (verde, rojo o ámbar para 0R) y muestra R, $ y número de operaciones; al pulsar un día se despliega el listado exacto con activo, sistema R:R, resultado y notas. En móvil la barra inferior conserva 5 accesos y Ajustes está siempre visible como botón con engranaje junto al selector de tema de la cabecera.
-- **`/informes` — Informes visuales**: infografías de rendimiento diario, semanal (lunes a domingo) y mensual con navegación por período, botón «Actual / Último con datos», vista previa en R, en dinero o en ambos, y desglose por operación (diario) o por activo + sesión (semanal/mensual). Se calculan en el navegador con las operaciones y los ajustes de riesgo en vivo de la cuenta activa, sin cambios de esquema, y se descargan como PNG nativo a 2×/3× con nombre descriptivo. En móvil, Informes y el resto de secciones están en el menú desplegable de la cabecera.
+- **`/informes` — Informes visuales**: infografías de rendimiento diario, semanal (lunes a domingo) y mensual con navegación por período, botón «Actual / Último con datos», vista previa en R, en dinero o en ambos, y desglose por operación (diario) o por activo + sesión (semanal/mensual). En cuentas Axi Select la tarjeta principal y el pie de la infografía muestran el PnL de la cuenta base, el capital de asignación simulado, el PnL de asignación y la Ganancia Neta Retirable; si el período es negativo lo retirable es $0,00 y la pérdida queda en la cuenta base. Se calculan en el navegador con las operaciones y los ajustes de riesgo en vivo de la cuenta activa y se descargan como PNG nativo a 2×/3× con nombre descriptivo. En móvil, Informes y el resto de secciones están en el menú desplegable de la cabecera.
 - **`/historial` — Historial de la cuenta activa**: operaciones de la Bitácora que coinciden con sus sesiones activas, con sistema R:R y sesión visibles, editar y eliminar.
 - **`/ajustes` — Respaldo CSV y limpieza demo**: exporta las operaciones que alimentan la cuenta activa o todas las cuentas (cada cuenta filtrada por sus reglas). El CSV se genera en el navegador. Incluye el botón de emergencia **«Limpiar datos demo residuales»**, que borra en Supabase todas las operaciones `es_demo = true` y las cuentas demo, incluso si ya no existe su cuenta.
 - **`/activos`** redirige a `/bitacora`: el catálogo de símbolos y su configuración operativa se gestionan ahora por Sistema R:R.
@@ -74,7 +75,7 @@ Fuente de verdad para una **instalación nueva**: [`schema_supabase.sql`](schema
 
 | Tabla | Campos clave |
 | --- | --- |
-| `portfolios` | `id`, `user_id`, `nombre`, `capital_base`, `riesgo_por_operacion`, `interes_compuesto`, `moneda`, `max_daily_dd_pct`, `max_total_dd_pct`, `tipo_dd_total`, `es_demo`, `created_at` |
+| `portfolios` | `id`, `user_id`, `nombre`, `capital_base`, `riesgo_por_operacion`, `interes_compuesto`, `moneda`, `max_daily_dd_pct`, `max_total_dd_pct`, `tipo_dd_total`, `es_demo`, `fecha_inicio`, `es_axi_select`, `axi_fase`, `axi_multiplicador`, `axi_profit_share`, `created_at` |
 | `assets` | `id`, `simbolo` (catálogo global de símbolos) |
 | `systems` | `id`, `user_id`, `nombre`, `rr_objetivo numeric(8,3)`, `activo boolean`, `created_at`; único `(user_id, nombre)` y `(user_id, rr_objetivo)` |
 | `system_assets` | `id`, `system_id`, `asset_id`, **`sesion`** (default `Única`, 1–60 caracteres, sin espacios extremos), `desplazamiento_dia`, `orden_intradia`, `created_at`; único `(system_id, asset_id, sesion)` |
@@ -106,6 +107,12 @@ La migración es **idempotente**: en una segunda ejecución no modifica filas, n
 Cada fila de `portfolios` tiene una columna opcional `fecha_inicio date` (nullable, por defecto `NULL`). En una base existente ejecuta una vez [`supabase/migration_fecha_inicio.sql`](supabase/migration_fecha_inicio.sql): es idempotente (`ADD COLUMN IF NOT EXISTS`) y no borra ni modifica operaciones. Para instalaciones nuevas la columna ya viene en `schema_supabase.sql`.
 
 Cuando una cuenta tiene `fecha_inicio`, todos los selectores y el motor consideran solo operaciones con `fecha_operativa >= fecha_inicio` (el día indicado es inclusivo). El corte aplica a Panel, Salud de Cuenta, Calendario, Análisis de Cuenta, Montecarlo y Reporte Mensual; `meta.excludedBeforeStartTrades` informa cuántas quedaron fuera. Los trades anteriores **siguen intactos** en la Bitácora Maestra: la Bitácora y el Comparador de Sistemas los muestran (la Bitácora ofrece un filtro opcional para ocultarlos). Se configura en **Cuentas** con «Contar operaciones desde (Fecha de inicio)», «Desde hoy» o «Todo el historial (Sin corte)», y el Panel muestra una insignia con acceso rápido para ajustar o quitar el corte.
+
+### Axi Select
+
+Cada cuenta puede marcarse como parte del programa Axi Select. La ficha guarda `axi_fase`, `axi_multiplicador` (p. ej. 25 = 25x) y `axi_profit_share` como fracción (0.50 = 50 %). La proyección es: **capital de asignación = capital base × multiplicador**, **PnL de asignación = PnL de la cuenta base × multiplicador** y **Ganancia Neta Retirable = PnL de asignación × Profit Share**, únicamente cuando el PnL neto es positivo. Si el período cierra en negativo, la pérdida se queda en la cuenta base y lo retirable es $0,00; el PnL de asignación se muestra solo como referencia simulada.
+
+En una base existente ejecuta una vez [`supabase/migration_axi_select.sql`](supabase/migration_axi_select.sql): usa `ADD COLUMN IF NOT EXISTS`, no borra ni reescribe datos y es reejecutable. Las cuentas existentes quedan con `es_axi_select = false` y los valores neutros por defecto. Para instalaciones nuevas las columnas ya están en `schema_supabase.sql`. Validada en PGlite ejecutándola dos veces: conserva la fila existente, acepta la configuración Axi y hace cumplir los `CHECK` de multiplicador y Profit Share. El cálculo puro vive en [`src/lib/axiSelect.ts`](src/lib/axiSelect.ts) y se comparte entre Panel, la infografía PNG de Informes y el Reporte Ejecutivo mensual (PDF).
 
 ### Migrar tu base de datos actual (sin perder tablas)
 
@@ -147,7 +154,7 @@ npm run dev
 
 1. Crea el proyecto en Supabase.
 2. **Instalación nueva:** SQL Editor → New query → pega [`schema_supabase.sql`](schema_supabase.sql) completo → Run.
-3. **¿Ya tenías datos?:** si vienes del modelo anterior ejecuta [`supabase/migration_bitacora_maestra.sql`](supabase/migration_bitacora_maestra.sql) y después [`supabase/migration_multi_sesion.sql`](supabase/migration_multi_sesion.sql). Si tu base ya está en el modelo Bitácora Maestra previo a las sesiones, ejecuta solo la segunda. En cualquier base existente ejecuta además [`supabase/migration_fecha_inicio.sql`](supabase/migration_fecha_inicio.sql) para añadir `portfolios.fecha_inicio`.
+3. **¿Ya tenías datos?:** si vienes del modelo anterior ejecuta [`supabase/migration_bitacora_maestra.sql`](supabase/migration_bitacora_maestra.sql) y después [`supabase/migration_multi_sesion.sql`](supabase/migration_multi_sesion.sql). Si tu base ya está en el modelo Bitácora Maestra previo a las sesiones, ejecuta solo la segunda. En cualquier base existente ejecuta además [`supabase/migration_fecha_inicio.sql`](supabase/migration_fecha_inicio.sql) para añadir `portfolios.fecha_inicio` y [`supabase/migration_axi_select.sql`](supabase/migration_axi_select.sql) para la configuración Axi Select.
 4. Crea tu usuario en Authentication → Users → Add user (Auto Confirm) o inicia sesión.
 5. Abre la app, entra en **Bitácora** y registra tu primera operación; asígnale pares a tus cuentas en **Cuentas**.
 
@@ -195,12 +202,14 @@ schema_supabase.sql                         # Esquema nuevo completo con sesione
 supabase/migration_bitacora_maestra.sql    # Migración del modelo antiguo a Bitácora Maestra
 supabase/migration_multi_sesion.sql        # Migración segura e idempotente a sesiones por activo
 supabase/migration_fecha_inicio.sql        # Migración idempotente: portfolios.fecha_inicio date
+supabase/migration_axi_select.sql           # Migración idempotente: configuración Axi Select
 supabase/patch_demo_cleanup.sql            # Parche opcional: trigger de limpieza demo atómica
 src/
   types/trading.ts                          # Portfolio, System, SystemAsset, PortfolioRule, Trade
   lib/
     portfolio/selection.ts                  # Selectores por system_asset_id + respaldo legado + aislamiento demo
     portfolio/session.ts                    # Etiquetas, normalización y sufijo contextual de sesión
+    axiSelect.ts                            # Fases, normalización y proyección pura de Axi Select
     tradingAnalytics.ts                     # Motor estadístico (identidad por sesión) + desglose por Activo/Sesión
     trading/simulation.ts                   # Conversión y validación pura del % de riesgo en vivo
     calendar.ts                             # Cuadrícula mensual, navegación y resumen puro del calendario
@@ -243,6 +252,7 @@ tests/
   multiSession.test.mjs                     # Noche/Día, fechas Bogotá, filtros, simulador y desgloses
   multiSessionMigration.test.mjs            # Garantías estáticas de esquema y migración SQL
   performanceReport.test.mjs                # Períodos, agrupaciones, R/USD, formato y nombres PNG
+  axiSelect.test.mjs                        # Fases, PnL positivo/negativo, informes, PDF y SQL
 ```
 
 ---
@@ -250,7 +260,7 @@ tests/
 ## Scripts y verificación
 
 ```bash
-npm test          # 116 pruebas: motor, riesgo en vivo, CSV, demo, sesiones, SQL, calendario, PnL mensual y tema
+npm test          # 157 pruebas: motor, riesgo en vivo, CSV, demo, sesiones, SQL, calendario, PnL mensual, tema y Axi Select
 npm run typecheck # tsc --noEmit
 npm run build     # build de producción Next.js 16
 npm run dev       # desarrollo
@@ -260,7 +270,7 @@ npm run icons     # regenerar iconos PWA
 
 Estado verificado de esta evolución:
 
-- `npm test` ✅ **116/116** (incluye las 5 pruebas nuevas de riesgo en vivo: drawdown máximo en %, umbrales de violación, conversión y validación).
+- `npm test` ✅ **157/157** (incluye 12 pruebas nuevas de Axi Select: fases, normalización, PnL positivo/negativo, Informes, Reporte mensual y SQL).
 - `npm run typecheck` ✅
 - `npm run build` ✅ (rutas privadas estáticas `/`, `/bitacora`, `/calendario`, `/cuentas`, `/analitica`, `/historial`, `/ajustes`, `/activos`; `/login` se sirve dinámicamente).
 - Revisión con navegador real y Supabase simulado local: 2.200 operaciones, 2 cuentas, escritorio 1440 px y móvil 390 px, tema Día y Noche. Se comprobaron input/coma decimal, slider, presets, interés compuesto, Restaurar, inválidos, reinicio al cambiar de cuenta, navegación Panel↔Análisis↔Calendario, Montecarlo, guardado/recarga y ausencia de overflow horizontal.

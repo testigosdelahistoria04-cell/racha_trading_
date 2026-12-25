@@ -1,5 +1,9 @@
 import type { DrawdownType, Portfolio } from "@/types/trading";
 import {
+  buildAxiSelectProjectionForPortfolio,
+  type AxiSelectProjection,
+} from "./axiSelect";
+import {
   MONTH_NAMES_ES,
   buildMonthCells,
   chunkIntoWeeks,
@@ -62,7 +66,12 @@ export type MonthlyReportPortfolio = Pick<
 > & {
   /** Corte operativo opcional de la cuenta; ausente = todo el historial. */
   fecha_inicio?: string | null;
-};
+} & Partial<
+  Pick<
+    Portfolio,
+    "es_axi_select" | "axi_fase" | "axi_multiplicador" | "axi_profit_share"
+  >
+>;
 
 export type MonthlyReportInput = {
   /** Resultado de calculateTradingAnalytics para la cuenta (serie diaria completa). */
@@ -156,6 +165,8 @@ export type MonthlyReport = {
   /** Desglose por símbolo, ordenado por Total R descendente. */
   assets: MonthlyReportAssetRow[];
   hasActivity: boolean;
+  /** Proyección Axi Select del mes; null si la cuenta no es del programa. */
+  axiSelect: AxiSelectProjection | null;
 };
 
 function normalizeReportNow(value?: Date | string | number): Date {
@@ -482,5 +493,9 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
     days,
     assets,
     hasActivity: monthStarted,
+    axiSelect: buildAxiSelectProjectionForPortfolio(portfolio, {
+      capitalBase,
+      basePnlUsd: summary.totalUsd,
+    }),
   };
 }

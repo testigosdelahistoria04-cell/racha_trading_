@@ -2,10 +2,12 @@
 
 import { ImageDown, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { formatAxiMultiplier, formatAxiProfitShare } from "@/lib/axiSelect";
 import { cn } from "@/lib/format";
 import {
   buildPerformanceReportFilename,
   formatReportMoney,
+  formatReportMoneyAmount,
   formatReportPercent,
   formatReportR,
   type PerformanceReport,
@@ -50,6 +52,21 @@ function describeReport(
     summary.totalR,
     summary.totalUsd,
   );
+  const axi = report.axiSelect;
+  const axiDescription = axi
+    ? [
+        `Axi Select, fase ${axi.fase} (${formatAxiMultiplier(axi.multiplicador)} · ${formatAxiProfitShare(axi.profitShare)}).`,
+        `PnL de la cuenta base ${formatReportMoney(axi.basePnlUsd, report.currency)}.`,
+        `Capital de asignación simulado ${formatReportMoneyAmount(axi.capitalAsignacion, report.currency)}.`,
+        `PnL de asignación ${formatReportMoney(axi.pnlAsignacion, report.currency)}.`,
+        `Ganancia neta retirable ${formatReportMoney(axi.gananciaNetaRetirable, report.currency)}.`,
+        axi.esNegativo
+          ? "Resultado negativo: las pérdidas solo afectan la cuenta base y el Profit Share no aplica."
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
   const breakdown = report.breakdown
     .map((row) => {
       const result = resultForMode(report, displayMode, row.resultR, row.resultUsd);
@@ -62,6 +79,7 @@ function describeReport(
   return [
     `${report.reportLabel.toLowerCase()}: ${report.periodLabel}, hora Bogotá.`,
     `Cuenta ${report.accountName}.`,
+    axiDescription,
     `Resultado neto ${netResult}, ${report.statusLabel.toLowerCase()}.`,
     `${summary.totalTrades} operaciones: ${summary.wins} ganadas, ${summary.losses} perdidas y ${summary.breakEven} break even.`,
     `Win rate ${summary.winRateLabel} (${summary.proportionLabel}).`,

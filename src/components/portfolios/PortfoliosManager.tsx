@@ -18,9 +18,18 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useModalDialog } from "@/components/ui/useModalDialog";
+import {
+  AXI_SELECT_CUSTOM_PHASE,
+  AXI_SELECT_PHASES,
+  axiSelectBadgeLabel,
+  axiSelectExample,
+  findAxiSelectPhasePreset,
+  resolveAxiSelectSettings,
+} from "@/lib/axiSelect";
 import { DEMO_PORTFOLIO_NAME, DEMO_TRADE_COUNT, isDemoPortfolio } from "@/lib/demo/demoPortfolio";
 import {
   cn,
@@ -59,6 +68,11 @@ type PortfolioFormState = {
   tipo_dd_total: "estatico" | "trailing";
   /** Cadena vacía = sin corte (todo el historial). */
   fecha_inicio: string;
+  es_axi_select: boolean;
+  axi_fase: string;
+  axi_multiplicador: string;
+  /** Porcentaje editable: 50 = 50 %. Se guarda como fracción 0.5. */
+  axi_profit_share_pct: string;
   selectedPairKeys: string[];
 };
 
@@ -71,6 +85,8 @@ type FormErrors = Partial<
     | "max_daily_dd_pct"
     | "max_total_dd_pct"
     | "fecha_inicio"
+    | "axi_multiplicador"
+    | "axi_profit_share_pct"
     | "form",
     string
   >
@@ -108,6 +124,10 @@ function emptyForm(
     max_total_dd_pct: "",
     tipo_dd_total: "estatico",
     fecha_inicio: "",
+    es_axi_select: false,
+    axi_fase: AXI_SELECT_CUSTOM_PHASE,
+    axi_multiplicador: "1",
+    axi_profit_share_pct: "100",
     selectedPairKeys: systemAssets
       .filter((configured) => activeSystems.has(configured.system_id))
       .map(systemAssetKey),
@@ -134,6 +154,10 @@ function formFromPortfolio(
       portfolio.max_total_dd_pct === null ? "" : String(portfolio.max_total_dd_pct),
     tipo_dd_total: portfolio.tipo_dd_total === "trailing" ? "trailing" : "estatico",
     fecha_inicio: portfolio.fecha_inicio ?? "",
+    es_axi_select: Boolean(portfolio.es_axi_select),
+    axi_fase: findAxiSelectPhasePreset(portfolio.axi_fase)?.id ?? AXI_SELECT_CUSTOM_PHASE,
+    axi_multiplicador: String(portfolio.axi_multiplicador ?? 1),
+    axi_profit_share_pct: percentInputFromFraction(portfolio.axi_profit_share ?? 1),
     selectedPairKeys: rules
       .filter((rule) => rule.portfolio_id === portfolio.id)
       .map(rulePairKey)
@@ -237,6 +261,50 @@ export function PortfoliosManager() {
     });
   }
 
+  function clearErrorFields(fields: Array<keyof FormErrors>) {
+    setErrors((current) => {
+      const hasAny = fields.some((field) => current[field] !== undefined);
+      if (!hasAny && !current.form) return current;
+      const next = { ...current };
+      for (const field of fields) delete next[field];
+      delete next.form;
+      return next;
+    });
+  }
+
+  function toggleAxiSelect() {
+    setForm((current) => ({ ...current, es_axi_select: !current.es_axi_select }));
+    clearErrorFields(["axi_multiplicador", "axi_profit_share_pct"]);
+  }
+
+  function selectAxiPhase(phaseId: string) {
+    const preset = AXI_SELECT_PHASES.find((candidate) => candidate.id === phaseId) ?? null;
+    setForm((current) =>
+      preset
+        ? {
+            ...current,
+            axi_fase: preset.id,
+            axi_multiplicador: String(preset.multiplicador),
+            axi_profit_share_pct: String(Number((preset.profitShare * 100).toFixed(2))),
+          }
+        : { ...current, axi_fase: AXI_SELECT_CUSTOM_PHASE },
+    );
+    clearErrorFields(["axi_multiplicador", "axi_profit_share_pct"]);
+  }
+
+  function updateAxiNumberField(
+    field: "axi_multiplicador" | "axi_profit_share_pct",
+    value: string,
+  ) {
+    setForm((current) => ({
+      ...current,
+      [field]: value,
+      // Cualquier ajuste manual deja de coincidir con la fase elegida.
+      axi_fase: AXI_SELECT_CUSTOM_PHASE,
+    }));
+    clearErrorFields([field]);
+  }
+
   function togglePair(key: string) {
     setForm((current) => {
       const has = current.selectedPairKeys.includes(key);
@@ -303,6 +371,47 @@ export function PortfoliosManager() {
         "Elige una fecha válida o pulsa «Todo el historial (Sin corte)».";
     }
 
+    let axiFase: string | null = null;
+    let axiMultiplier = 1;
+    let axiProfitShare = 1;
+
+    if (form.es_axi_select) {
+      const rawMultiplier = form.axi_multiplicador.trim();
+      const parsedMultiplier = parseDecimal(rawMultiplier);
+      const roundedMultiplier = Math.round(parsedMultiplier * 100) / 100;
+      if (
+        !rawMultiplier ||
+        !Number.isFinite(parsedMultiplier) ||
+        roundedMultiplier <= 0
+      ) {
+        nextErrors.axi_multiplicador =
+          "Escribe un multiplicador mayor que 0. Ejemplo: 25 para 25x.";
+      } else if (roundedMultiplier > 99_999_999.99) {
+        nextErrors.axi_multiplicador = "El multiplicador es demasiado grande.";
+      } else {
+        axiMultiplier = roundedMultiplier;
+      }
+
+      const rawSharePct = form.axi_profit_share_pct.trim();
+      const parsedSharePct = parseDecimal(rawSharePct);
+      if (
+        !rawSharePct ||
+        !Number.isFinite(parsedSharePct) ||
+        parsedSharePct < 0 ||
+        parsedSharePct > 100
+      ) {
+        nextErrors.axi_profit_share_pct =
+          "Escribe un porcentaje entre 0 y 100. Ejemplo: 50 para 50 %.";
+      } else {
+        axiProfitShare = Math.min(
+          1,
+          Math.max(0, Math.round(parsedSharePct * 100) / 10000),
+        );
+      }
+
+      axiFase = form.axi_fase.trim() || AXI_SELECT_CUSTOM_PHASE;
+    }
+
     const parseOptionalLimit = (
       raw: string,
       field: "max_daily_dd_pct" | "max_total_dd_pct",
@@ -334,6 +443,10 @@ export function PortfoliosManager() {
       max_total_dd_pct: maxTotal,
       tipo_dd_total: form.tipo_dd_total === "trailing" ? ("trailing" as const) : ("estatico" as const),
       fecha_inicio: startDate || null,
+      es_axi_select: form.es_axi_select,
+      axi_fase: form.es_axi_select ? axiFase : null,
+      axi_multiplicador: form.es_axi_select ? axiMultiplier : 1,
+      axi_profit_share: form.es_axi_select ? axiProfitShare : 1,
     };
     const selectedKeys = new Set(form.selectedPairKeys);
     const selectedPairs = systemAssets
@@ -443,6 +556,24 @@ export function PortfoliosManager() {
       setIsSeedingDemo(false);
     }
   }
+
+  // Vista previa Axi Select: se recalcula en cada tecla, sin esperar a guardar.
+  const previewMultiplierValue = parseDecimal(form.axi_multiplicador);
+  const previewSharePctValue = parseDecimal(form.axi_profit_share_pct);
+  const hasAxiPreview =
+    Boolean(form.axi_multiplicador.trim()) &&
+    Number.isFinite(previewMultiplierValue) &&
+    previewMultiplierValue > 0 &&
+    Boolean(form.axi_profit_share_pct.trim()) &&
+    Number.isFinite(previewSharePctValue) &&
+    previewSharePctValue >= 0 &&
+    previewSharePctValue <= 100;
+  const axiPreview = hasAxiPreview
+    ? axiSelectExample(10, previewMultiplierValue, previewSharePctValue / 100)
+    : null;
+  const previewCurrency = /^[A-Z]{3}$/.test(form.moneda.trim())
+    ? form.moneda.trim()
+    : "USD";
 
   const trigger = (
     <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:items-center">
@@ -579,6 +710,11 @@ export function PortfoliosManager() {
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky/20 bg-sky/[0.06] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-sky">
                               Demo
                             </span>
+                          ) : null}
+                          {portfolio.es_axi_select ? (
+                            <AxiSelectBadge
+                              label={axiSelectBadgeLabel(resolveAxiSelectSettings(portfolio))}
+                            />
                           ) : null}
                           {isActive ? (
                             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint">
@@ -1060,6 +1196,229 @@ export function PortfoliosManager() {
                         : "Sin corte: la cuenta lee todo el historial de la Bitácora que coincida con sus pares."}
                     </p>
                   )}
+                </div>
+
+                <div className="mt-4 rounded-2xl border border-line bg-veil-soft px-4 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p id="pf-axi-label" className="text-[12.5px] font-semibold text-ink">
+                        ¿Es cuenta del programa Axi Select?
+                      </p>
+                      <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
+                        Activa la proyección de tus ganancias a una cuenta de asignación con su
+                        multiplicador y Profit Share.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={form.es_axi_select}
+                      aria-labelledby="pf-axi-label"
+                      onClick={toggleAxiSelect}
+                      disabled={isSaving}
+                      title={
+                        form.es_axi_select
+                          ? "Quitar Axi Select de esta cuenta"
+                          : "Activar Axi Select en esta cuenta"
+                      }
+                      className={cn(
+                        "relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-wait disabled:opacity-50",
+                        form.es_axi_select
+                          ? "border-mint/40 bg-mint/20"
+                          : "border-line-strong bg-inset",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "block size-5 rounded-full transition-transform duration-150",
+                          form.es_axi_select
+                            ? "translate-x-5 bg-mint"
+                            : "translate-x-0 bg-faint",
+                        )}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </div>
+
+                  {form.es_axi_select ? (
+                    <div className="mt-4 border-t border-line pt-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="pf-axi-phase"
+                          className="text-[12px] font-semibold text-ink"
+                        >
+                          Fase del programa
+                        </label>
+                        <span className="text-[10px] text-dim">
+                          Elige una fase o edita los valores a mano
+                        </span>
+                      </div>
+                      <select
+                        id="pf-axi-phase"
+                        name="axi_fase"
+                        value={form.axi_fase}
+                        onChange={(event) => selectAxiPhase(event.target.value)}
+                        disabled={isSaving}
+                        className="field mt-2 h-11 min-h-11 w-full cursor-pointer px-3.5 text-[13px] font-semibold"
+                      >
+                        {AXI_SELECT_PHASES.map((preset) => (
+                          <option
+                            key={preset.id}
+                            value={preset.id}
+                            className="bg-surface text-ink"
+                          >
+                            {preset.label}
+                          </option>
+                        ))}
+                        <option
+                          value={AXI_SELECT_CUSTOM_PHASE}
+                          className="bg-surface text-ink"
+                        >
+                          Personalizada
+                        </option>
+                      </select>
+
+                      <div className="mt-3 grid grid-cols-2 gap-3 sm:gap-4">
+                        <div>
+                          <label
+                            htmlFor="pf-axi-multiplier"
+                            className="mb-2 block text-[12px] font-semibold text-ink"
+                          >
+                            Multiplicador de asignación
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="pf-axi-multiplier"
+                              name="axi_multiplicador"
+                              type="number"
+                              inputMode="decimal"
+                              min="0.01"
+                              max="99999999.99"
+                              step="0.01"
+                              value={form.axi_multiplicador}
+                              onChange={(event) =>
+                                updateAxiNumberField(
+                                  "axi_multiplicador",
+                                  event.target.value,
+                                )
+                              }
+                              disabled={isSaving}
+                              aria-invalid={Boolean(errors.axi_multiplicador)}
+                              aria-describedby={
+                                errors.axi_multiplicador
+                                  ? "pf-axi-multiplier-error"
+                                  : "pf-axi-multiplier-hint"
+                              }
+                              className="field h-12 min-h-12 pl-4 pr-10 font-mono text-[14px] font-medium"
+                            />
+                            <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
+                              x
+                            </span>
+                          </div>
+                          {errors.axi_multiplicador ? (
+                            <FieldError id="pf-axi-multiplier-error">
+                              {errors.axi_multiplicador}
+                            </FieldError>
+                          ) : (
+                            <p
+                              id="pf-axi-multiplier-hint"
+                              className="mt-1.5 text-[10.5px] leading-relaxed text-dim"
+                            >
+                              25 = 25x de asignación.
+                            </p>
+                          )}
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="pf-axi-profit-share"
+                            className="mb-2 block text-[12px] font-semibold text-ink"
+                          >
+                            Profit Share{" "}
+                            <span className="font-normal text-dim">(%)</span>
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="pf-axi-profit-share"
+                              name="axi_profit_share_pct"
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              max="100"
+                              step="0.01"
+                              value={form.axi_profit_share_pct}
+                              onChange={(event) =>
+                                updateAxiNumberField(
+                                  "axi_profit_share_pct",
+                                  event.target.value,
+                                )
+                              }
+                              disabled={isSaving}
+                              aria-invalid={Boolean(errors.axi_profit_share_pct)}
+                              aria-describedby={
+                                errors.axi_profit_share_pct
+                                  ? "pf-axi-profit-share-error"
+                                  : "pf-axi-profit-share-hint"
+                              }
+                              className="field h-12 min-h-12 pl-4 pr-10 font-mono text-[14px] font-medium"
+                            />
+                            <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-[12px] text-dim">
+                              %
+                            </span>
+                          </div>
+                          {errors.axi_profit_share_pct ? (
+                            <FieldError id="pf-axi-profit-share-error">
+                              {errors.axi_profit_share_pct}
+                            </FieldError>
+                          ) : (
+                            <p
+                              id="pf-axi-profit-share-hint"
+                              className="mt-1.5 text-[10.5px] leading-relaxed text-dim"
+                            >
+                              50 = 50 % de la ganancia de asignación.
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        role="status"
+                        aria-live="polite"
+                        className="mt-3 rounded-xl border border-mint/15 bg-mint/[0.045] px-3.5 py-3"
+                      >
+                        <p className="font-mono text-[8.5px] font-semibold uppercase tracking-[0.14em] text-mint">
+                          Vista previa
+                        </p>
+                        {axiPreview ? (
+                          <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink">
+                            Por cada {formatCurrency(axiPreview.base, previewCurrency)}{" "}
+                            {previewCurrency} ganados en tu cuenta{" "}
+                            <span className="text-mint" aria-hidden="true">
+                              →
+                            </span>{" "}
+                            {formatCurrency(axiPreview.asignacion, previewCurrency)}{" "}
+                            {previewCurrency} en asignación{" "}
+                            <span className="text-mint" aria-hidden="true">
+                              →
+                            </span>{" "}
+                            {formatCurrency(axiPreview.neto, previewCurrency)}{" "}
+                            {previewCurrency} netos para ti.
+                          </p>
+                        ) : (
+                          <p className="mt-1.5 text-[11.5px] leading-relaxed text-dim">
+                            Completa el multiplicador y el Profit Share para ver la vista
+                            previa.
+                          </p>
+                        )}
+                      </div>
+
+                      <p className="mt-2 text-[10px] leading-relaxed text-dim">
+                        El Profit Share solo se aplica sobre ganancias netas positivas. Si el
+                        período cierra en negativo, la pérdida queda en tu cuenta base y lo
+                        retirable es $0,00.
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
