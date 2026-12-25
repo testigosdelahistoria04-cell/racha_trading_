@@ -79,8 +79,8 @@ export function LoginForm({ configured, nextPath }: LoginFormProps) {
   return (
     <div>
       <div className="mb-8">
-        <p className="eyebrow inline-flex items-center gap-2.5 text-mint/80">
-          <span className="size-1.5 rounded-full bg-mint shadow-[0_0_10px_rgba(132,239,179,0.75)]" />
+        <p className="eyebrow inline-flex items-center gap-2.5 text-mint">
+          <span className="size-1.5 rounded-full bg-mint shadow-glow" />
           Acceso privado
         </p>
         <h1 className="mt-4 text-[2.35rem] font-semibold leading-[1.02] tracking-[-0.055em] text-ink sm:text-[2.75rem]">
@@ -101,10 +101,10 @@ export function LoginForm({ configured, nextPath }: LoginFormProps) {
           <div className="flex gap-3">
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden="true" />
             <div className="min-w-0">
-              <p className="text-[13px] font-bold text-[#f4dcaa]">Falta conectar Supabase</p>
-              <p className="mt-1.5 text-xs leading-relaxed text-[#c4b38d]">
-                Crea <code className="rounded bg-black/25 px-1 py-0.5 font-mono">.env.local</code> a
-                partir de <code className="rounded bg-black/25 px-1 py-0.5 font-mono">.env.example</code>,
+              <p className="text-[13px] font-bold text-gold">Falta conectar Supabase</p>
+              <p className="mt-1.5 text-xs leading-relaxed text-mist">
+                Crea <code className="rounded bg-veil-strong px-1 py-0.5 font-mono">.env.local</code> a
+                partir de <code className="rounded bg-veil-strong px-1 py-0.5 font-mono">.env.example</code>,
                 añade la URL y la clave anon de tu proyecto, y reinicia el servidor.
               </p>
             </div>
@@ -116,7 +116,7 @@ export function LoginForm({ configured, nextPath }: LoginFormProps) {
         <div>
           <label
             htmlFor={emailId}
-            className="mb-2 block text-[13px] font-semibold tracking-[-0.005em] text-[#d2ded6]"
+            className="mb-2 block text-[13px] font-semibold tracking-[-0.005em] text-ink"
           >
             Correo electrónico
           </label>
@@ -154,7 +154,7 @@ export function LoginForm({ configured, nextPath }: LoginFormProps) {
           <div className="mb-2 flex items-center justify-between gap-3">
             <label
               htmlFor={passwordId}
-              className="block text-[13px] font-semibold tracking-[-0.005em] text-[#d2ded6]"
+              className="block text-[13px] font-semibold tracking-[-0.005em] text-ink"
             >
               Contraseña
             </label>
@@ -193,8 +193,8 @@ export function LoginForm({ configured, nextPath }: LoginFormProps) {
               disabled={isSubmitting}
               className={cn(
                 "absolute right-1.5 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-xl text-dim",
-                "transition-colors duration-150 hover:bg-white/[0.045] hover:text-ink",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60 disabled:opacity-40",
+                "transition-colors duration-150 hover:bg-veil-strong hover:text-ink",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-40",
               )}
             >
               {showPassword ? (
@@ -211,7 +211,7 @@ export function LoginForm({ configured, nextPath }: LoginFormProps) {
             id={errorId}
             role="alert"
             aria-live="assertive"
-            className="flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[13px] leading-relaxed text-[#ffc1b8]"
+            className="flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[13px] leading-relaxed text-coral"
           >
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
             <p>{error}</p>

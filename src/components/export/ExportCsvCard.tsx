@@ -80,7 +80,7 @@ export function ExportCsvCard({
       <div className="p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="eyebrow text-mint/75">Respaldo</p>
+            <p className="eyebrow text-mint">Respaldo</p>
             <h2
               id="backup-title"
               className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -88,7 +88,7 @@ export function ExportCsvCard({
               Tus operaciones, fuera de la app.
             </h2>
           </div>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint/80">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint">
             <Database className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
           </span>
         </div>
@@ -101,7 +101,7 @@ export function ExportCsvCard({
         {error ? (
           <p
             role="alert"
-            className="mt-4 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]"
+            className="mt-4 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-coral"
           >
             {error}
           </p>
@@ -118,10 +118,10 @@ export function ExportCsvCard({
               }
               className={cn(
                 "flex min-h-[64px] w-full items-center justify-between gap-3 rounded-[18px] border px-4 py-3 text-left transition-colors duration-150",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                 activeRows.length > 0 && activePortfolioName
                   ? "border-mint/25 bg-mint/[0.07] hover:border-mint/40 hover:bg-mint/[0.105]"
-                  : "cursor-not-allowed border-line bg-white/[0.015] opacity-60",
+                  : "cursor-not-allowed border-line bg-veil-soft opacity-60",
               )}
             >
               <span className="flex min-w-0 items-center gap-3">
@@ -138,7 +138,7 @@ export function ExportCsvCard({
                   </span>
                 </span>
               </span>
-              <span className="shrink-0 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint/75">
+              <span className="shrink-0 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint">
                 Exportar
               </span>
             </button>
@@ -154,14 +154,14 @@ export function ExportCsvCard({
               }
               className={cn(
                 "flex min-h-[60px] w-full items-center justify-between gap-3 rounded-[18px] border px-4 py-3 text-left transition-colors duration-150",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                 allRows.length > 0
-                  ? "border-line bg-white/[0.022] hover:border-line-strong hover:bg-white/[0.04]"
-                  : "cursor-not-allowed border-line bg-white/[0.015] opacity-60",
+                  ? "border-line bg-veil hover:border-line-strong hover:bg-veil-strong"
+                  : "cursor-not-allowed border-line bg-veil-soft opacity-60",
               )}
             >
               <span className="flex min-w-0 items-center gap-3">
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line bg-white/[0.025] text-mist">
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-line bg-veil text-mist">
                   <Download className="size-4" strokeWidth={1.8} aria-hidden="true" />
                 </span>
                 <span className="min-w-0">
@@ -185,7 +185,7 @@ export function ExportCsvCard({
           <p
             role="status"
             aria-live="polite"
-            className="mt-3 flex items-start gap-2 rounded-xl border border-mint/15 bg-mint/[0.05] px-3 py-2.5 text-[11.5px] leading-relaxed text-mint/90"
+            className="mt-3 flex items-start gap-2 rounded-xl border border-mint/15 bg-mint/[0.05] px-3 py-2.5 text-[11.5px] leading-relaxed text-mint"
           >
             <Check className="mt-0.5 size-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
             <span>{notice}</span>

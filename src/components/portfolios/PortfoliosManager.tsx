@@ -463,7 +463,7 @@ export function PortfoliosManager() {
       {demoError ? (
         <div
           role="alert"
-          className="mt-5 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+          className="mt-5 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-coral"
         >
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
           <p>{demoError}</p>
@@ -474,7 +474,7 @@ export function PortfoliosManager() {
         <div
           role="status"
           aria-live="polite"
-          className="rise mt-5 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-mint/90"
+          className="rise mt-5 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-mint"
         >
           <Check className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
           <p>{notice}</p>
@@ -483,7 +483,7 @@ export function PortfoliosManager() {
 
       {portfolios.length === 0 ? (
         <section className="surface-card mt-6 p-6 sm:p-8" aria-labelledby="accounts-empty-title">
-          <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+          <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
             <WalletCards className="size-5" strokeWidth={1.7} aria-hidden="true" />
           </span>
           <h2
@@ -536,7 +536,7 @@ export function PortfoliosManager() {
                 <div className="p-5 sm:p-6">
                   <div className="flex items-start justify-between gap-2 sm:gap-3">
                     <div className="flex min-w-0 flex-1 items-start gap-3 sm:gap-3.5">
-                      <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+                      <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
                         <WalletCards className="size-[19px]" strokeWidth={1.75} aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
@@ -557,7 +557,7 @@ export function PortfoliosManager() {
                             </span>
                           ) : null}
                           {isActive ? (
-                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint/85">
+                            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint">
                               <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
                               Activa
                             </span>
@@ -575,7 +575,7 @@ export function PortfoliosManager() {
                         onClick={() => openEdit(portfolio)}
                         aria-label={`Editar cuenta ${portfolio.nombre}`}
                         title="Editar cuenta"
-                        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
                       >
                         <Pencil className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
                       </button>
@@ -584,14 +584,14 @@ export function PortfoliosManager() {
                         onClick={() => openDelete(portfolio)}
                         aria-label={`Eliminar cuenta ${portfolio.nombre}`}
                         title="Eliminar cuenta"
-                        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-coral/[0.08] hover:text-[#ffb5aa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55"
+                        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-coral/[0.08] hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral"
                       >
                         <Trash2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
 
-                  <dl className="mt-5 grid grid-cols-1 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-[#080d0a] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                  <dl className="mt-5 grid grid-cols-1 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-inset sm:grid-cols-3 sm:divide-x sm:divide-y-0">
                     <div className="flex items-center justify-between gap-3 px-4 py-3 sm:block sm:py-4">
                       <dt className="text-[10.5px] font-medium text-dim">Capital base</dt>
                       <dd className="whitespace-nowrap font-mono text-[15px] font-medium tracking-[-0.035em] text-ink tabular-nums sm:mt-1.5 sm:text-[17px]">
@@ -618,7 +618,7 @@ export function PortfoliosManager() {
                   <dl className="mt-5 space-y-3.5">
                     <div className="flex items-center justify-between gap-4">
                       <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
-                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
+                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-veil text-mint">
                           <Layers className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
                         </span>
                         Interés compuesto
@@ -642,7 +642,7 @@ export function PortfoliosManager() {
 
                     <div className="flex items-center justify-between gap-4">
                       <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
-                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
+                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-veil text-mint">
                           <Percent className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
                         </span>
                         Drawdown diario máximo
@@ -665,7 +665,7 @@ export function PortfoliosManager() {
 
                     <div className="flex items-center justify-between gap-4">
                       <dt className="flex items-center gap-2.5 text-[12.5px] text-mist">
-                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-white/[0.02] text-mint/75">
+                        <span className="flex size-6 items-center justify-center rounded-lg border border-line bg-veil text-mint">
                           <ArrowDownRight className="size-[12px]" strokeWidth={1.9} aria-hidden="true" />
                         </span>
                         Drawdown total máximo
@@ -684,7 +684,7 @@ export function PortfoliosManager() {
                                 decimals: portfolio.max_total_dd_pct % 1 === 0 ? 0 : 2,
                               })}
                         </span>
-                        <span className="rounded-md border border-line bg-white/[0.025] px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-dim">
+                        <span className="rounded-md border border-line bg-veil px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-dim">
                           {ddTypeLabel}
                         </span>
                       </dd>
@@ -715,7 +715,7 @@ export function PortfoliosManager() {
                                 className={cn(
                                   "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 font-mono text-[10.5px] font-medium",
                                   isIncluded
-                                    ? "border-line bg-white/[0.025] text-ink"
+                                    ? "border-line bg-veil text-ink"
                                     : "border-line bg-transparent text-dim",
                                 )}
                               >
@@ -731,14 +731,14 @@ export function PortfoliosManager() {
                                   className={cn(
                                     "rounded-full border px-1.5 py-0.5 text-[8.5px] uppercase tracking-[0.05em]",
                                     isIncluded
-                                      ? "border-mint/20 text-mint/80"
+                                      ? "border-mint/20 text-mint"
                                       : "border-line text-dim",
                                   )}
                                 >
                                   {formatRR(system.rr_objetivo)}
                                 </span>
                                 {!isIncluded ? (
-                                  <span className="font-sans text-[9px] font-medium uppercase tracking-[0.09em] text-gold/70">
+                                  <span className="font-sans text-[9px] font-medium uppercase tracking-[0.09em] text-gold">
                                     Pausado
                                   </span>
                                 ) : null}
@@ -761,8 +761,8 @@ export function PortfoliosManager() {
 
           <aside className="surface-card hidden overflow-hidden p-5 sm:p-6 xl:block">
             <div className="flex items-center gap-2.5">
-              <ShieldCheck className="size-4 text-mint/80" aria-hidden="true" />
-              <p className="eyebrow text-mint/75">Cuentas como lentes</p>
+              <ShieldCheck className="size-4 text-mint" aria-hidden="true" />
+              <p className="eyebrow text-mint">Cuentas como lentes</p>
             </div>
             <h2 className="mt-3 text-[18px] font-semibold tracking-[-0.03em] text-ink">
               Una bitácora, muchas carteras.
@@ -772,7 +772,7 @@ export function PortfoliosManager() {
               en la Bitácora Maestra y cada cuenta lee los pares (Sistema R:R + Activo) que tenga
               marcados.
             </p>
-            <div className="mt-5 rounded-[16px] border border-line bg-[#080d0a] px-4 py-3.5">
+            <div className="mt-5 rounded-[16px] border border-line bg-inset px-4 py-3.5">
               <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-faint">
                 Cómo se lee una cuenta
               </p>
@@ -809,7 +809,7 @@ export function PortfoliosManager() {
       <dialog
         ref={dialogRef}
         aria-labelledby="portfolio-dialog-title"
-        className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[640px] overflow-hidden rounded-[26px] border border-line bg-[#0a100d] p-0 text-ink shadow-[0_32px_90px_-24px_rgba(0,0,0,0.95)] sm:w-[calc(100%-2rem)]"
+        className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[640px] overflow-hidden rounded-[26px] border border-line bg-surface p-0 text-ink shadow-dialog sm:w-[calc(100%-2rem)]"
         onClose={() => {
           if (!isSaving) setModal(null);
         }}
@@ -831,13 +831,13 @@ export function PortfoliosManager() {
                 onClick={closeModal}
                 disabled={isSaving}
                 aria-label="Cerrar confirmación de borrado de cuenta"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-veil-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-40"
               >
                 <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
               </button>
             </div>
 
-            <p className="eyebrow mt-4 text-coral/80">Eliminar cuenta</p>
+            <p className="eyebrow mt-4 text-coral">Eliminar cuenta</p>
             <h2
               id="portfolio-dialog-title"
               className="mt-2 text-[23px] font-semibold leading-tight tracking-[-0.04em] text-ink"
@@ -875,7 +875,7 @@ export function PortfoliosManager() {
             {errors.form ? (
               <div
                 role="alert"
-                className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]"
+                className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-coral"
               >
                 <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
                 <p>{errors.form}</p>
@@ -895,7 +895,7 @@ export function PortfoliosManager() {
                 type="button"
                 onClick={handleDelete}
                 disabled={isSaving}
-                className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-[#ffc1b8] transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:cursor-wait disabled:opacity-55 sm:w-auto"
+                className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-coral transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral disabled:cursor-wait disabled:opacity-55 sm:w-auto"
               >
                 {isSaving ? (
                   <>
@@ -915,7 +915,7 @@ export function PortfoliosManager() {
           <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[min(92dvh,900px)]">
             <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
               <div>
-                <p className="eyebrow text-mint/75">
+                <p className="eyebrow text-mint">
                   {modal.mode === "edit" ? "Editar cuenta" : "Nueva cuenta"}
                 </p>
                 <h2
@@ -934,7 +934,7 @@ export function PortfoliosManager() {
                 onClick={closeModal}
                 disabled={isSaving}
                 aria-label="Cerrar formulario de cuenta"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-veil-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-40"
               >
                 <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
               </button>
@@ -945,7 +945,7 @@ export function PortfoliosManager() {
                 {errors.form ? (
                   <div
                     role="alert"
-                    className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+                    className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-coral"
                   >
                     <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
                     <p>{errors.form}</p>
@@ -953,7 +953,7 @@ export function PortfoliosManager() {
                 ) : null}
 
                 <div>
-                  <label htmlFor="pf-name" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                  <label htmlFor="pf-name" className="mb-2 block text-[12.5px] font-semibold text-ink">
                     Nombre
                   </label>
                   <input
@@ -975,7 +975,7 @@ export function PortfoliosManager() {
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
                   <div>
-                    <label htmlFor="pf-capital" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                    <label htmlFor="pf-capital" className="mb-2 block text-[12.5px] font-semibold text-ink">
                       Capital base
                     </label>
                     <input
@@ -1002,7 +1002,7 @@ export function PortfoliosManager() {
                   </div>
 
                   <div>
-                    <label htmlFor="pf-risk" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                    <label htmlFor="pf-risk" className="mb-2 block text-[12.5px] font-semibold text-ink">
                       Riesgo por operación
                     </label>
                     <div className="relative">
@@ -1037,7 +1037,7 @@ export function PortfoliosManager() {
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
                   <div>
-                    <label htmlFor="pf-currency" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                    <label htmlFor="pf-currency" className="mb-2 block text-[12.5px] font-semibold text-ink">
                       Moneda
                     </label>
                     <input
@@ -1068,7 +1068,7 @@ export function PortfoliosManager() {
                   </div>
 
                   <fieldset>
-                    <legend className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                    <legend className="mb-2 block text-[12.5px] font-semibold text-ink">
                       Interés compuesto
                     </legend>
                     <div className="grid h-[52px] grid-cols-2 gap-2">
@@ -1083,10 +1083,10 @@ export function PortfoliosManager() {
                           <label
                             key={option.value}
                             className={cn(
-                              "flex min-h-[52px] cursor-pointer items-center justify-center rounded-[14px] border text-[12.5px] font-semibold transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
+                              "flex min-h-[52px] cursor-pointer items-center justify-center rounded-[14px] border text-[12.5px] font-semibold transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
                               selected
                                 ? "border-mint/40 bg-mint/[0.08] text-mint"
-                                : "border-line bg-[#080d0a] text-mist hover:border-line-strong",
+                                : "border-line bg-inset text-mist hover:border-line-strong",
                             )}
                           >
                             <input
@@ -1107,7 +1107,7 @@ export function PortfoliosManager() {
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
                   <div>
-                    <label htmlFor="pf-dd-daily" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                    <label htmlFor="pf-dd-daily" className="mb-2 block text-[12.5px] font-semibold text-ink">
                       Drawdown diario <span className="font-normal text-dim">(opcional)</span>
                     </label>
                     <div className="relative">
@@ -1141,7 +1141,7 @@ export function PortfoliosManager() {
                   </div>
 
                   <div>
-                    <label htmlFor="pf-dd-total" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+                    <label htmlFor="pf-dd-total" className="mb-2 block text-[12.5px] font-semibold text-ink">
                       Drawdown total <span className="font-normal text-dim">(opcional)</span>
                     </label>
                     <div className="relative">
@@ -1176,7 +1176,7 @@ export function PortfoliosManager() {
                 </div>
 
                 <fieldset className="mt-4">
-                  <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
+                  <legend className="mb-2 text-[12.5px] font-semibold text-ink">
                     Tipo de drawdown total
                   </legend>
                   <div className="grid grid-cols-2 gap-2.5">
@@ -1199,10 +1199,10 @@ export function PortfoliosManager() {
                         <label
                           key={option.value}
                           className={cn(
-                            "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3.5 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
+                            "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3.5 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
                             selected
                               ? "border-mint/35 bg-mint/[0.065]"
-                              : "border-line bg-[#080d0a] hover:border-line-strong",
+                              : "border-line bg-inset hover:border-line-strong",
                           )}
                         >
                           <input
@@ -1237,7 +1237,7 @@ export function PortfoliosManager() {
                 </fieldset>
 
                 <fieldset className="mt-5">
-                  <legend className="mb-1.5 text-[12.5px] font-semibold text-[#d2ded6]">
+                  <legend className="mb-1.5 text-[12.5px] font-semibold text-ink">
                     Pares que alimentan esta cuenta
                   </legend>
                   <p className="mb-3 text-[10.5px] leading-relaxed text-dim">
@@ -1245,7 +1245,7 @@ export function PortfoliosManager() {
                     Puedes combinar varios sistemas en la misma cuenta.
                   </p>
                   {sortedSystems.length === 0 ? (
-                    <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-[#e5d2a7]">
+                    <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-gold">
                       Aún no hay sistemas operativos.{" "}
                       <Link href="/bitacora" className="text-mint underline decoration-mint/30 underline-offset-2" onClick={closeModal}>
                         Crea el primero en la Bitácora
@@ -1272,7 +1272,7 @@ export function PortfoliosManager() {
                             key={system.id}
                             aria-label={`${system.nombre}: pares de la cuenta`}
                             className={cn(
-                              "rounded-[18px] border bg-[#080d0a] p-3.5",
+                              "rounded-[18px] border bg-inset p-3.5",
                               system.activo ? "border-line" : "border-gold/15",
                             )}
                           >
@@ -1281,11 +1281,11 @@ export function PortfoliosManager() {
                                 <h3 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-ink">
                                   {system.nombre}
                                 </h3>
-                                <span className="rounded-full border border-mint/20 bg-mint/[0.05] px-2 py-0.5 font-mono text-[9px] font-medium text-mint/85">
+                                <span className="rounded-full border border-mint/20 bg-mint/[0.05] px-2 py-0.5 font-mono text-[9px] font-medium text-mint">
                                   {formatRR(system.rr_objetivo)}
                                 </span>
                                 {!system.activo ? (
-                                  <span className="rounded-full border border-gold/20 px-2 py-0.5 font-mono text-[8.5px] font-medium uppercase tracking-[0.08em] text-gold/80">
+                                  <span className="rounded-full border border-gold/20 px-2 py-0.5 font-mono text-[8.5px] font-medium uppercase tracking-[0.08em] text-gold">
                                     Sistema pausado
                                   </span>
                                 ) : null}
@@ -1313,10 +1313,10 @@ export function PortfoliosManager() {
                                       key={configured.id}
                                       htmlFor={inputId}
                                       className={cn(
-                                        "flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-[13px] border px-3 py-2 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
+                                        "flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-[13px] border px-3 py-2 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
                                         checked
                                           ? "border-mint/25 bg-mint/[0.045]"
-                                          : "border-line bg-[#0a100d] hover:border-line-strong",
+                                          : "border-line bg-surface hover:border-line-strong",
                                       )}
                                     >
                                       <input
@@ -1324,7 +1324,7 @@ export function PortfoliosManager() {
                                         type="checkbox"
                                         checked={checked}
                                         onChange={() => togglePair(key)}
-                                        className="size-4 shrink-0 accent-[#84efb3]"
+                                        className="size-4 shrink-0 accent-mint"
                                       />
                                       <span className="min-w-0 flex-1">
                                         <span className="block truncate font-mono text-[12px] font-semibold text-ink">
@@ -1341,7 +1341,7 @@ export function PortfoliosManager() {
                               </div>
                             )}
                             {!system.activo && configs.length > 0 ? (
-                              <p className="mt-2 text-[10px] leading-relaxed text-gold/75">
+                              <p className="mt-2 text-[10px] leading-relaxed text-gold">
                                 Mientras el sistema esté pausado, estos pares no alimentan la cuenta.
                                 Reactívalo en la Bitácora.
                               </p>
@@ -1358,7 +1358,7 @@ export function PortfoliosManager() {
                 </fieldset>
               </div>
 
-              <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+              <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-surface px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
                 <button
                   type="button"
                   onClick={closeModal}

@@ -30,7 +30,7 @@ export function WorkspaceErrorState({ error }: WorkspaceErrorStateProps) {
             <TriangleAlert className="size-[19px]" strokeWidth={1.8} aria-hidden="true" />
           </span>
           <div>
-            <p className="eyebrow text-gold/80">
+            <p className="eyebrow text-gold">
               {error.kind === "schema_missing" ? "Un paso pendiente" : "Algo no respondió"}
             </p>
             <h2

@@ -25,7 +25,7 @@ export function AccountSwitcher() {
       <span className="hidden font-mono text-[9px] font-medium uppercase tracking-[0.17em] text-faint sm:block">
         Cuenta activa
       </span>
-      <div className="relative flex h-12 w-full min-w-[220px] items-center gap-2.5 rounded-2xl border border-line bg-[#090f0c] pl-3.5 pr-2 transition-[border-color,box-shadow] duration-150 focus-within:border-mint/35 focus-within:ring-4 focus-within:ring-mint/[0.07] sm:w-auto">
+      <div className="relative flex h-12 w-full min-w-[220px] items-center gap-2.5 rounded-2xl border border-line bg-inset pl-3.5 pr-2 transition-[border-color,box-shadow] duration-150 focus-within:border-mint focus-within:ring-4 focus-within:ring-mint/25 sm:w-auto">
         <WalletCards className="size-4 shrink-0 text-mint" strokeWidth={1.9} aria-hidden="true" />
         <label htmlFor="account-switcher" className="sr-only">
           Cuenta activa
@@ -38,7 +38,7 @@ export function AccountSwitcher() {
           className="h-full min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent pr-7 text-[13px] font-semibold tracking-[-0.01em] text-ink outline-none disabled:cursor-default disabled:opacity-100"
         >
           {portfolios.map((portfolio) => (
-            <option key={portfolio.id} value={portfolio.id} className="bg-[#0a100d] text-ink">
+            <option key={portfolio.id} value={portfolio.id} className="bg-surface text-ink">
               {portfolio.nombre}
             </option>
           ))}

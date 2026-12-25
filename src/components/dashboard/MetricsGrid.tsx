@@ -74,10 +74,10 @@ export function MetricsGrid({ metrics }: { metrics: TradingMetrics }) {
               aria-hidden="true"
             />
             <div className="relative flex items-start justify-between gap-2">
-              <p className="pt-0.5 text-[11px] font-semibold tracking-[-0.005em] text-mist/85 sm:text-xs">
+              <p className="pt-0.5 text-[11px] font-semibold tracking-[-0.005em] text-mist sm:text-xs">
                 {card.label}
               </p>
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.025] text-mint/80">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-veil text-mint">
                 <Icon className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
               </span>
             </div>

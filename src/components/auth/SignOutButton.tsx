@@ -55,8 +55,8 @@ export function SignOutButton({ variant = "full", className }: SignOutButtonProp
         title="Cerrar sesión"
         className={cn(
           "inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim",
-          "transition-colors duration-150 hover:bg-coral/[0.08] hover:text-[#ffb5aa]",
-          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60",
+          "transition-colors duration-150 hover:bg-coral/[0.08] hover:text-coral",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
           "disabled:cursor-wait disabled:opacity-50",
           className,
         )}
@@ -76,10 +76,10 @@ export function SignOutButton({ variant = "full", className }: SignOutButtonProp
       onClick={handleSignOut}
       disabled={isSigningOut}
       className={cn(
-        "inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-[14px] border border-line bg-white/[0.02] px-4",
+        "inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-[14px] border border-line bg-veil px-4",
         "text-[13px] font-semibold text-mist transition-colors duration-150",
-        "hover:border-coral/25 hover:bg-coral/[0.06] hover:text-[#ffbcb2]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60",
+        "hover:border-coral/25 hover:bg-coral/[0.06] hover:text-coral",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
         "disabled:cursor-wait disabled:opacity-55",
         className,
       )}

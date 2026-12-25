@@ -94,7 +94,7 @@ export function DailyCapitalChart({
   const latest = series[series.length - 1];
   const finalR = latest?.cumulativeR ?? 0;
   const finalEquity = latest?.endEquityUsd ?? 0;
-  const stroke = mode === "R" ? "#84efb3" : "#f1ce87";
+  const stroke = mode === "R" ? "var(--racha-mint)" : "var(--racha-gold)";
 
   const summary =
     mode === "R"
@@ -109,7 +109,7 @@ export function DailyCapitalChart({
     <section className="surface-card flex h-full flex-col overflow-hidden" aria-labelledby="daily-capital-title">
       <div className="flex flex-wrap items-start justify-between gap-4 px-5 pb-2 pt-5 sm:px-7 sm:pt-7">
         <div>
-          <p className="eyebrow text-mint/75">Curva de capital</p>
+          <p className="eyebrow text-mint">Curva de capital</p>
           <h2
             id="daily-capital-title"
             className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -125,7 +125,7 @@ export function DailyCapitalChart({
           <div
             role="group"
             aria-label="Unidad de la curva de capital"
-            className="inline-flex rounded-xl border border-line bg-[#080d0a] p-1"
+            className="inline-flex rounded-xl border border-line bg-inset p-1"
           >
             {(["R", "USD"] as const).map((option) => {
               const active = mode === option;
@@ -137,7 +137,7 @@ export function DailyCapitalChart({
                   onClick={() => setMode(option)}
                   className={cn(
                     "min-h-8 rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.08em] transition-colors duration-150",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                     active
                       ? option === "R"
                         ? "bg-mint/[0.12] text-mint"
@@ -182,7 +182,7 @@ export function DailyCapitalChart({
                   </linearGradient>
                 </defs>
 
-                <CartesianGrid stroke="#19261f" strokeDasharray="3 7" vertical={false} />
+                <CartesianGrid stroke="var(--racha-chart-grid)" strokeDasharray="3 7" vertical={false} />
 
                 <XAxis
                   dataKey="date"
@@ -191,7 +191,7 @@ export function DailyCapitalChart({
                   tickMargin={13}
                   minTickGap={30}
                   tickFormatter={(value) => formatDateShort(String(value))}
-                  tick={{ fill: "#6d7f74", fontSize: 10, fontFamily: "var(--font-mono)" }}
+                  tick={{ fill: "var(--racha-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
                 />
 
                 <YAxis
@@ -201,7 +201,7 @@ export function DailyCapitalChart({
                   axisLine={false}
                   tickCount={5}
                   tickMargin={8}
-                  tick={{ fill: "#6d7f74", fontSize: 10, fontFamily: "var(--font-mono)" }}
+                  tick={{ fill: "var(--racha-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
                   tickFormatter={(value) =>
                     mode === "R"
                       ? compactRTick(Number(value))
@@ -210,28 +210,28 @@ export function DailyCapitalChart({
                 />
 
                 {mode === "R" ? (
-                  <ReferenceLine y={0} stroke="#2c4336" strokeDasharray="3 5" />
+                  <ReferenceLine y={0} stroke="var(--racha-chart-zero)" strokeDasharray="3 5" />
                 ) : violationLevelUsd !== null ? (
                   <ReferenceLine
                     y={violationLevelUsd}
-                    stroke="#ff8b7b"
+                    stroke="var(--racha-coral)"
                     strokeDasharray="4 5"
                     strokeWidth={1.5}
                   />
                 ) : null}
 
                 <Tooltip
-                  cursor={{ stroke: "#345041", strokeWidth: 1, strokeDasharray: "3 4" }}
+                  cursor={{ stroke: "var(--racha-chart-cursor)", strokeWidth: 1, strokeDasharray: "3 4" }}
                   isAnimationActive={false}
                   contentStyle={{
-                    backgroundColor: "#0b1410",
-                    border: "1px solid #263a2e",
+                    backgroundColor: "var(--racha-raised)",
+                    border: "1px solid var(--racha-line-strong)",
                     borderRadius: "14px",
                     padding: "10px 13px",
-                    boxShadow: "0 18px 44px -20px rgba(0,0,0,0.95)",
+                    boxShadow: "var(--racha-shadow-pop)",
                   }}
                   labelStyle={{
-                    color: "#9bada2",
+                    color: "var(--racha-mist)",
                     fontSize: "9px",
                     marginBottom: "5px",
                     fontFamily: "var(--font-mono)",
@@ -239,7 +239,7 @@ export function DailyCapitalChart({
                     letterSpacing: "0.1em",
                   }}
                   itemStyle={{
-                    color: "#f2f6f2",
+                    color: "var(--racha-ink)",
                     fontSize: "12px",
                     fontWeight: 600,
                     fontFamily: "var(--font-mono)",
@@ -262,7 +262,7 @@ export function DailyCapitalChart({
                   dot={false}
                   activeDot={{
                     r: 4.5,
-                    fill: "#07100b",
+                    fill: "var(--racha-surface)",
                     stroke,
                     strokeWidth: 2.2,
                   }}
@@ -280,7 +280,7 @@ export function DailyCapitalChart({
               : "equity al cierre; 1R se recalcula con el interés compuesto."}
           </p>
           {mode === "USD" && violationLevelUsd !== null ? (
-            <p className="mt-2 flex items-start gap-2 px-4 text-[10.5px] leading-relaxed text-coral/90">
+            <p className="mt-2 flex items-start gap-2 px-4 text-[10.5px] leading-relaxed text-coral">
               <span
                 className="mt-[6px] h-px w-4 shrink-0 border-t border-dashed border-coral"
                 aria-hidden="true"

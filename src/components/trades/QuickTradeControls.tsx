@@ -52,13 +52,13 @@ export function QuickTradeFab() {
       title="Registrar trade"
       className={cn(
         "group fixed bottom-[calc(5.55rem+env(safe-area-inset-bottom))] right-4 z-40 lg:hidden",
-        "inline-flex min-h-12 items-center gap-2 rounded-2xl border border-mint/35 bg-[#0d2218]/95 px-3.5 pr-4",
-        "text-[12.5px] font-bold tracking-[-0.01em] text-mint shadow-[0_16px_42px_-14px_rgba(0,0,0,0.95)] backdrop-blur-xl",
-        "transition-[transform,background-color,border-color] duration-150 hover:border-mint/50 hover:bg-[#123022] active:scale-[0.98]",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60 focus-visible:ring-offset-2 focus-visible:ring-offset-void",
+        "inline-flex min-h-12 items-center gap-2 rounded-2xl border border-mint/35 bg-raised/95 px-3.5 pr-4",
+        "text-[12.5px] font-bold tracking-[-0.01em] text-mint shadow-pop backdrop-blur-xl",
+        "transition-[transform,background-color,border-color] duration-150 hover:border-mint/50 hover:bg-mint/[0.1] active:scale-[0.98]",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint focus-visible:ring-offset-2 focus-visible:ring-offset-void",
       )}
     >
-      <span className="flex size-6 items-center justify-center rounded-[9px] bg-mint text-[#052012]">
+      <span className="flex size-6 items-center justify-center rounded-[9px] bg-mint text-on-mint">
         <Plus className="size-4" strokeWidth={2.5} aria-hidden="true" />
       </span>
       <span>Registrar trade</span>
@@ -86,7 +86,7 @@ export function TradeRowActions({
         onClick={() => openEditTrade(trade)}
         aria-label={`Editar operación: ${descriptor}`}
         title="Editar operación"
-        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
       >
         <Pencil className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
       </button>
@@ -95,7 +95,7 @@ export function TradeRowActions({
         onClick={() => openDeleteTrade(trade)}
         aria-label={`Eliminar operación: ${descriptor}`}
         title="Eliminar operación"
-        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-coral/[0.08] hover:text-[#ffb5aa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55"
+        className="inline-flex size-10 items-center justify-center rounded-xl text-dim transition-colors duration-150 hover:bg-coral/[0.08] hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral"
       >
         <Trash2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
       </button>

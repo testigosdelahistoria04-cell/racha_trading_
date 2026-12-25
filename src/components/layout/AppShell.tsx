@@ -16,6 +16,7 @@ import { useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode
 import { SignOutButton } from "@/components/auth/SignOutButton";
 import { BrandLockup } from "@/components/brand/Brand";
 import { UserAvatar } from "@/components/layout/UserAvatar";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { QuickTradeButton, QuickTradeFab } from "@/components/trades/QuickTradeControls";
 import { cn } from "@/lib/format";
 
@@ -90,7 +91,7 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
     <div className="min-h-dvh">
       <a
         href="#contenido-principal"
-        className="sr-only z-[100] rounded-xl bg-mint px-4 py-3 text-sm font-bold text-[#052012] focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+        className="sr-only z-[100] rounded-xl bg-mint px-4 py-3 text-sm font-bold text-on-mint focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
       >
         Saltar al contenido
       </a>
@@ -98,9 +99,10 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
       <div className="app-backdrop" aria-hidden="true" />
 
       {/* Sidebar de escritorio */}
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[254px] flex-col border-r border-line bg-[#070b09]/90 backdrop-blur-2xl lg:flex">
-        <div className="px-6 pb-8 pt-8">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[254px] flex-col border-r border-line bg-chrome/90 backdrop-blur-2xl lg:flex">
+        <div className="flex items-center justify-between gap-2 px-6 pb-8 pt-8">
           <BrandLockup href="/" size="md" />
+          <ThemeToggle />
         </div>
 
         <nav aria-label="Navegación principal" className="flex-1 px-4">
@@ -122,15 +124,15 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
                     className={cn(
                       "group relative flex min-h-11 items-center gap-3 rounded-[14px] px-3.5 py-2.5",
                       "text-[13.5px] font-semibold tracking-[-0.01em] transition-colors duration-150",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                       active
                         ? "bg-mint/[0.085] text-ink"
-                        : "text-mist/85 hover:bg-white/[0.035] hover:text-ink",
+                        : "text-mist hover:bg-veil-strong hover:text-ink",
                     )}
                   >
                     {active ? (
                       <span
-                        className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-mint shadow-[0_0_12px_rgba(132,239,179,0.75)]"
+                        className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-mint shadow-glow"
                         aria-hidden="true"
                       />
                     ) : null}
@@ -158,10 +160,10 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
         </nav>
 
         <div className="mt-auto px-4 pb-4">
-          <div className="mb-3 rounded-2xl border border-line bg-white/[0.018] px-4 py-3.5">
+          <div className="mb-3 rounded-2xl border border-line bg-veil-soft px-4 py-3.5">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="size-3.5 text-mint/80" aria-hidden="true" />
-              <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-mist/80">
+              <ShieldCheck className="size-3.5 text-mint" aria-hidden="true" />
+              <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-mist">
                 Datos privados
               </p>
             </div>
@@ -170,7 +172,7 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
             </p>
           </div>
 
-          <div className="flex items-center gap-2 rounded-2xl border border-line bg-[#080d0a] px-2 py-2">
+          <div className="flex items-center gap-2 rounded-2xl border border-line bg-inset px-2 py-2">
             <UserAvatar email={userEmail} className="size-8 text-[11px]" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-[11px] font-semibold text-ink" title={userEmail}>
@@ -189,15 +191,16 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
         <div className="flex h-[4.15rem] items-center justify-between px-5 sm:px-8">
           <BrandLockup href="/" size="md" showTagline={false} />
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.13em] text-dim">
+            <span className="hidden items-center gap-1.5 rounded-full border border-line px-2.5 py-1 font-mono text-[8px] uppercase tracking-[0.13em] text-dim sm:inline-flex">
               <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
               Privado
             </span>
+            <ThemeToggle />
             <Link
               href="/ajustes"
               prefetch={true}
               aria-label="Abrir ajustes y cuenta"
-              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60"
+              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
             >
               <UserAvatar email={userEmail} className="size-9" />
             </Link>
@@ -236,13 +239,13 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
                   className={cn(
                     "group relative flex min-h-[3.65rem] flex-col items-center justify-center gap-1.5 rounded-2xl",
                     "text-[10px] font-semibold tracking-[0.01em] transition-colors duration-150",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                     active ? "text-mint" : "text-dim hover:text-mist",
                   )}
                 >
                   {active ? (
                     <span
-                      className="absolute inset-x-5 top-0 h-[2px] rounded-full bg-mint shadow-[0_0_12px_rgba(132,239,179,0.75)]"
+                      className="absolute inset-x-5 top-0 h-[2px] rounded-full bg-mint shadow-glow"
                       aria-hidden="true"
                     />
                   ) : null}

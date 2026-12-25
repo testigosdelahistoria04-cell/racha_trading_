@@ -104,7 +104,7 @@ function DialogShell({
       ref={dialogRef}
       aria-labelledby={labelledBy}
       className={cn(
-        "asset-dialog m-auto max-h-none w-[calc(100%-1rem)] overflow-hidden rounded-[26px] border border-line bg-[#0a100d] p-0 text-ink shadow-[0_32px_90px_-24px_rgba(0,0,0,0.95)] sm:w-[calc(100%-2rem)]",
+        "asset-dialog m-auto max-h-none w-[calc(100%-1rem)] overflow-hidden rounded-[26px] border border-line bg-surface p-0 text-ink shadow-dialog sm:w-[calc(100%-2rem)]",
         maxWidth,
       )}
       onClose={() => {
@@ -120,7 +120,7 @@ function DialogShell({
       <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[min(92dvh,860px)]">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
           <div>
-            <p className="eyebrow text-mint/75">{eyebrow}</p>
+            <p className="eyebrow text-mint">{eyebrow}</p>
             <h2
               id={labelledBy}
               className="mt-1.5 text-[22px] font-semibold leading-tight tracking-[-0.04em] text-ink"
@@ -136,7 +136,7 @@ function DialogShell({
             onClick={onClose}
             disabled={isBusy}
             aria-label="Cerrar diálogo"
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-veil-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-40"
           >
             <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -215,14 +215,14 @@ function CreateSystemDialog({
           {error ? (
             <div
               role="alert"
-              className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+              className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-coral"
             >
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
               <p>{error}</p>
             </div>
           ) : null}
 
-          <label htmlFor="system-rr" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+          <label htmlFor="system-rr" className="mb-2 block text-[12.5px] font-semibold text-ink">
             R:R objetivo
           </label>
           <div className="relative">
@@ -262,7 +262,7 @@ function CreateSystemDialog({
               </p>
               <p className="mt-1 text-[14px] font-semibold text-ink">{preview}</p>
             </div>
-            <span className="rounded-full border border-mint/20 bg-mint/[0.05] px-2.5 py-1 font-mono text-[10px] text-mint/85">
+            <span className="rounded-full border border-mint/20 bg-mint/[0.05] px-2.5 py-1 font-mono text-[10px] text-mint">
               +{Number.isFinite(parsed) && parsed > 0 ? formatRRValue(parsed) : "?"}R
             </span>
           </div>
@@ -271,7 +271,7 @@ function CreateSystemDialog({
             de jornada y orden intradía. No se puede repetir un R:R en el mismo usuario.
           </p>
         </div>
-        <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+        <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-surface px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <button type="button" onClick={onClose} disabled={isSaving} className="btn-ghost w-full cursor-pointer px-5 sm:w-auto">
             Cancelar
           </button>
@@ -365,8 +365,8 @@ function AddAssetDialog({
     >
       {available.length === 0 ? (
         <div className="px-5 py-5 sm:px-6">
-          <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
-            <p className="font-semibold text-[#f4dcaa]">Todos los símbolos del catálogo ya están en este sistema</p>
+          <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-gold">
+            <p className="font-semibold text-gold">Todos los símbolos del catálogo ya están en este sistema</p>
             <p className="mt-1">Si necesitas otro instrumento, crea un símbolo nuevo y quedará añadido a este sistema.</p>
           </div>
           <div className="mt-5 flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
@@ -385,14 +385,14 @@ function AddAssetDialog({
             {error ? (
               <div
                 role="alert"
-                className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+                className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-coral"
               >
                 <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
                 <p>{error}</p>
               </div>
             ) : null}
 
-            <p id="add-asset-label" className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
+            <p id="add-asset-label" className="mb-2 text-[12.5px] font-semibold text-ink">
               Símbolo del catálogo
             </p>
             <div role="group" aria-labelledby="add-asset-label" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -409,10 +409,10 @@ function AddAssetDialog({
                       setError(null);
                     }}
                     className={cn(
-                      "flex min-h-[48px] items-center justify-between gap-2 rounded-[14px] border px-3.5 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
+                      "flex min-h-[48px] items-center justify-between gap-2 rounded-[14px] border px-3.5 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
                       selected
                         ? "border-mint/45 bg-mint/[0.09]"
-                        : "border-line bg-[#080d0a] hover:border-line-strong",
+                        : "border-line bg-inset hover:border-line-strong",
                     )}
                   >
                     <span className="truncate font-mono text-[12.5px] font-semibold text-ink">{asset.simbolo}</span>
@@ -424,14 +424,14 @@ function AddAssetDialog({
             <button
               type="button"
               onClick={onCreateNew}
-              className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-semibold text-mint/80 transition-colors hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+              className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-semibold text-mint transition-colors hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               ¿No está? Crear un símbolo nuevo en este sistema
             </button>
 
             <fieldset className="mt-5">
-              <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">Desplazamiento de jornada</legend>
+              <legend className="mb-2 text-[12.5px] font-semibold text-ink">Desplazamiento de jornada</legend>
               <div className="grid grid-cols-2 gap-2.5">
                 {(
                   [
@@ -444,8 +444,8 @@ function AddAssetDialog({
                     <label
                       key={option.value}
                       className={cn(
-                        "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
-                        selected ? "border-mint/35 bg-mint/[0.065]" : "border-line bg-[#080d0a] hover:border-line-strong",
+                        "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
+                        selected ? "border-mint/35 bg-mint/[0.065]" : "border-line bg-inset hover:border-line-strong",
                       )}
                     >
                       <input
@@ -477,7 +477,7 @@ function AddAssetDialog({
             </fieldset>
 
             <div className="mt-4">
-              <label htmlFor="add-asset-order" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+              <label htmlFor="add-asset-order" className="mb-2 block text-[12.5px] font-semibold text-ink">
                 Orden intradía en {system.nombre}
               </label>
               <input
@@ -501,7 +501,7 @@ function AddAssetDialog({
               </p>
             </div>
           </div>
-          <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+          <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-surface px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
             <button type="button" onClick={onClose} disabled={isSaving} className="btn-ghost w-full cursor-pointer px-5 sm:w-auto">
               Cancelar
             </button>
@@ -607,14 +607,14 @@ function NewSymbolDialog({
           {error ? (
             <div
               role="alert"
-              className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+              className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-coral"
             >
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
               <p>{error}</p>
             </div>
           ) : null}
 
-          <label htmlFor="new-symbol" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+          <label htmlFor="new-symbol" className="mb-2 block text-[12.5px] font-semibold text-ink">
             Símbolo
           </label>
           <input
@@ -640,7 +640,7 @@ function NewSymbolDialog({
           </p>
 
           <fieldset className="mt-4">
-            <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">Desplazamiento de jornada</legend>
+            <legend className="mb-2 text-[12.5px] font-semibold text-ink">Desplazamiento de jornada</legend>
             <div className="grid grid-cols-2 gap-2.5">
               {(
                 [
@@ -653,8 +653,8 @@ function NewSymbolDialog({
                   <label
                     key={option.value}
                     className={cn(
-                      "flex min-h-[48px] cursor-pointer items-center justify-center rounded-[14px] border text-[12px] font-semibold transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
-                      selected ? "border-mint/40 bg-mint/[0.08] text-mint" : "border-line bg-[#080d0a] text-mist hover:border-line-strong",
+                      "flex min-h-[48px] cursor-pointer items-center justify-center rounded-[14px] border text-[12px] font-semibold transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
+                      selected ? "border-mint/40 bg-mint/[0.08] text-mint" : "border-line bg-inset text-mist hover:border-line-strong",
                     )}
                   >
                     <input
@@ -674,7 +674,7 @@ function NewSymbolDialog({
           </fieldset>
 
           <div className="mt-4">
-            <label htmlFor="new-symbol-order" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+            <label htmlFor="new-symbol-order" className="mb-2 block text-[12.5px] font-semibold text-ink">
               Orden intradía en {system.nombre}
             </label>
             <input
@@ -692,7 +692,7 @@ function NewSymbolDialog({
             />
           </div>
         </div>
-        <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+        <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-surface px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <button type="button" onClick={onClose} disabled={isSaving} className="btn-ghost w-full cursor-pointer px-5 sm:w-auto">
             Cancelar
           </button>
@@ -780,7 +780,7 @@ function EditAssetDialog({
           {error ? (
             <div
               role="alert"
-              className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+              className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-coral"
             >
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
               <p>{error}</p>
@@ -788,7 +788,7 @@ function EditAssetDialog({
           ) : null}
 
           <fieldset>
-            <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">Desplazamiento de jornada</legend>
+            <legend className="mb-2 text-[12.5px] font-semibold text-ink">Desplazamiento de jornada</legend>
             <div className="grid grid-cols-2 gap-2.5">
               {(
                 [
@@ -801,8 +801,8 @@ function EditAssetDialog({
                   <label
                     key={option.value}
                     className={cn(
-                      "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint/50",
-                      selected ? "border-mint/35 bg-mint/[0.065]" : "border-line bg-[#080d0a] hover:border-line-strong",
+                      "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
+                      selected ? "border-mint/35 bg-mint/[0.065]" : "border-line bg-inset hover:border-line-strong",
                     )}
                   >
                     <input
@@ -834,7 +834,7 @@ function EditAssetDialog({
           </fieldset>
 
           <div className="mt-4">
-            <label htmlFor="edit-asset-order" className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]">
+            <label htmlFor="edit-asset-order" className="mb-2 block text-[12.5px] font-semibold text-ink">
               Orden intradía
             </label>
             <input
@@ -858,7 +858,7 @@ function EditAssetDialog({
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+        <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-surface px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <button type="button" onClick={onClose} disabled={isSaving} className="btn-ghost w-full cursor-pointer px-5 sm:w-auto">
             Cancelar
           </button>
@@ -929,14 +929,14 @@ function RemoveAssetDialog({
       onClose={onClose}
     >
       <div className="px-5 py-4 sm:px-6 sm:py-5">
-        <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-[#e5d2a7]">
+        <div className="rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-gold">
           Las operaciones históricas de este par permanecen en la Bitácora Maestra. El símbolo
           global y sus otros sistemas no se tocan.
         </div>
         {error ? (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]"
+            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-coral"
           >
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
             <p>{error}</p>
@@ -950,7 +950,7 @@ function RemoveAssetDialog({
             type="button"
             onClick={handleRemove}
             disabled={isSaving}
-            className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-[#ffc1b8] transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:cursor-wait disabled:opacity-55 sm:w-auto"
+            className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-coral transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral disabled:cursor-wait disabled:opacity-55 sm:w-auto"
           >
             {isSaving ? (
               <>
@@ -1125,7 +1125,7 @@ export function LogbookView() {
         <div
           role="status"
           aria-live="polite"
-          className="rise mt-5 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-mint/90"
+          className="rise mt-5 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12.5px] leading-relaxed text-mint"
         >
           <Check className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
           <p>{notice}</p>
@@ -1134,7 +1134,7 @@ export function LogbookView() {
 
       <section className="surface-card mt-5 px-4 py-4 sm:px-5" aria-label="Cómo funciona la Bitácora Maestra">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-[12px] border border-mint/15 bg-mint/[0.05] text-mint/80">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-[12px] border border-mint/15 bg-mint/[0.05] text-mint">
             <BookOpenText className="size-[17px]" strokeWidth={1.8} aria-hidden="true" />
           </span>
           <p className="text-[12px] leading-relaxed text-mist">
@@ -1158,7 +1158,7 @@ export function LogbookView() {
           <button
             type="button"
             onClick={() => setModal({ kind: "new-system" })}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-mint/25 bg-mint/[0.06] px-3.5 py-1.5 text-[11.5px] font-semibold text-mint transition-colors hover:border-mint/45 hover:bg-mint/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-mint/25 bg-mint/[0.06] px-3.5 py-1.5 text-[11.5px] font-semibold text-mint transition-colors hover:border-mint/45 hover:bg-mint/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
           >
             <Plus className="size-3.5" strokeWidth={2.3} aria-hidden="true" />
             Nuevo sistema R:R
@@ -1197,10 +1197,10 @@ export function LogbookView() {
                   aria-controls="system-panel"
                   onClick={() => setSelectedId(system.id)}
                   className={cn(
-                    "flex min-h-[4.1rem] shrink-0 flex-col items-start justify-center gap-1 rounded-2xl border px-4 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                    "flex min-h-[4.1rem] shrink-0 flex-col items-start justify-center gap-1 rounded-2xl border px-4 py-2.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                     selected
                       ? "border-mint/40 bg-mint/[0.09]"
-                      : "border-line bg-[#080d0a] hover:border-line-strong",
+                      : "border-line bg-inset hover:border-line-strong",
                   )}
                 >
                   <span className="flex items-center gap-2">
@@ -1238,10 +1238,10 @@ export function LogbookView() {
           className="mt-5 space-y-4 sm:space-y-5"
         >
           {!selectedSystem.activo ? (
-            <div className="flex items-start gap-2.5 rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-[#e5d2a7]">
+            <div className="flex items-start gap-2.5 rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[12px] leading-relaxed text-gold">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-gold" aria-hidden="true" />
               <p>
-                <strong className="font-semibold text-[#f4dcaa]">Sistema pausado.</strong> No
+                <strong className="font-semibold text-gold">Sistema pausado.</strong> No
                 alimenta ninguna cuenta y no aparece para registrar operaciones hasta que lo
                 reactives. Sus operaciones históricas se conservan.
               </p>
@@ -1249,7 +1249,7 @@ export function LogbookView() {
           ) : null}
 
           {toggleError ? (
-            <div role="alert" className="flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]">
+            <div role="alert" className="flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-coral">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
               <p>{toggleError}</p>
             </div>
@@ -1261,7 +1261,7 @@ export function LogbookView() {
             <div className="p-5 sm:p-6">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
-                  <p className="eyebrow text-mint/75">Sistema seleccionado</p>
+                  <p className="eyebrow text-mint">Sistema seleccionado</p>
                   <h2
                     id="selected-system-title"
                     className="mt-2 text-[24px] font-semibold tracking-[-0.04em] text-ink"
@@ -1278,9 +1278,9 @@ export function LogbookView() {
                   onClick={() => handleToggleSystem(selectedSystem)}
                   disabled={togglingSystem === selectedSystem.id}
                   className={cn(
-                    "inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-full border px-4 py-2 text-[11.5px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:cursor-wait disabled:opacity-60",
+                    "inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-full border px-4 py-2 text-[11.5px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-wait disabled:opacity-60",
                     selectedSystem.activo
-                      ? "border-line bg-white/[0.022] text-mist hover:border-gold/30 hover:text-gold"
+                      ? "border-line bg-veil text-mist hover:border-gold/30 hover:text-gold"
                       : "border-mint/30 bg-mint/[0.08] text-mint hover:border-mint/50",
                   )}
                 >
@@ -1295,7 +1295,7 @@ export function LogbookView() {
                 </button>
               </div>
 
-              <dl className="mt-5 grid grid-cols-3 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-[#080d0a]">
+              <dl className="mt-5 grid grid-cols-3 divide-x divide-line overflow-hidden rounded-2xl border border-line bg-inset">
                 <div className="px-4 py-3.5">
                   <dt className="text-[10px] font-medium uppercase tracking-[0.09em] text-dim">Pares configurados</dt>
                   <dd className="mt-1 font-mono text-[20px] font-semibold tracking-[-0.04em] text-ink tabular-nums">
@@ -1345,7 +1345,7 @@ export function LogbookView() {
                       onClick={() =>
                         setModal({ kind: "new-symbol", systemId: selectedSystem.id })
                       }
-                      className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-[11.5px] font-semibold text-mist transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                      className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full border border-line px-3.5 py-2 text-[11.5px] font-semibold text-mist transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
                     >
                       <Plus className="size-3.5" aria-hidden="true" />
                       Nuevo símbolo
@@ -1354,8 +1354,8 @@ export function LogbookView() {
                 </div>
 
                 {selectedAssets.length === 0 ? (
-                  <div className="mt-4 rounded-2xl border border-dashed border-line bg-[#080d0a] px-5 py-7 text-center">
-                    <span className="mx-auto flex size-10 items-center justify-center rounded-2xl border border-line bg-white/[0.02] text-mint/75">
+                  <div className="mt-4 rounded-2xl border border-dashed border-line bg-inset px-5 py-7 text-center">
+                    <span className="mx-auto flex size-10 items-center justify-center rounded-2xl border border-line bg-veil text-mint">
                       <Layers className="size-[18px]" strokeWidth={1.7} aria-hidden="true" />
                     </span>
                     <p className="mt-3 text-[13.5px] font-semibold text-ink">Este sistema aún no tiene activos</p>
@@ -1381,11 +1381,11 @@ export function LogbookView() {
                     {selectedAssets.map((configured) => (
                       <li
                         key={configured.id}
-                        className="flex items-center justify-between gap-3 rounded-[18px] border border-line bg-[#080d0a] px-3.5 py-3"
+                        className="flex items-center justify-between gap-3 rounded-[18px] border border-line bg-inset px-3.5 py-3"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <span
-                            className="flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-mint/15 bg-mint/[0.05] font-mono text-[10.5px] font-medium tabular-nums text-mint/85"
+                            className="flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-mint/15 bg-mint/[0.05] font-mono text-[10.5px] font-medium tabular-nums text-mint"
                             title={`Orden intradía ${configured.orden_intradia}`}
                           >
                             {String(configured.orden_intradia).padStart(2, "0")}
@@ -1400,8 +1400,8 @@ export function LogbookView() {
                                 className={cn(
                                   "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-medium",
                                   configured.desplazamiento_dia === 1
-                                    ? "border-line bg-white/[0.025] text-mist"
-                                    : "border-mint/15 bg-mint/[0.05] text-mint/85",
+                                    ? "border-line bg-veil text-mist"
+                                    : "border-mint/15 bg-mint/[0.05] text-mint",
                                 )}
                               >
                                 {offsetLabel(configured.desplazamiento_dia)}
@@ -1418,7 +1418,7 @@ export function LogbookView() {
                             }
                             aria-label={`Editar configuración de ${configured.asset.simbolo} en ${selectedSystem.nombre}`}
                             title="Editar jornada y orden"
-                            className="inline-flex size-9 items-center justify-center rounded-xl text-dim transition-colors hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                            className="inline-flex size-9 items-center justify-center rounded-xl text-dim transition-colors hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
                           >
                             <Settings2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
                           </button>
@@ -1429,7 +1429,7 @@ export function LogbookView() {
                             }
                             aria-label={`Quitar ${configured.asset.simbolo} de ${selectedSystem.nombre}`}
                             title="Quitar del sistema"
-                            className="inline-flex size-9 items-center justify-center rounded-xl text-dim transition-colors hover:bg-coral/[0.08] hover:text-[#ffb5aa] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55"
+                            className="inline-flex size-9 items-center justify-center rounded-xl text-dim transition-colors hover:bg-coral/[0.08] hover:text-coral focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral"
                           >
                             <Trash2 className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
                           </button>
@@ -1446,7 +1446,7 @@ export function LogbookView() {
           <section className="surface-card overflow-hidden" aria-labelledby="system-log-title">
             <div className="flex flex-col gap-4 px-5 pb-3 pt-5 sm:flex-row sm:items-start sm:justify-between sm:px-6 sm:pt-6">
               <div>
-                <p className="eyebrow text-mint/75">Registro maestro · {selectedSystem.nombre}</p>
+                <p className="eyebrow text-mint">Registro maestro · {selectedSystem.nombre}</p>
                 <h2
                   id="system-log-title"
                   className="mt-2 text-[21px] font-semibold tracking-[-0.035em] text-ink"
@@ -1461,14 +1461,14 @@ export function LogbookView() {
                   <div
                     role="group"
                     aria-label="Operaciones visibles en la Bitácora"
-                    className="inline-flex rounded-xl border border-line bg-[#080d0a] p-1"
+                    className="inline-flex rounded-xl border border-line bg-inset p-1"
                   >
                     <button
                       type="button"
                       aria-pressed={!showDemo}
                       onClick={() => setShowDemo(false)}
                       className={cn(
-                        "inline-flex min-h-8 items-center rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.05em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                        "inline-flex min-h-8 items-center rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.05em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                         !showDemo ? "bg-mint/[0.12] text-mint" : "text-dim hover:text-ink",
                       )}
                     >
@@ -1479,7 +1479,7 @@ export function LogbookView() {
                       aria-pressed={showDemo}
                       onClick={() => setShowDemo(true)}
                       className={cn(
-                        "inline-flex min-h-8 items-center rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.05em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55",
+                        "inline-flex min-h-8 items-center rounded-lg px-3 font-mono text-[10px] font-semibold tracking-[0.05em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                         showDemo ? "bg-sky/[0.12] text-sky" : "text-dim hover:text-ink",
                       )}
                     >
@@ -1506,7 +1506,7 @@ export function LogbookView() {
 
             {selectedTrades.length === 0 ? (
               <div className="flex flex-col items-center px-6 pb-10 pt-4 text-center">
-                <span className="flex size-12 items-center justify-center rounded-2xl border border-line bg-white/[0.02] text-mint/75">
+                <span className="flex size-12 items-center justify-center rounded-2xl border border-line bg-veil text-mint">
                   <BookOpenText className="size-[21px]" strokeWidth={1.65} aria-hidden="true" />
                 </span>
                 <h3 className="mt-4 text-[16px] font-semibold tracking-[-0.02em] text-ink">
@@ -1526,7 +1526,7 @@ export function LogbookView() {
                   </p>
                 )}
                 {selectedAssets.length === 0 ? (
-                  <p className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-gold/80">
+                  <p className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-gold">
                     <TriangleAlert className="size-3.5" aria-hidden="true" />
                     Primero añade al menos un activo a este sistema.
                   </p>
@@ -1534,7 +1534,7 @@ export function LogbookView() {
               </div>
             ) : (
               <>
-                <div className="mx-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-line bg-[#080d0a] px-4 py-3 text-[11.5px] text-mist sm:mx-6">
+                <div className="mx-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-line bg-inset px-4 py-3 text-[11.5px] text-mist sm:mx-6">
                   <span className="inline-flex items-center gap-2">
                     <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
                     <strong className="font-semibold text-ink">{tradeSummary.total}</strong>{" "}
@@ -1573,7 +1573,7 @@ export function LogbookView() {
                         className="flex items-center justify-between gap-2 border-t border-line py-3 first:border-t-0"
                       >
                         <div className="flex min-w-0 items-center gap-3">
-                          <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-line bg-white/[0.02] font-mono text-[9px] font-semibold text-mint/75">
+                          <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-line bg-veil font-mono text-[9px] font-semibold text-mint">
                             {symbol.slice(0, 3)}
                           </span>
                           <div className="min-w-0">
@@ -1613,7 +1613,7 @@ export function LogbookView() {
                   })}
                 </ul>
 
-                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line bg-white/[0.012] px-5 py-3 text-[10.5px] text-dim sm:px-6">
+                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line bg-veil-soft px-5 py-3 text-[10.5px] text-dim sm:px-6">
                   <span>
                     {selectedTrades.length > latestTrades.length
                       ? `Mostrando las últimas ${latestTrades.length} de ${selectedTrades.length} operaciones.`
@@ -1624,7 +1624,7 @@ export function LogbookView() {
                   <Link
                     href="/historial"
                     prefetch={true}
-                    className="inline-flex items-center gap-1 font-semibold text-mint/80 transition-colors hover:text-mint"
+                    className="inline-flex items-center gap-1 font-semibold text-mint transition-colors hover:text-mint"
                   >
                     Ver historial de la cuenta activa
                     <ChevronRight className="size-3.5" aria-hidden="true" />

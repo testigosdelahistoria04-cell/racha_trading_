@@ -44,7 +44,7 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
     >
       <div className="flex items-start justify-between gap-4 px-5 pb-3 pt-5 sm:px-6 sm:pt-6">
         <div>
-          <p className="eyebrow text-mint/75">Universo</p>
+          <p className="eyebrow text-mint">Universo</p>
           <h2
             id="account-assets-title"
             className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -59,7 +59,7 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
         <Link
           href="/cuentas"
           prefetch={true}
-          className="group inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[11px] font-semibold text-mist transition-colors duration-150 hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+          className="group inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-[11px] font-semibold text-mist transition-colors duration-150 hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
         >
           Reglas
           <ArrowUpRight
@@ -94,8 +94,8 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
                     className={cn(
                       "flex size-9 shrink-0 items-center justify-center rounded-[11px] border font-mono text-[10px] font-medium tabular-nums",
                       isActive
-                        ? "border-mint/15 bg-mint/[0.055] text-mint/90"
-                        : "border-line bg-white/[0.02] text-dim",
+                        ? "border-mint/15 bg-mint/[0.055] text-mint"
+                        : "border-line bg-veil text-dim",
                     )}
                     title={`Orden intradía ${configured.orden_intradia} en ${system.nombre}`}
                   >
@@ -107,7 +107,7 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
                     </p>
                     <p className="mt-0.5 text-[10.5px] text-dim">
                       {system.nombre}{" "}
-                      <span className="text-mist/90">· R:R {formatRR(system.rr_objetivo)}</span>
+                      <span className="text-mist">· R:R {formatRR(system.rr_objetivo)}</span>
                     </p>
                   </div>
                 </div>
@@ -116,8 +116,8 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium",
                     isActive
-                      ? "border-line bg-white/[0.022] text-mist/90"
-                      : "border-gold/15 bg-gold/[0.05] text-gold/80",
+                      ? "border-line bg-veil text-mist"
+                      : "border-gold/15 bg-gold/[0.05] text-gold",
                   )}
                 >
                   <span
@@ -135,7 +135,7 @@ export function AccountAssetsCard({ rules, systems, systemAssets }: AccountAsset
         </ul>
       )}
 
-      <div className="mt-auto border-t border-line bg-white/[0.012] px-5 py-3.5 text-[11px] leading-[1.6] text-dim sm:px-6">
+      <div className="mt-auto border-t border-line bg-veil-soft px-5 py-3.5 text-[11px] leading-[1.6] text-dim sm:px-6">
         El orden intradía es propio de cada par activo + sistema. Pausar un par no borra sus
         operaciones de la Bitácora.
       </div>

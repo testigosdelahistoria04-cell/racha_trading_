@@ -115,7 +115,7 @@ export function InstallAppCard() {
       <div className="flex items-start gap-4 p-5 pb-4 sm:p-6 sm:pb-4">
         <BrandMark className="size-12 shrink-0" />
         <div className="min-w-0">
-          <p className="eyebrow text-mint/75">Aplicación</p>
+          <p className="eyebrow text-mint">Aplicación</p>
           <h2
             id="install-app-title"
             className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -146,7 +146,7 @@ export function InstallAppCard() {
           onClick={handleInstall}
           disabled={isInstalled || isPrompting}
           aria-expanded={!isInstalled && !canPrompt ? showHelp : undefined}
-          className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-[14px] border border-mint/20 bg-mint/[0.075] px-4 text-[13px] font-bold text-mint transition-colors duration-150 hover:border-mint/30 hover:bg-mint/[0.11] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:cursor-default disabled:border-line disabled:bg-white/[0.02] disabled:text-mist disabled:opacity-80"
+          className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2.5 rounded-[14px] border border-mint/20 bg-mint/[0.075] px-4 text-[13px] font-bold text-mint transition-colors duration-150 hover:border-mint/30 hover:bg-mint/[0.11] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-default disabled:border-line disabled:bg-veil disabled:text-mist disabled:opacity-80"
         >
           {isInstalled ? (
             <Check className="size-4" strokeWidth={2.1} aria-hidden="true" />
@@ -159,9 +159,9 @@ export function InstallAppCard() {
         </button>
 
         {showHelp && !isInstalled ? (
-          <div className="mt-3 rounded-2xl border border-line bg-[#080d0a] px-4 py-3.5 text-[12px] leading-[1.75] text-mist">
+          <div className="mt-3 rounded-2xl border border-line bg-inset px-4 py-3.5 text-[12px] leading-[1.75] text-mist">
             <p className="flex items-center gap-2 font-semibold text-ink">
-              <Download className="size-3.5 text-mint/80" aria-hidden="true" />
+              <Download className="size-3.5 text-mint" aria-hidden="true" />
               {isIos ? "Instalar en iPhone o iPad" : "Instalar desde tu navegador"}
             </p>
             <p className="mt-1.5">

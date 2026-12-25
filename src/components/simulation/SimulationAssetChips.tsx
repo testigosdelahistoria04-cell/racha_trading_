@@ -100,11 +100,11 @@ export function SimulationAssetChips({ className }: { className?: string }) {
     >
       <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-mint/15 bg-mint/[0.05] text-mint/80">
+          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-mint/15 bg-mint/[0.05] text-mint">
             <Layers className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <p className="eyebrow text-mint/75">Simulador en vivo</p>
+            <p className="eyebrow text-mint">Simulador en vivo</p>
             <p className="mt-1 text-[11.5px] leading-snug text-mist">
               Toca un par Activo + Sistema R:R para incluirlo o sacarlo de los KPIs, la salud y
               las gráficas de esta cuenta.
@@ -138,10 +138,10 @@ export function SimulationAssetChips({ className }: { className?: string }) {
                 onClick={() => toggle(item)}
                 className={cn(
                   "inline-flex min-h-10 items-center gap-2 rounded-full border px-3 py-2 text-[12px] font-semibold transition-colors duration-150",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:cursor-not-allowed",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-not-allowed",
                   active
                     ? "border-mint/35 bg-mint/[0.09] text-mint hover:border-mint/50"
-                    : "border-line bg-[#080d0a] text-dim hover:border-line-strong hover:text-mist",
+                    : "border-line bg-inset text-dim hover:border-line-strong hover:text-mist",
                   !systemActive && "opacity-55",
                   isSavingThis && "opacity-70",
                 )}
@@ -158,7 +158,7 @@ export function SimulationAssetChips({ className }: { className?: string }) {
                 <span
                   className={cn(
                     "rounded-full border px-1.5 py-0.5 font-mono text-[8.5px] font-medium uppercase tracking-[0.05em]",
-                    active ? "border-mint/25 text-mint/80" : "border-line text-dim",
+                    active ? "border-mint/25 text-mint" : "border-line text-dim",
                   )}
                 >
                   {systemLabel}

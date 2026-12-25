@@ -338,7 +338,7 @@ export function TradeFormDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby="trade-dialog-title"
-      className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[540px] overflow-hidden rounded-[26px] border border-line bg-[#0a100d] p-0 text-ink shadow-[0_32px_90px_-24px_rgba(0,0,0,0.95)] sm:w-[calc(100%-2rem)]"
+      className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[540px] overflow-hidden rounded-[26px] border border-line bg-surface p-0 text-ink shadow-dialog sm:w-[calc(100%-2rem)]"
       onClose={() => {
         if (!isSaving) onClose();
       }}
@@ -352,7 +352,7 @@ export function TradeFormDialog({
       <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[min(92dvh,860px)]">
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
           <div>
-            <p className="eyebrow text-mint/75">
+            <p className="eyebrow text-mint">
               {isEdit ? "Editar registro" : "Bitácora Maestra · Registro rápido"}
             </p>
             <h2
@@ -372,7 +372,7 @@ export function TradeFormDialog({
             onClick={onClose}
             disabled={isSaving}
             aria-label="Cerrar formulario de operación"
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-veil-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-40"
           >
             <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -383,7 +383,7 @@ export function TradeFormDialog({
             {errors.form ? (
               <div
                 role="alert"
-                className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-[#ffc1b8]"
+                className="mb-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12.5px] leading-relaxed text-coral"
               >
                 <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
                 <p>{errors.form}</p>
@@ -394,7 +394,7 @@ export function TradeFormDialog({
             <div className="surface-inset flex items-start justify-between gap-3 px-3.5 py-3">
               <div className="flex min-w-0 items-start gap-2.5">
                 <BookOpenText
-                  className="mt-0.5 size-4 shrink-0 text-mint/80"
+                  className="mt-0.5 size-4 shrink-0 text-mint"
                   strokeWidth={1.8}
                   aria-hidden="true"
                 />
@@ -420,8 +420,8 @@ export function TradeFormDialog({
             </div>
 
             {selectableSystems.length === 0 ? (
-              <div className="mt-5 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
-                <p className="font-semibold text-[#f4dcaa]">No hay sistemas activos</p>
+              <div className="mt-5 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-gold">
+                <p className="font-semibold text-gold">No hay sistemas activos</p>
                 <p className="mt-1">
                   Crea o reactiva un sistema operativo en la Bitácora para poder registrar
                   operaciones.
@@ -435,7 +435,7 @@ export function TradeFormDialog({
                 {/* Sistema (R:R) */}
                 <div className="mt-4">
                   <div className="mb-2 flex items-center justify-between gap-3">
-                    <p id="trade-system-label" className="text-[12.5px] font-semibold text-[#d2ded6]">
+                    <p id="trade-system-label" className="text-[12.5px] font-semibold text-ink">
                       Sistema operativo
                     </p>
                     <span className="text-[10px] text-dim">Define el R:R objetivo</span>
@@ -456,10 +456,10 @@ export function TradeFormDialog({
                           onClick={() => selectSystem(system.id)}
                           className={cn(
                             "min-h-[3.55rem] rounded-2xl border px-3 py-2.5 text-left transition-colors duration-150",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
                             selected
                               ? "border-mint/45 bg-mint/[0.09]"
-                              : "border-line bg-[#080d0a] hover:border-line-strong",
+                              : "border-line bg-inset hover:border-line-strong",
                           )}
                         >
                           <span className="flex items-center justify-between gap-2">
@@ -483,13 +483,13 @@ export function TradeFormDialog({
 
                 {/* Activo del sistema */}
                 {!selectedSystem ? (
-                  <div className="mt-4 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
-                    <p className="font-semibold text-[#f4dcaa]">Elige un sistema</p>
+                  <div className="mt-4 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-gold">
+                    <p className="font-semibold text-gold">Elige un sistema</p>
                     <p className="mt-1">Después podrás escoger uno de sus activos configurados.</p>
                   </div>
                 ) : systemLinks.length === 0 ? (
-                  <div className="mt-4 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-[#e5d2a7]">
-                    <p className="font-semibold text-[#f4dcaa]">
+                  <div className="mt-4 rounded-2xl border border-gold/20 bg-gold/[0.055] p-4 text-[12.5px] leading-relaxed text-gold">
+                    <p className="font-semibold text-gold">
                       {selectedSystem.nombre} no tiene activos configurados
                     </p>
                     <p className="mt-1">
@@ -503,7 +503,7 @@ export function TradeFormDialog({
                 ) : (
                   <div className="mt-4">
                     <div className="mb-2 flex items-center justify-between gap-3">
-                      <p id="trade-asset-label" className="text-[12.5px] font-semibold text-[#d2ded6]">
+                      <p id="trade-asset-label" className="text-[12.5px] font-semibold text-ink">
                         Activo
                       </p>
                       <span className="inline-flex items-center gap-1 text-[10px] text-dim">
@@ -528,10 +528,10 @@ export function TradeFormDialog({
                             onClick={() => selectAsset(configured.asset_id)}
                             className={cn(
                               "min-h-[3.55rem] rounded-2xl border px-3 py-2.5 text-left transition-colors duration-150",
-                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
+                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
                               selected
                                 ? "border-mint/45 bg-mint/[0.09]"
-                                : "border-line bg-[#080d0a] hover:border-line-strong",
+                                : "border-line bg-inset hover:border-line-strong",
                             )}
                           >
                             <span className="flex items-center justify-between gap-2">
@@ -565,7 +565,7 @@ export function TradeFormDialog({
                     <div className="mt-4">
                       <label
                         htmlFor="trade-date"
-                        className="mb-2 block text-[12.5px] font-semibold text-[#d2ded6]"
+                        className="mb-2 block text-[12.5px] font-semibold text-ink"
                       >
                         Fecha operativa
                       </label>
@@ -610,7 +610,7 @@ export function TradeFormDialog({
                                 setFechaOperativa(autoDate);
                                 clearFieldError("fecha");
                               }}
-                              className="font-mono text-mist underline decoration-line-strong underline-offset-2 transition-colors hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                              className="font-mono text-mist underline decoration-line-strong underline-offset-2 transition-colors hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
                             >
                               Automática: {formatDateShort(autoDate)} · Bogotá {bogotaNow.time.slice(0, 5)}
                             </button>
@@ -622,7 +622,7 @@ export function TradeFormDialog({
                     {/* Resultado */}
                     <div className="mt-4">
                       <div className="mb-2 flex items-center justify-between gap-3">
-                        <p className="text-[12.5px] font-semibold text-[#d2ded6]">Resultado</p>
+                        <p className="text-[12.5px] font-semibold text-ink">Resultado</p>
                         <span className="text-[10px] text-dim">en múltiplos de R</span>
                       </div>
 
@@ -635,9 +635,9 @@ export function TradeFormDialog({
                           onClick={() => setQuickResult(rrTarget)}
                           className={cn(
                             "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60 disabled:opacity-50",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
                             isTargetSelected
-                              ? "border-mint/55 bg-mint/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                              ? "border-mint/55 bg-mint/[0.15] inset-highlight"
                               : "border-mint/20 bg-mint/[0.065] hover:border-mint/35 hover:bg-mint/[0.1]",
                           )}
                         >
@@ -645,7 +645,7 @@ export function TradeFormDialog({
                             <TrendingUp className="size-4" strokeWidth={2} aria-hidden="true" />
                             +{formatButtonR(rrTarget)}R
                           </span>
-                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-mint/65">
+                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-mint">
                             Objetivo del sistema
                           </span>
                         </button>
@@ -658,9 +658,9 @@ export function TradeFormDialog({
                           onClick={() => setQuickResult(-1)}
                           className={cn(
                             "flex min-h-[4.3rem] flex-col items-center justify-center gap-1.5 rounded-2xl border px-3 py-3 transition-colors duration-150",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:opacity-50",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral disabled:opacity-50",
                             isLossSelected
-                              ? "border-coral/50 bg-coral/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                              ? "border-coral/50 bg-coral/[0.14] inset-highlight"
                               : "border-coral/20 bg-coral/[0.06] hover:border-coral/35 hover:bg-coral/[0.09]",
                           )}
                         >
@@ -668,7 +668,7 @@ export function TradeFormDialog({
                             <ArrowDownRight className="size-4" strokeWidth={2} aria-hidden="true" />
                             −1R
                           </span>
-                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-coral/65">
+                          <span className="text-[9px] font-medium uppercase tracking-[0.1em] text-coral">
                             Pérdida completa
                           </span>
                         </button>
@@ -713,7 +713,7 @@ export function TradeFormDialog({
 
                     {/* Etiqueta de ejecución */}
                     <fieldset className="mt-4">
-                      <legend className="mb-2 text-[12.5px] font-semibold text-[#d2ded6]">
+                      <legend className="mb-2 text-[12.5px] font-semibold text-ink">
                         Ejecución <span className="font-normal text-dim">(opcional)</span>
                       </legend>
                       <div className="flex flex-wrap gap-2">
@@ -728,10 +728,10 @@ export function TradeFormDialog({
                               onClick={() => setEtiqueta(selected ? null : label)}
                               className={cn(
                                 "min-h-10 rounded-full border px-3.5 py-2 text-[11.5px] font-medium transition-colors duration-150",
-                                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-50",
+                                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-50",
                                 selected
                                   ? "border-mint/35 bg-mint/[0.1] text-mint"
-                                  : "border-line bg-[#080d0a] text-mist hover:border-line-strong hover:text-ink",
+                                  : "border-line bg-inset text-mist hover:border-line-strong hover:text-ink",
                               )}
                             >
                               {label}
@@ -747,7 +747,7 @@ export function TradeFormDialog({
                     {/* Notas */}
                     <div className="mt-4">
                       <div className="mb-2 flex items-center justify-between gap-3">
-                        <label htmlFor="trade-notes" className="text-[12.5px] font-semibold text-[#d2ded6]">
+                        <label htmlFor="trade-notes" className="text-[12.5px] font-semibold text-ink">
                           Notas <span className="font-normal text-dim">(opcional)</span>
                         </label>
                         <span className="font-mono text-[9px] text-faint">{notas.length}/600</span>
@@ -770,7 +770,7 @@ export function TradeFormDialog({
             )}
           </div>
 
-          <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-[#0a100d] px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
+          <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-line bg-surface px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
             <button
               type="button"
               onClick={onClose}

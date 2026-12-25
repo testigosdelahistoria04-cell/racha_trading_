@@ -21,7 +21,7 @@ export default function ErrorBoundary({
         <span className="mx-auto flex size-12 items-center justify-center rounded-2xl border border-gold/20 bg-gold/[0.07] text-gold">
           <TriangleAlert className="size-5" strokeWidth={1.8} aria-hidden="true" />
         </span>
-        <p className="eyebrow mt-6 text-gold/80">Algo se detuvo</p>
+        <p className="eyebrow mt-6 text-gold">Algo se detuvo</p>
         <h1 className="mt-3 text-[30px] font-semibold leading-[1.05] tracking-[-0.05em] text-ink">
           No pudimos pintar esta vista.
         </h1>

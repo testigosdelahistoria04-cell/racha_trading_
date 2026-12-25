@@ -18,7 +18,7 @@ export function PageHeader({ eyebrow, title, description, action, className }: P
       )}
     >
       <div className="min-w-0 max-w-2xl">
-        <p className="eyebrow flex items-center gap-2.5 text-mint/80">
+        <p className="eyebrow flex items-center gap-2.5 text-mint">
           <span className="h-px w-5 bg-mint/45" aria-hidden="true" />
           {eyebrow}
         </p>

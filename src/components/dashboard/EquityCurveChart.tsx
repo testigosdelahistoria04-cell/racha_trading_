@@ -35,7 +35,7 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
     <section className="surface-card overflow-hidden" aria-labelledby="equity-chart-title">
       <div className="flex flex-wrap items-start justify-between gap-4 px-5 pb-2 pt-5 sm:px-7 sm:pt-7">
         <div>
-          <p className="eyebrow text-mint/75">Rendimiento</p>
+          <p className="eyebrow text-mint">Rendimiento</p>
           <h2
             id="equity-chart-title"
             className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -52,7 +52,7 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
             className={cn(
               "rounded-xl border px-3 py-1.5 font-mono text-[12px] font-medium tabular-nums",
               !hasTrades
-                ? "border-line bg-[#080d0a] text-dim"
+                ? "border-line bg-inset text-dim"
                 : latest >= 0
                   ? "border-mint/20 bg-mint/[0.07] text-mint"
                   : "border-coral/20 bg-coral/[0.07] text-coral",
@@ -77,13 +77,13 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
               <AreaChart data={points} margin={{ top: 12, right: 22, left: -2, bottom: 6 }}>
                 <defs>
                   <linearGradient id="equity-area-fill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#84efb3" stopOpacity={0.28} />
-                    <stop offset="82%" stopColor="#84efb3" stopOpacity={0} />
+                    <stop offset="0%" stopColor="var(--racha-mint)" stopOpacity={0.28} />
+                    <stop offset="82%" stopColor="var(--racha-mint)" stopOpacity={0} />
                   </linearGradient>
                 </defs>
 
                 <CartesianGrid
-                  stroke="#19261f"
+                  stroke="var(--racha-chart-grid)"
                   strokeDasharray="3 7"
                   vertical={false}
                 />
@@ -94,7 +94,7 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
                   axisLine={false}
                   tickMargin={13}
                   minTickGap={28}
-                  tick={{ fill: "#6d7f74", fontSize: 10, fontFamily: "var(--font-mono)" }}
+                  tick={{ fill: "var(--racha-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
                 />
 
                 <YAxis
@@ -104,7 +104,7 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
                   axisLine={false}
                   tickCount={5}
                   tickMargin={8}
-                  tick={{ fill: "#6d7f74", fontSize: 10, fontFamily: "var(--font-mono)" }}
+                  tick={{ fill: "var(--racha-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
                   tickFormatter={(value) => {
                     const n = Number(value);
                     if (!Number.isFinite(n)) return "";
@@ -117,20 +117,20 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
                   }}
                 />
 
-                <ReferenceLine y={0} stroke="#2c4336" strokeDasharray="3 5" />
+                <ReferenceLine y={0} stroke="var(--racha-chart-zero)" strokeDasharray="3 5" />
 
                 <Tooltip
-                  cursor={{ stroke: "#345041", strokeWidth: 1, strokeDasharray: "3 4" }}
+                  cursor={{ stroke: "var(--racha-chart-cursor)", strokeWidth: 1, strokeDasharray: "3 4" }}
                   isAnimationActive={false}
                   contentStyle={{
-                    backgroundColor: "#0b1410",
-                    border: "1px solid #263a2e",
+                    backgroundColor: "var(--racha-raised)",
+                    border: "1px solid var(--racha-line-strong)",
                     borderRadius: "14px",
                     padding: "10px 13px",
-                    boxShadow: "0 18px 44px -20px rgba(0,0,0,0.95)",
+                    boxShadow: "var(--racha-shadow-pop)",
                   }}
                   labelStyle={{
-                    color: "#9bada2",
+                    color: "var(--racha-mist)",
                     fontSize: "9px",
                     marginBottom: "5px",
                     fontFamily: "var(--font-mono)",
@@ -138,7 +138,7 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
                     letterSpacing: "0.1em",
                   }}
                   itemStyle={{
-                    color: "#f2f6f2",
+                    color: "var(--racha-ink)",
                     fontSize: "12px",
                     fontWeight: 600,
                     fontFamily: "var(--font-mono)",
@@ -151,14 +151,14 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
                   type="monotone"
                   dataKey="value"
                   name="R acumulado"
-                  stroke="#84efb3"
+                  stroke="var(--racha-mint)"
                   strokeWidth={2.3}
                   fill="url(#equity-area-fill)"
                   dot={false}
                   activeDot={{
                     r: 4.5,
-                    fill: "#07100b",
-                    stroke: "#84efb3",
+                    fill: "var(--racha-surface)",
+                    stroke: "var(--racha-mint)",
                     strokeWidth: 2.2,
                   }}
                   isAnimationActive={false}
@@ -173,25 +173,25 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
             <svg viewBox="0 0 300 112" className="h-auto w-full" fill="none" focusable="false">
               <defs>
                 <linearGradient id="empty-curve-fill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#84efb3" stopOpacity="0.13" />
-                  <stop offset="100%" stopColor="#84efb3" stopOpacity="0" />
+                  <stop offset="0%" stopColor="var(--racha-mint)" stopOpacity="0.13" />
+                  <stop offset="100%" stopColor="var(--racha-mint)" stopOpacity="0" />
                 </linearGradient>
               </defs>
-              <path d="M8 22H292M8 57H292M8 92H292" stroke="#18231d" strokeDasharray="2 6" />
+              <path d="M8 22H292M8 57H292M8 92H292" stroke="var(--racha-line)" strokeDasharray="2 6" />
               <path
                 d="M12 90 C 58 90, 70 74, 104 78 S 152 60, 184 57 S 235 34, 288 16 L 288 99 L 12 99 Z"
                 fill="url(#empty-curve-fill)"
               />
               <path
                 d="M12 90 C 58 90, 70 74, 104 78 S 152 60, 184 57 S 235 34, 288 16"
-                stroke="#84efb3"
+                stroke="var(--racha-mint)"
                 strokeOpacity="0.4"
                 strokeWidth="2"
                 strokeDasharray="4 7"
                 strokeLinecap="round"
               />
-              <circle cx="288" cy="16" r="3.5" fill="#84efb3" fillOpacity="0.55" />
-              <circle cx="288" cy="16" r="8" fill="#84efb3" fillOpacity="0.08" />
+              <circle cx="288" cy="16" r="3.5" fill="var(--racha-mint)" fillOpacity="0.55" />
+              <circle cx="288" cy="16" r="8" fill="var(--racha-mint)" fillOpacity="0.08" />
             </svg>
           </div>
 
@@ -201,7 +201,7 @@ export function EquityCurveChart({ points }: EquityCurveChartProps) {
           <p className="mt-2 max-w-[315px] text-[13px] leading-[1.7] text-mist">
             Cuando registres tu primera operación, verás aquí cómo evoluciona tu R acumulado.
           </p>
-          <span className="mt-4 inline-flex items-center gap-2 rounded-full border border-line bg-white/[0.018] px-3 py-1.5 text-[10.5px] text-dim">
+          <span className="mt-4 inline-flex items-center gap-2 rounded-full border border-line bg-veil-soft px-3 py-1.5 text-[10.5px] text-dim">
             <span className="size-1.5 rounded-full bg-mint pulse-soft" aria-hidden="true" />
             Esperando la primera operación
           </span>

@@ -49,7 +49,7 @@ export function HistoryView() {
 
       {!selected ? (
         <section className="surface-card mt-7 p-6 sm:p-8" aria-labelledby="history-no-account-title">
-          <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+          <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
             <WalletCards className="size-5" strokeWidth={1.7} aria-hidden="true" />
           </span>
           <h2
@@ -69,11 +69,11 @@ export function HistoryView() {
         <section className="surface-card mt-7 p-6 sm:p-8" aria-labelledby="history-empty-title">
           <div className="flex flex-col items-start gap-5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-4">
-              <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+              <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
                 <BookOpenText className="size-5" strokeWidth={1.7} aria-hidden="true" />
               </span>
               <div>
-                <p className="eyebrow text-mint/75">Sin operaciones todavía</p>
+                <p className="eyebrow text-mint">Sin operaciones todavía</p>
                 <h2
                   id="history-empty-title"
                   className="mt-2 text-[21px] font-semibold tracking-[-0.035em] text-ink"
@@ -133,7 +133,7 @@ export function HistoryView() {
             aria-label="Historial de operaciones"
             className="surface-card mt-4 hidden overflow-hidden md:block"
           >
-            <div className="grid grid-cols-[84px_minmax(0,0.8fr)_78px_84px_minmax(0,1fr)_88px] items-center gap-3 border-b border-line bg-white/[0.015] px-5 py-3.5">
+            <div className="grid grid-cols-[84px_minmax(0,0.8fr)_78px_84px_minmax(0,1fr)_88px] items-center gap-3 border-b border-line bg-veil-soft px-5 py-3.5">
               {["Fecha", "Activo", "Resultado", "Plan", "Etiqueta y notas", "Acciones"].map(
                 (heading, index) => (
                   <p
@@ -160,7 +160,7 @@ export function HistoryView() {
                 return (
                   <li
                     key={trade.id}
-                    className="grid grid-cols-[84px_minmax(0,0.8fr)_78px_84px_minmax(0,1fr)_88px] items-center gap-3 border-b border-line px-5 py-3.5 transition-colors duration-150 last:border-b-0 hover:bg-white/[0.012]"
+                    className="grid grid-cols-[84px_minmax(0,0.8fr)_78px_84px_minmax(0,1fr)_88px] items-center gap-3 border-b border-line px-5 py-3.5 transition-colors duration-150 last:border-b-0 hover:bg-veil-soft"
                   >
                     <div>
                       <p className="font-mono text-[11.5px] font-medium text-ink">
@@ -172,7 +172,7 @@ export function HistoryView() {
                     </div>
 
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.02] font-mono text-[8.5px] font-semibold text-mint/75">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-veil font-mono text-[8.5px] font-semibold text-mint">
                         {symbol.slice(0, 3)}
                       </span>
                       <div className="min-w-0">
@@ -198,7 +198,7 @@ export function HistoryView() {
 
                     <div className="min-w-0">
                       {label ? (
-                        <span className="inline-flex max-w-full truncate rounded-full border border-line bg-white/[0.022] px-2 py-0.5 text-[9.5px] font-medium text-mist">
+                        <span className="inline-flex max-w-full truncate rounded-full border border-line bg-veil px-2 py-0.5 text-[9.5px] font-medium text-mist">
                           {label}
                         </span>
                       ) : (
@@ -236,7 +236,7 @@ export function HistoryView() {
                 <article key={trade.id} className="surface-card p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-line bg-white/[0.02] font-mono text-[9px] font-semibold text-mint/75">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-line bg-veil font-mono text-[9px] font-semibold text-mint">
                         {symbol.slice(0, 3)}
                       </span>
                       <div className="min-w-0">
@@ -266,7 +266,7 @@ export function HistoryView() {
                   {(label || notes) && (
                     <div className="mt-3 border-t border-line pt-3">
                       {label ? (
-                        <span className="inline-flex rounded-full border border-line bg-white/[0.022] px-2.5 py-1 text-[10px] font-medium text-mist">
+                        <span className="inline-flex rounded-full border border-line bg-veil px-2.5 py-1 text-[10px] font-medium text-mist">
                           {label}
                         </span>
                       ) : null}

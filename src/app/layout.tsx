@@ -4,6 +4,8 @@ import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { PwaInstallListener } from "@/components/pwa/PwaInstallListener";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
+import { ThemeProvider } from "@/components/providers/ThemeProvider";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: {
@@ -25,7 +27,8 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "Racha",
-    statusBarStyle: "black-translucent",
+    // Valor por defecto; el script inline lo ajusta al tema antes de pintar.
+    statusBarStyle: "default",
   },
   formatDetection: {
     telephone: false,
@@ -55,8 +58,10 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#050806",
-  colorScheme: "dark",
+  // El <meta name="theme-color"> lo crea el script inline (y lo mantiene el
+  // ThemeProvider): así no compite con ninguna copia gestionada por React.
+  // El color por defecto del manifiesto y el arranque sin JS siguen siendo noche.
+  colorScheme: "dark light",
 };
 
 export default function RootLayout({
@@ -65,11 +70,20 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className="dark" suppressHydrationWarning>
+    <html lang="es" data-theme="dark" suppressHydrationWarning>
+      <head>
+        {/* Bloqueante y antes de la primera pintura: evita el flash de fondo oscuro en claro. */}
+        <script
+          id="racha-theme-init"
+          dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }}
+        />
+      </head>
       <body>
-        {children}
-        <PwaInstallListener />
-        <ServiceWorkerRegistrar />
+        <ThemeProvider>
+          {children}
+          <PwaInstallListener />
+          <ServiceWorkerRegistrar />
+        </ThemeProvider>
       </body>
     </html>
   );

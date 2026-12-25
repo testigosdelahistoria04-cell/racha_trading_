@@ -43,11 +43,11 @@ export function AnalyticsPageView() {
         <section className="surface-card rise-late mt-7 overflow-hidden" aria-labelledby="analytics-no-account-title">
           <div className="hairline-top" aria-hidden="true" />
           <div className="flex flex-col items-start gap-5 p-6 sm:p-8">
-            <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+            <span className="flex size-12 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
               <WalletCards className="size-5" strokeWidth={1.7} aria-hidden="true" />
             </span>
             <div>
-              <p className="eyebrow text-mint/75">Cuenta pendiente</p>
+              <p className="eyebrow text-mint">Cuenta pendiente</p>
               <h2
                 id="analytics-no-account-title"
                 className="mt-2.5 text-[22px] font-semibold tracking-[-0.035em] text-ink"
@@ -56,7 +56,7 @@ export function AnalyticsPageView() {
               </h2>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-mist">
                 No encontramos un portafolio para tu usuario. Vuelve a ejecutar{" "}
-                <code className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[12px] text-mist">
+                <code className="rounded bg-veil-strong px-1.5 py-0.5 font-mono text-[12px] text-mist">
                   schema_supabase.sql
                 </code>{" "}
                 en el SQL Editor de Supabase y recarga la página.

@@ -6,6 +6,7 @@ import { ExportCsvCard } from "@/components/export/ExportCsvCard";
 import { UserAvatar } from "@/components/layout/UserAvatar";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { InstallAppCard } from "@/components/pwa/InstallAppCard";
+import { AppearanceCard } from "@/components/settings/AppearanceCard";
 import { DemoDataCard } from "@/components/settings/DemoDataCard";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { CsvExportRow } from "@/lib/csvExport";
@@ -72,11 +73,13 @@ export function SettingsView() {
             Tu cuenta, <span className="text-mint">tu app, tus datos.</span>
           </>
         }
-        description="Sesión, instalación, privacidad y respaldo. Lo esencial, sin vueltas."
+        description="Apariencia, sesión, instalación, privacidad y respaldo. Lo esencial, sin vueltas."
       />
 
       <div className="mt-7 grid items-start gap-4 sm:mt-8 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] xl:gap-5">
         <div className="space-y-4 xl:space-y-5">
+          <AppearanceCard />
+
           {/* Sesión */}
           <section
             className="surface-card rise-late overflow-hidden"
@@ -85,8 +88,8 @@ export function SettingsView() {
             <div className="hairline-top" aria-hidden="true" />
             <div className="p-5 sm:p-6">
               <div className="flex items-center justify-between gap-3">
-                <p className="eyebrow text-mint/75">Sesión activa</p>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint/85">
+                <p className="eyebrow text-mint">Sesión activa</p>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint">
                   <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
                   Verificada
                 </span>
@@ -110,7 +113,7 @@ export function SettingsView() {
                 </div>
               </div>
 
-              <dl className="mt-5 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-[#080d0a]">
+              <dl className="mt-5 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-inset">
                 <div className="flex items-center justify-between gap-4 px-4 py-3">
                   <dt className="text-[11.5px] text-dim">Acceso</dt>
                   <dd className="text-[12px] font-semibold text-ink">Correo y contraseña</dd>
@@ -149,7 +152,7 @@ export function SettingsView() {
           <div className="p-5 sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="eyebrow text-mint/75">Privacidad</p>
+                <p className="eyebrow text-mint">Privacidad</p>
                 <h2
                   id="privacy-title"
                   className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -157,7 +160,7 @@ export function SettingsView() {
                   Tus datos son solo tuyos.
                 </h2>
               </div>
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint/80">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint">
                 <ShieldCheck className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
               </span>
             </div>
@@ -173,7 +176,7 @@ export function SettingsView() {
 
                 return (
                   <li key={item.title} className="flex items-start gap-3">
-                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.02] text-mint/75">
+                    <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-veil text-mint">
                       <Icon className="size-[14px]" strokeWidth={1.85} aria-hidden="true" />
                     </span>
                     <div>
@@ -190,7 +193,7 @@ export function SettingsView() {
             </ul>
           </div>
 
-          <div className="border-t border-line bg-white/[0.012] px-5 py-3.5 sm:px-6">
+          <div className="border-t border-line bg-veil-soft px-5 py-3.5 sm:px-6">
             <div className="flex items-center justify-between gap-4 text-[11px]">
               <span className="shrink-0 text-dim">Proyecto Supabase</span>
               <span

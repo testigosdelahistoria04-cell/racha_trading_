@@ -10,7 +10,7 @@ export default function NotFound() {
           <BrandLockup href="/" size="md" />
         </div>
 
-        <p className="eyebrow mt-12 text-mint/80">Error 404</p>
+        <p className="eyebrow mt-12 text-mint">Error 404</p>
         <h1 className="mt-4 text-[clamp(2.4rem,8vw,3.6rem)] font-semibold leading-[0.98] tracking-[-0.06em] text-ink">
           Fuera del gráfico.
         </h1>

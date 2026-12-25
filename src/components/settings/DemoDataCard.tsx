@@ -58,7 +58,7 @@ export function DemoDataCard() {
       <div className="p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="eyebrow text-gold/80">Datos de prueba</p>
+            <p className="eyebrow text-gold">Datos de prueba</p>
             <h2
               id="demo-cleanup-title"
               className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -66,14 +66,14 @@ export function DemoDataCard() {
               Limpieza de datos demo
             </h2>
           </div>
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-gold/20 bg-gold/[0.06] text-gold/85">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-gold/20 bg-gold/[0.06] text-gold">
             <Sparkles className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
           </span>
         </div>
 
         <p className="mt-3 text-[12.5px] leading-[1.75] text-mist">
           Las operaciones marcadas con{" "}
-          <code className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[11px] text-mist">
+          <code className="rounded bg-veil-strong px-1.5 py-0.5 font-mono text-[11px] text-mist">
             es_demo = true
           </code>{" "}
           y las cuentas demo son datos de prueba. Si borraste la cuenta demo y quedaron operaciones
@@ -101,7 +101,7 @@ export function DemoDataCard() {
         </dl>
 
         {hasOrphanTrades ? (
-          <p className="mt-3 flex items-start gap-2 rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[11.5px] leading-relaxed text-[#e5d2a7]">
+          <p className="mt-3 flex items-start gap-2 rounded-2xl border border-gold/20 bg-gold/[0.055] px-4 py-3 text-[11.5px] leading-relaxed text-gold">
             <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-gold" aria-hidden="true" />
             <span>
               Hay {demoOperations} {plural(demoOperations, "operación demo huérfana", "operaciones demo huérfanas")}{" "}
@@ -113,7 +113,7 @@ export function DemoDataCard() {
         {error ? (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]"
+            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-coral"
           >
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
             <p>{error}</p>
@@ -123,7 +123,7 @@ export function DemoDataCard() {
         {notice ? (
           <div
             role="status"
-            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12px] leading-relaxed text-mint/90"
+            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-mint/15 bg-mint/[0.05] px-4 py-3 text-[12px] leading-relaxed text-mint"
           >
             <Check className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
             <p>{notice}</p>
@@ -132,7 +132,7 @@ export function DemoDataCard() {
 
         {confirming ? (
           <div className="mt-4 rounded-2xl border border-coral/20 bg-coral/[0.05] px-4 py-3.5">
-            <p className="text-[12.5px] font-semibold text-[#ffc1b8]">
+            <p className="text-[12.5px] font-semibold text-coral">
               ¿Eliminar todos los datos demo?
             </p>
             <p className="mt-1 text-[11.5px] leading-[1.7] text-mist">
@@ -157,7 +157,7 @@ export function DemoDataCard() {
                 type="button"
                 onClick={handleCleanup}
                 disabled={isCleaning}
-                className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-coral/30 bg-coral/[0.12] px-4 text-[12.5px] font-bold text-[#ffc1b8] transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:cursor-wait disabled:opacity-55 sm:w-auto"
+                className="inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-coral/30 bg-coral/[0.12] px-4 text-[12.5px] font-bold text-coral transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral disabled:cursor-wait disabled:opacity-55 sm:w-auto"
               >
                 {isCleaning ? (
                   <>

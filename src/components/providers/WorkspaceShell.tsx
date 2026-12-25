@@ -30,7 +30,7 @@ function WorkspaceStatusScreen({
           >
             <LoaderCircle className="size-5 animate-spin text-mint" aria-hidden="true" />
             <p className="text-[13px] font-semibold text-ink">{message}</p>
-            <div className="h-1 w-36 overflow-hidden rounded-full bg-white/[0.05]" aria-hidden="true">
+            <div className="h-1 w-36 overflow-hidden rounded-full bg-veil-strong" aria-hidden="true">
               <div className="h-full w-2/3 animate-pulse rounded-full bg-mint/60" />
             </div>
           </div>

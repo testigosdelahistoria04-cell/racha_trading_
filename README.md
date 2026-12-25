@@ -33,6 +33,11 @@ Una operación de `XAUUSD` en `Sistema 1:0.75` es un par distinto de `XAUUSD` en
 
 ## Qué incluye
 
+- **Tema Día / Noche en toda la app**
+  - Botón rápido Sol / Luna en la cabecera (barra lateral en escritorio y cabecera en móvil; también en `/login`).
+  - En `/ajustes` → **Apariencia**: Modo noche (oscuro), Modo día (claro) y Automático (sistema). El oscuro es el tema por defecto.
+  - La preferencia vive en `localStorage` (`racha-theme`), se aplica con un script inline en `<head>` antes de la primera pintura (sin flash) y sincroniza `<html data-theme>`, `color-scheme`, `<meta name="theme-color">` y el estilo de barra de estado de iOS. El `ThemeProvider` escucha cambios del sistema y sincroniza entre pestañas.
+  - Paleta semántica con variables CSS (`--racha-*` + `@theme inline` de Tailwind 4): fondos, tarjetas, bordes, textos y estados financieros (esmeralda / coral / dorado) adaptados a claro y oscuro. Los gráficos Recharts consumen las mismas variables.
 - **`/bitacora` — Bitácora Maestra (nueva sección principal)**
   - Pestañas rápidas entre sistemas R:R y botón **Nuevo sistema R:R** (nombre automático `Sistema 1:<R:R>`; R:R único por usuario).
   - Activar/pausar un sistema completo: un sistema pausado no alimenta cuentas ni acepta nuevas operaciones, pero conserva su histórico.
@@ -208,7 +213,7 @@ tests/
 ## Scripts y verificación
 
 ```bash
-npm test          # 52 pruebas: motor, CSV, demo, selección por par, calendario y PnL mensual
+npm test          # 62 pruebas: motor, CSV, demo, selección por par, calendario, PnL mensual y tema
 npm run typecheck # tsc --noEmit
 npm run build     # build de producción Next.js 16
 npm run dev       # desarrollo
@@ -218,12 +223,14 @@ npm run icons     # regenerar iconos PWA
 
 Estado verificado de esta evolución:
 
-- `npm test` ✅ **52/52** (incluye pruebas nuevas de cuadrícula lunes-domingo, resumen mensual R/$, días verdes-rojos-planos y PnL mensual en $).
+- `npm test` ✅ **62/62** (incluye 10 pruebas de tema: preferencia por defecto, resolución sistema/oscuro/claro, script anti-flash, `theme-color`, contraste ≥ 4.5:1 de la paleta clara y ausencia de colores fijos en las vistas).
 - `npm run typecheck` ✅
 - `npm run build` ✅ (rutas privadas estáticas `/`, `/bitacora`, `/calendario`, `/cuentas`, `/analitica`, `/historial`, `/ajustes`, `/activos`; `/login` se sirve dinámicamente).
+- Revisión visual Día / Noche ✅ (escritorio 1440×1000 y móvil 390×844, sobre build de producción y datos demo locales): todas las vistas, modal de registro, tooltips y gráficos Recharts; sin desbordamiento horizontal y con el botón de tema visible en cada vista. Capturas: `docs/screenshots/tema-*.png`.
+- Anti-flash ✅: con preferencia clara guardada, `<html data-theme="light">` y `<meta name="theme-color">` ya están aplicados en `document.readyState === "interactive"` (antes de la hidratación).
 - SQL ✅ en PostgreSQL efímero: esquema nuevo + re-ejecución + bootstrap + RLS + migración de una base antigua con datos (ver arriba).
 
-> Las capturas de `docs/screenshots` pertenecen a fases anteriores de la interfaz y se conservan como histórico; la vista vigente es la descrita en este README.
+> Las capturas de `docs/screenshots` sin prefijo `tema-` pertenecen a fases anteriores de la interfaz y se conservan como histórico; la vista vigente es la descrita en este README. Las capturas `tema-*.png` documentan el selector Día / Noche (revisión local con datos demo).
 
 ---
 

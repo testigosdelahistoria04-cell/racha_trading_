@@ -111,8 +111,8 @@ function HealthCard({ kind, analytics }: { kind: "daily" | "total"; analytics: T
   const statusClass = breached
     ? "border-coral/20 bg-coral/[0.07] text-coral"
     : hasLimit
-      ? "border-mint/15 bg-mint/[0.05] text-mint/85"
-      : "border-line bg-white/[0.02] text-mist";
+      ? "border-mint/15 bg-mint/[0.05] text-mint"
+      : "border-line bg-veil text-mist";
 
   const drawdownTone = breached
     ? "text-coral"
@@ -195,7 +195,7 @@ function HealthCard({ kind, analytics }: { kind: "daily" | "total"; analytics: T
             </span>
           </div>
           <div
-            className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.045]"
+            className="mt-2 h-1.5 overflow-hidden rounded-full bg-veil-strong"
             role="progressbar"
             aria-label={`Uso del límite de ${title.toLowerCase()}`}
             aria-valuemin={0}
@@ -208,7 +208,7 @@ function HealthCard({ kind, analytics }: { kind: "daily" | "total"; analytics: T
             />
           </div>
           {dailyIntradayNote ? (
-            <p className="mt-2 text-[10.5px] leading-relaxed text-coral/90">
+            <p className="mt-2 text-[10.5px] leading-relaxed text-coral">
               El mínimo intradía de hoy llegó a {formatPercent(daily.maxDrawdownPct ?? 0, { decimals: 2 })}.
               El límite se tocó aunque el equity actual esté por encima del umbral.
             </p>
@@ -263,7 +263,7 @@ export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
     <section className="mt-6" aria-labelledby="health-title">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <p className="eyebrow flex items-center gap-2.5 text-mint/80">
+          <p className="eyebrow flex items-center gap-2.5 text-mint">
             <span className="h-px w-5 bg-mint/45" aria-hidden="true" />
             Riesgo en vivo
           </p>
@@ -289,7 +289,7 @@ export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
                 // El mismo activo puede repetirse en varios sistemas R:R.
                 key={`${row.assetId}-${row.simbolo}-${index}`}
                 title={`${row.simbolo}: desplazamiento ${row.desplazamientoDia} día(s) desde ${meta.bogotaToday}`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.022] px-2.5 py-1 font-mono text-[10px] text-mist"
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1 font-mono text-[10px] text-mist"
               >
                 {row.simbolo}
                 <span className="text-faint">→</span>
@@ -315,7 +315,7 @@ export function HealthSection({ analytics }: { analytics: TradingAnalytics }) {
           {meta.interestedCompounded ? "interés compuesto" : "riesgo fijo sobre capital base"}.
         </p>
         {accountHealth.pendingFutureTrades > 0 ? (
-          <p className="text-gold/75">
+          <p className="text-gold">
             {accountHealth.pendingFutureTrades}{" "}
             {plural(accountHealth.pendingFutureTrades, "operación con fecha futura pendiente", "operaciones con fecha futura pendientes")}{" "}
             de contar para la salud.
@@ -346,10 +346,10 @@ function EdgeKpi({
   return (
     <article className="surface-card relative overflow-hidden p-4 sm:p-5">
       <div className="flex items-start justify-between gap-2">
-        <p className="pt-0.5 text-[11px] font-semibold tracking-[-0.005em] text-mist/85 sm:text-xs">
+        <p className="pt-0.5 text-[11px] font-semibold tracking-[-0.005em] text-mist sm:text-xs">
           {label}
         </p>
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-white/[0.025] text-mint/80">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-[10px] border border-line bg-veil text-mint">
           <Icon className="size-[15px]" strokeWidth={1.85} aria-hidden="true" />
         </span>
       </div>
@@ -394,7 +394,7 @@ function EdgeSection({ edge, currency }: { edge: EdgeAnalytics; currency: string
   return (
     <section className="mt-8" aria-labelledby="edge-title">
       <div>
-        <p className="eyebrow flex items-center gap-2.5 text-mint/80">
+        <p className="eyebrow flex items-center gap-2.5 text-mint">
           <span className="h-px w-5 bg-mint/45" aria-hidden="true" />
           Ventaja estadística
         </p>
@@ -573,7 +573,7 @@ function DailyRiskPanel({ daily, currency }: { daily: DailyAnalytics; currency: 
   return (
     <aside className="surface-card flex h-full flex-col overflow-hidden" aria-labelledby="daily-risk-title">
       <div className="p-5 sm:p-6">
-        <p className="eyebrow text-mint/75">Lectura cuantitativa</p>
+        <p className="eyebrow text-mint">Lectura cuantitativa</p>
         <h3
           id="daily-risk-title"
           className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink"
@@ -621,7 +621,7 @@ function DailyRiskPanel({ daily, currency }: { daily: DailyAnalytics; currency: 
         </div>
       </div>
 
-      <div className="mt-auto border-t border-line bg-white/[0.012] px-5 py-3.5 text-[10.5px] leading-[1.65] text-dim sm:px-6">
+      <div className="mt-auto border-t border-line bg-veil-soft px-5 py-3.5 text-[10.5px] leading-[1.65] text-dim sm:px-6">
         Anualización √{daily.annualizationDays} · desviación estándar muestral · desviación a la
         baja sobre MAR 0 · cierres diarios.
       </div>
@@ -669,7 +669,7 @@ function WeekdayPanel({
             Total R por día; debajo, R medio por día operativo.
           </p>
         </div>
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint/80">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint">
           <CalendarDays className="size-[17px]" strokeWidth={1.75} aria-hidden="true" />
         </span>
       </div>
@@ -692,7 +692,7 @@ function WeekdayPanel({
               className="grid grid-cols-[58px_minmax(0,1fr)_92px] items-center gap-3"
             >
               <span className="text-[12px] font-semibold text-ink">{bucket.label}</span>
-              <div className="h-2 overflow-hidden rounded-full bg-white/[0.035]" aria-hidden="true">
+              <div className="h-2 overflow-hidden rounded-full bg-veil-strong" aria-hidden="true">
                 {hasData && bucket.totalR !== 0 ? (
                   <div
                     className={cn("h-full rounded-full", barTone)}
@@ -805,7 +805,7 @@ function BreakdownsSection({ analytics }: { analytics: TradingAnalytics }) {
   return (
     <section className="mt-8" aria-labelledby="breakdowns-title">
       <div>
-        <p className="eyebrow flex items-center gap-2.5 text-mint/80">
+        <p className="eyebrow flex items-center gap-2.5 text-mint">
           <span className="h-px w-5 bg-mint/45" aria-hidden="true" />
           Patrones
         </p>
@@ -879,18 +879,18 @@ function LosingStreaksPanel({ streaks }: { streaks: LosingStreakAnalysis }) {
             probabilidad histórica de pérdida.
           </p>
         </div>
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint/80">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint">
           <ShieldCheck className="size-[17px]" strokeWidth={1.75} aria-hidden="true" />
         </span>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2 text-[10.5px] text-dim">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.022] px-2.5 py-1">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
           <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
           Real: {streaks.realRuns} {plural(streaks.realRuns, "racha", "rachas")}
         </span>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.022] px-2.5 py-1">
-          <span className="size-1.5 rounded-full bg-[#64766b]" aria-hidden="true" />
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
+          <span className="size-1.5 rounded-full bg-dim" aria-hidden="true" />
           Esperado: {formatNumber(streaks.expectedRuns, 2)}
         </span>
         <span className="font-mono text-[10px] text-faint">
@@ -909,7 +909,7 @@ function LosingStreaksPanel({ streaks }: { streaks: LosingStreakAnalysis }) {
               <p className="pt-0.5 font-mono text-[11px] font-medium text-mist">{bucket.label}</p>
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2.5">
-                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.035]" aria-hidden="true">
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-veil-strong" aria-hidden="true">
                     <div className="h-full rounded-full bg-mint/80" style={{ width: `${realWidth}%` }} />
                   </div>
                   <span className="w-5 shrink-0 text-right font-mono text-[11px] font-medium text-ink tabular-nums">
@@ -917,9 +917,9 @@ function LosingStreaksPanel({ streaks }: { streaks: LosingStreakAnalysis }) {
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.022]" aria-hidden="true">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-veil" aria-hidden="true">
                     <div
-                      className="h-full rounded-full bg-[#52665a]"
+                      className="h-full rounded-full bg-dim"
                       style={{ width: `${expectedWidth}%` }}
                     />
                   </div>
@@ -933,7 +933,7 @@ function LosingStreaksPanel({ streaks }: { streaks: LosingStreakAnalysis }) {
         })}
       </div>
 
-      <div className="mt-auto border-t border-line bg-white/[0.012] px-5 py-3.5 text-[10.5px] leading-[1.65] text-dim sm:px-6">
+      <div className="mt-auto border-t border-line bg-veil-soft px-5 py-3.5 text-[10.5px] leading-[1.65] text-dim sm:px-6">
         Racha = operaciones consecutivas con resultado {"<"} 0R; una ganadora o un 0R la corta. El
         modelo es Bernoulli con q = pérdidas / operaciones; la barra superior es real y la inferior,
         esperada.
@@ -958,7 +958,7 @@ function NextDayPanel({ nextDay }: { nextDay: NextDayAnalysis }) {
             Rendimiento de la siguiente fecha operativa registrada, según cómo cerró la anterior.
           </p>
         </div>
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint/80">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-mint/15 bg-mint/[0.045] text-mint">
           <ChartNoAxesCombined className="size-[17px]" strokeWidth={1.75} aria-hidden="true" />
         </span>
       </div>
@@ -991,7 +991,7 @@ function NextDayPanel({ nextDay }: { nextDay: NextDayAnalysis }) {
         ))}
       </div>
 
-      <div className="mt-auto flex items-start gap-2 border-t border-line bg-white/[0.012] px-5 py-3.5 text-[10.5px] leading-[1.65] text-dim sm:px-6">
+      <div className="mt-auto flex items-start gap-2 border-t border-line bg-veil-soft px-5 py-3.5 text-[10.5px] leading-[1.65] text-dim sm:px-6">
         <Info className="mt-0.5 size-3.5 shrink-0 text-faint" aria-hidden="true" />
         <span>
           Un día es «siguiente» si es la próxima fecha operativa con operaciones en la serie. Un
@@ -1013,11 +1013,11 @@ function EmptyAnalytics({ analytics }: { analytics: TradingAnalytics }) {
     <section className="surface-card mt-5 overflow-hidden p-6 sm:p-8" aria-labelledby="analytics-empty-title">
       <div className="flex flex-col items-start gap-5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex items-start gap-4">
-          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint/85">
+          <span className="flex size-12 shrink-0 items-center justify-center rounded-2xl border border-mint/15 bg-mint/[0.05] text-mint">
             <ChartNoAxesCombined className="size-5" strokeWidth={1.7} aria-hidden="true" />
           </span>
           <div>
-            <p className="eyebrow text-mint/75">Sin muestra todavía</p>
+            <p className="eyebrow text-mint">Sin muestra todavía</p>
             <h2
               id="analytics-empty-title"
               className="mt-2 text-[22px] font-semibold leading-tight tracking-[-0.035em] text-ink"
@@ -1030,7 +1030,7 @@ function EmptyAnalytics({ analytics }: { analytics: TradingAnalytics }) {
               diaria, los desgloses por día/semana/mes, las rachas y el análisis de día siguiente.
             </p>
             {meta.excludedInactiveAssetTrades > 0 ? (
-              <p className="mt-2 text-[11.5px] leading-relaxed text-gold/80">
+              <p className="mt-2 text-[11.5px] leading-relaxed text-gold">
                 Hay {meta.excludedInactiveAssetTrades}{" "}
                 {plural(meta.excludedInactiveAssetTrades, "operación excluida", "operaciones excluidas")}{" "}
                 porque su par Activo + Sistema R:R está fuera de la simulación. Actívalo en la cuenta para volver a
@@ -1083,12 +1083,12 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
           Hoy en Bogotá: {formatDateLong(meta.bogotaToday)}
         </span>
         {meta.excludedInactiveAssetTrades > 0 ? (
-          <span className="text-gold/75">
+          <span className="text-gold">
             · {meta.excludedInactiveAssetTrades} {plural(meta.excludedInactiveAssetTrades, "excluida", "excluidas")} por par pausado
           </span>
         ) : null}
         {accountHealth.pendingFutureTrades > 0 ? (
-          <span className="text-gold/75">
+          <span className="text-gold">
             · {accountHealth.pendingFutureTrades} {plural(accountHealth.pendingFutureTrades, "pendiente", "pendientes")} de fecha futura
           </span>
         ) : null}
@@ -1102,7 +1102,7 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
 
           <section className="mt-8" aria-labelledby="daily-title">
             <div>
-              <p className="eyebrow flex items-center gap-2.5 text-mint/80">
+              <p className="eyebrow flex items-center gap-2.5 text-mint">
                 <span className="h-px w-5 bg-mint/45" aria-hidden="true" />
                 Curva y riesgo
               </p>
@@ -1134,7 +1134,7 @@ export function AnalyticsView({ analytics }: { analytics: TradingAnalytics }) {
 
           <section className="mt-8" aria-labelledby="advanced-title">
             <div>
-              <p className="eyebrow flex items-center gap-2.5 text-mint/80">
+              <p className="eyebrow flex items-center gap-2.5 text-mint">
                 <span className="h-px w-5 bg-mint/45" aria-hidden="true" />
                 Lectura avanzada
               </p>

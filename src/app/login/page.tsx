@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { BrandLockup } from "@/components/brand/Brand";
 import { LoginForm } from "@/components/auth/LoginForm";
+import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { sanitizeNextPath } from "@/lib/auth/redirect";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { getServerSession } from "@/lib/supabase/server";
@@ -49,7 +50,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   return (
     <main className="login-canvas grid min-h-dvh w-full grid-cols-1 lg:grid-cols-[1.06fr_minmax(460px,0.94fr)]">
       {/* Relato de marca: visible desde escritorio. En móvil manda el formulario. */}
-      <section className="relative hidden min-h-dvh flex-col justify-between overflow-hidden border-r border-white/[0.055] px-12 py-11 lg:flex xl:px-18 xl:py-13 2xl:px-24">
+      <section className="relative hidden min-h-dvh flex-col justify-between overflow-hidden border-r border-line px-12 py-11 lg:flex xl:px-18 xl:py-13 2xl:px-24">
         <div
           className="login-story-grid pointer-events-none absolute inset-0 -z-0 opacity-45"
           aria-hidden="true"
@@ -64,15 +65,18 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
 
         <header className="relative z-10 flex items-center justify-between gap-6">
           <BrandLockup href="/" size="lg" />
-          <span className="inline-flex items-center gap-2 rounded-full border border-white/[0.075] bg-white/[0.025] px-3 py-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-mist/80">
-            <span className="size-1.5 rounded-full bg-mint shadow-[0_0_8px_rgba(132,239,179,0.7)]" />
-            PWA instalable
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-veil px-3 py-1.5 font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-mist">
+              <span className="size-1.5 rounded-full bg-mint shadow-glow" />
+              PWA instalable
+            </span>
+            <ThemeToggle />
+          </div>
         </header>
 
         <div className="relative z-10 my-12 max-w-[660px]">
           <div className="rise">
-            <p className="eyebrow flex items-center gap-3 text-mint/80">
+            <p className="eyebrow flex items-center gap-3 text-mint">
               <span className="h-px w-7 bg-mint/45" aria-hidden="true" />
               Disciplina sobre intuición
             </p>
@@ -92,7 +96,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           <div className="rise-later mt-11 grid max-w-[590px] grid-cols-3 gap-5">
             {principles.map((principle) => (
               <div key={principle.number} className="border-l border-line-strong pl-4">
-                <span className="font-mono text-[10px] font-medium tracking-[0.12em] text-mint/65">
+                <span className="font-mono text-[10px] font-medium tracking-[0.12em] text-mint">
                   {principle.number}
                 </span>
                 <p className="mt-2.5 text-[13px] font-bold tracking-[-0.01em] text-ink">
@@ -106,7 +110,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           </div>
         </div>
 
-        <footer className="relative z-10 flex items-center justify-between gap-6 border-t border-white/[0.065] pt-6">
+        <footer className="relative z-10 flex items-center justify-between gap-6 border-t border-line pt-6">
           <p className="font-mono text-[9px] font-medium uppercase tracking-[0.19em] text-dim">
             Registrar · Revisar · Ajustar
           </p>
@@ -115,13 +119,16 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
       </section>
 
       {/* Formulario de acceso. */}
-      <section className="relative flex min-h-dvh flex-col bg-[#070b09]/75 px-5 pb-6 pt-7 sm:px-10 sm:pb-8 sm:pt-9 lg:px-14 lg:pb-8 lg:pt-10 xl:px-20 2xl:px-24">
+      <section className="relative flex min-h-dvh flex-col bg-chrome/75 px-5 pb-6 pt-7 sm:px-10 sm:pb-8 sm:pt-9 lg:px-14 lg:pb-8 lg:pt-10 xl:px-20 2xl:px-24">
         <header className="flex items-center justify-between gap-4 lg:hidden">
           <BrandLockup href="/" size="md" showTagline={false} />
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.07] bg-white/[0.025] px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-dim">
-            <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
-            Acceso privado
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="hidden items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] text-dim sm:inline-flex">
+              <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
+              Acceso privado
+            </span>
+            <ThemeToggle />
+          </div>
         </header>
 
         <div className="flex flex-1 items-center justify-center py-10 sm:py-12 lg:py-6">

@@ -25,7 +25,7 @@ const LOADING_LABELS: Record<WorkspaceLoadingVariant, string> = {
 };
 
 function Bone({ className, style }: { className?: string; style?: CSSProperties }) {
-  return <span style={style} className={cn("block rounded-lg bg-white/[0.055]", className)} />;
+  return <span style={style} className={cn("block rounded-lg bg-veil-strong", className)} />;
 }
 
 function HeaderSkeleton({ actions = 1 }: { actions?: 0 | 1 | 2 }) {
@@ -111,7 +111,7 @@ function LargeCardSkeleton({
           </div>
         ))}
       </div>
-      {tall ? <Bone className="mt-6 h-28 w-full rounded-2xl bg-white/[0.03]" /> : null}
+      {tall ? <Bone className="mt-6 h-28 w-full rounded-2xl bg-veil" /> : null}
     </div>
   );
 }
@@ -201,12 +201,12 @@ export function WorkspaceLoading({
               </div>
               <div className="mt-5 grid grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-3">
                 {Array.from({ length: 4 }).map((_, index) => (
-                  <Bone key={index} className="h-[88px] w-full rounded-[18px] bg-white/[0.03]" />
+                  <Bone key={index} className="h-[88px] w-full rounded-[18px] bg-veil" />
                 ))}
               </div>
               <div className="mt-4 grid grid-cols-7 gap-1.5">
                 {Array.from({ length: 35 }).map((_, index) => (
-                  <Bone key={index} className="h-[66px] w-full rounded-xl bg-white/[0.035] sm:h-[106px] sm:rounded-2xl" />
+                  <Bone key={index} className="h-[66px] w-full rounded-xl bg-veil-strong sm:h-[106px] sm:rounded-2xl" />
                 ))}
               </div>
             </div>
@@ -233,7 +233,7 @@ export function WorkspaceLoading({
               <Bone className="mt-3 h-5 w-48 rounded-lg" />
               <Bone className="mt-3 h-2.5 w-full" />
               <Bone className="mt-2 h-2.5 w-5/6" />
-              <Bone className="mt-6 h-28 w-full rounded-2xl bg-white/[0.03]" />
+              <Bone className="mt-6 h-28 w-full rounded-2xl bg-veil" />
             </div>
           </div>
         )}

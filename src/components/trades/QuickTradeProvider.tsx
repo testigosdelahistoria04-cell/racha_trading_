@@ -131,7 +131,7 @@ export function QuickTradeProvider({ children }: { children: ReactNode }) {
           role="status"
           aria-live="polite"
           style={{ top: "max(1rem, env(safe-area-inset-top))" }}
-          className="rise fixed left-1/2 z-[95] flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-mint/25 bg-[#0d1b14]/95 px-4 py-3 text-[12.5px] font-semibold text-mint shadow-[0_20px_60px_-22px_rgba(0,0,0,0.95)] backdrop-blur-xl"
+          className="rise fixed left-1/2 z-[95] flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-mint/25 bg-raised/95 px-4 py-3 text-[12.5px] font-semibold text-mint shadow-pop backdrop-blur-xl"
         >
           <Check className="size-4 shrink-0" strokeWidth={2.2} aria-hidden="true" />
           <span className="truncate">{toast}</span>
@@ -191,7 +191,7 @@ function DeleteTradeDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby="delete-trade-title"
-      className="asset-dialog m-auto max-h-none w-[calc(100%-2rem)] max-w-[440px] overflow-hidden rounded-[24px] border border-coral/20 bg-[#0a100d] p-0 text-ink shadow-[0_32px_90px_-24px_rgba(0,0,0,0.95)]"
+      className="asset-dialog m-auto max-h-none w-[calc(100%-2rem)] max-w-[440px] overflow-hidden rounded-[24px] border border-coral/20 bg-surface p-0 text-ink shadow-dialog"
       onClose={() => {
         if (!isDeleting) onClose();
       }}
@@ -212,13 +212,13 @@ function DeleteTradeDialog({
             onClick={onClose}
             disabled={isDeleting}
             aria-label="Cerrar confirmación de borrado"
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-white/[0.04] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55 disabled:opacity-40"
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-dim transition-colors hover:bg-veil-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:opacity-40"
           >
             <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
 
-        <p className="eyebrow mt-4 text-coral/80">Eliminar operación</p>
+        <p className="eyebrow mt-4 text-coral">Eliminar operación</p>
         <h2
           id="delete-trade-title"
           className="mt-2 text-[22px] font-semibold leading-tight tracking-[-0.04em] text-ink"
@@ -258,7 +258,7 @@ function DeleteTradeDialog({
         {error ? (
           <div
             role="alert"
-            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-[#ffc1b8]"
+            className="mt-4 flex items-start gap-2.5 rounded-2xl border border-coral/20 bg-coral/[0.065] px-4 py-3 text-[12px] leading-relaxed text-coral"
           >
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-coral" aria-hidden="true" />
             <p>{error}</p>
@@ -278,7 +278,7 @@ function DeleteTradeDialog({
             type="button"
             onClick={handleDelete}
             disabled={isDeleting}
-            className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-[#ffc1b8] transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral/55 disabled:cursor-wait disabled:opacity-55 sm:w-auto"
+            className="inline-flex min-h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-[14px] border border-coral/30 bg-coral/[0.12] px-5 text-[13.5px] font-bold text-coral transition-colors duration-150 hover:border-coral/45 hover:bg-coral/[0.17] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-coral disabled:cursor-wait disabled:opacity-55 sm:w-auto"
           >
             {isDeleting ? (
               <>

@@ -192,7 +192,7 @@ export function CalendarView() {
           {/* Navegación de meses */}
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div className="min-w-0">
-              <p className="eyebrow flex items-center gap-2 text-mint/75">
+              <p className="eyebrow flex items-center gap-2 text-mint">
                 <CalendarDays className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
                 Calendario · {activePortfolioName}
               </p>
@@ -213,7 +213,7 @@ export function CalendarView() {
               <button
                 type="button"
                 onClick={() => goToMonth(shiftMonthKey(monthKey, -1))}
-                className="inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-xl border border-line bg-[#080d0a] px-3 text-[12px] font-semibold text-mist transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                className="inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-xl border border-line bg-inset px-3 text-[12px] font-semibold text-mist transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
               >
                 <ChevronLeft className="size-4" strokeWidth={2} aria-hidden="true" />
                 Anterior
@@ -221,14 +221,14 @@ export function CalendarView() {
               <button
                 type="button"
                 onClick={goToToday}
-                className="inline-flex min-h-10 cursor-pointer items-center rounded-xl border border-mint/25 bg-mint/[0.06] px-3.5 text-[12px] font-semibold text-mint transition-colors hover:border-mint/45 hover:bg-mint/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                className="inline-flex min-h-10 cursor-pointer items-center rounded-xl border border-mint/25 bg-mint/[0.06] px-3.5 text-[12px] font-semibold text-mint transition-colors hover:border-mint/45 hover:bg-mint/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
               >
                 Hoy
               </button>
               <button
                 type="button"
                 onClick={() => goToMonth(shiftMonthKey(monthKey, 1))}
-                className="inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-xl border border-line bg-[#080d0a] px-3 text-[12px] font-semibold text-mist transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                className="inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-xl border border-line bg-inset px-3 text-[12px] font-semibold text-mist transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
               >
                 Siguiente
                 <ChevronRight className="size-4" strokeWidth={2} aria-hidden="true" />
@@ -237,14 +237,14 @@ export function CalendarView() {
           </div>
 
           {latestActiveMonth && latestActiveMonth !== monthKey ? (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-[#080d0a] px-3.5 py-2.5">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line bg-inset px-3.5 py-2.5">
               <p className="text-[11px] leading-relaxed text-dim">
                 Este mes no es el más reciente con actividad de la cuenta.
               </p>
               <button
                 type="button"
                 onClick={goToLatestActivity}
-                className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-mint/25 bg-mint/[0.06] px-3 text-[10.5px] font-semibold text-mint transition-colors hover:border-mint/45 hover:bg-mint/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+                className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border border-mint/25 bg-mint/[0.06] px-3 text-[10.5px] font-semibold text-mint transition-colors hover:border-mint/45 hover:bg-mint/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
               >
                 Ir al último mes con datos
                 <ChevronRight className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
@@ -341,7 +341,7 @@ export function CalendarView() {
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span
-                className="inline-flex size-4 items-center justify-center rounded-full bg-mint font-mono text-[8px] font-bold text-[#052012]"
+                className="inline-flex size-4 items-center justify-center rounded-full bg-mint font-mono text-[8px] font-bold text-on-mint"
                 aria-hidden="true"
               >
                 ·
@@ -405,11 +405,11 @@ export function CalendarView() {
                           aria-label={dayAriaLabel(cell.date, dateLong, point, currency, isToday)}
                           className={cn(
                             "flex min-h-[64px] w-full cursor-pointer flex-col rounded-[11px] border px-0.5 pb-1.5 pt-1 text-left transition-[border-color,background-color,box-shadow] duration-150 sm:min-h-[106px] sm:rounded-2xl sm:px-2.5 sm:pb-2 sm:pt-2",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/60",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                             hasTrades && sign
                               ? SIGN_CELL[sign]
-                              : "border-line bg-[#080d0a]/70 hover:border-line-strong hover:bg-white/[0.025]",
-                            isSelected && "ring-2 ring-mint/70 ring-offset-2 ring-offset-[#0a100d]",
+                              : "border-line bg-inset/70 hover:border-line-strong hover:bg-veil",
+                            isSelected && "ring-2 ring-mint ring-offset-2 ring-offset-surface",
                           )}
                         >
                           <span className="flex w-full items-start justify-between gap-1">
@@ -417,7 +417,7 @@ export function CalendarView() {
                               className={cn(
                                 "inline-flex size-[18px] items-center justify-center rounded-full font-mono text-[10px] font-semibold tabular-nums sm:size-6 sm:text-[12px]",
                                 isToday
-                                  ? "bg-mint text-[#052012]"
+                                  ? "bg-mint text-on-mint"
                                   : hasTrades
                                     ? "text-ink"
                                     : "text-mist",
@@ -493,7 +493,7 @@ export function CalendarView() {
           <div className="hairline-top" aria-hidden="true" />
           <div className="flex flex-col gap-4 px-5 pb-4 pt-5 sm:flex-row sm:items-start sm:justify-between sm:px-6 sm:pt-6">
             <div className="min-w-0">
-              <p className="eyebrow text-mint/75">Detalle del día</p>
+              <p className="eyebrow text-mint">Detalle del día</p>
               <h2
                 id="calendar-day-title"
                 className="mt-2 text-[21px] font-semibold leading-tight tracking-[-0.035em] text-ink sm:text-[23px]"
@@ -539,7 +539,7 @@ export function CalendarView() {
               type="button"
               onClick={() => setSelectedDate(null)}
               aria-label="Cerrar detalle del día"
-              className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center self-start rounded-xl border border-line text-dim transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/55"
+              className="inline-flex size-10 shrink-0 cursor-pointer items-center justify-center self-start rounded-xl border border-line text-dim transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
             >
               <X className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
             </button>
@@ -563,13 +563,13 @@ export function CalendarView() {
                   <li key={trade.id} className="border-t border-line py-4 first:border-t-0">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-3">
-                        <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-line bg-white/[0.02] font-mono text-[9.5px] font-semibold text-mint/75">
+                        <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-[12px] border border-line bg-veil font-mono text-[9.5px] font-semibold text-mint">
                           {symbol.slice(0, 3)}
                         </span>
                         <div className="min-w-0">
                           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[13px] font-semibold tracking-[0.005em] text-ink">
                             {symbol}
-                            <span className="rounded-full border border-mint/15 bg-mint/[0.05] px-2 py-0.5 font-sans text-[9.5px] font-semibold text-mint/85">
+                            <span className="rounded-full border border-mint/15 bg-mint/[0.05] px-2 py-0.5 font-sans text-[9.5px] font-semibold text-mint">
                               {systemName} · R:R {systemRR}
                             </span>
                           </p>
@@ -589,7 +589,7 @@ export function CalendarView() {
                       </p>
                     </div>
 
-                    <div className="mt-3 rounded-[14px] border border-line bg-[#080d0a] px-3.5 py-2.5">
+                    <div className="mt-3 rounded-[14px] border border-line bg-inset px-3.5 py-2.5">
                       <p className="font-mono text-[8.5px] font-medium uppercase tracking-[0.14em] text-faint">
                         Notas
                       </p>
@@ -604,7 +604,7 @@ export function CalendarView() {
           )}
         </section>
       ) : (
-        <p className="flex items-start gap-2.5 rounded-2xl border border-line bg-white/[0.012] px-4 py-3 text-[11.5px] leading-relaxed text-dim">
+        <p className="flex items-start gap-2.5 rounded-2xl border border-line bg-veil-soft px-4 py-3 text-[11.5px] leading-relaxed text-dim">
           <Info className="mt-0.5 size-3.5 shrink-0 text-faint" aria-hidden="true" />
           <span>
             Pulsa cualquier día del calendario para ver el listado exacto de operaciones de esa

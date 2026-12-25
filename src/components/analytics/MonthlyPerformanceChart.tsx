@@ -15,8 +15,8 @@ import { shortMonthLabelEs } from "@/lib/calendar";
 import { cn, formatCurrency, formatNumber, formatR } from "@/lib/format";
 import type { PerformanceBucket } from "@/lib/tradingAnalytics";
 
-const POSITIVE_COLOR = "#84efb3"; // esmeralda
-const NEGATIVE_COLOR = "#ff8b7b"; // coral
+const POSITIVE_COLOR = "var(--racha-mint)"; // esmeralda
+const NEGATIVE_COLOR = "var(--racha-coral)"; // coral
 
 type MonthlyDatum = {
   key: string;
@@ -62,7 +62,7 @@ function MonthlyTooltip({
   const tone = positive ? "text-mint" : "text-coral";
 
   return (
-    <div className="min-w-[220px] rounded-2xl border border-line-strong bg-[#0b1410] px-4 py-3 shadow-[0_18px_44px_-20px_rgba(0,0,0,0.95)]">
+    <div className="min-w-[220px] rounded-2xl border border-line-strong bg-raised px-4 py-3 shadow-pop">
       <p className="text-[11px] font-semibold tracking-[-0.01em] text-ink">{datum.label}</p>
       <p
         className={cn(
@@ -139,7 +139,7 @@ export function MonthlyPerformanceChart({
     <section className="surface-card overflow-hidden" aria-labelledby="monthly-chart-title">
       <div className="flex flex-col gap-4 px-5 pb-2 pt-5 sm:flex-row sm:items-start sm:justify-between sm:px-7 sm:pt-7">
         <div>
-          <p className="eyebrow text-mint/75">Rendimiento mensual</p>
+          <p className="eyebrow text-mint">Rendimiento mensual</p>
           <h3
             id="monthly-chart-title"
             className="mt-2 text-[19px] font-semibold tracking-[-0.03em] text-ink sm:text-[21px]"
@@ -153,7 +153,7 @@ export function MonthlyPerformanceChart({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-[10.5px] text-dim">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.022] px-2.5 py-1">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
             <span
               className="size-1.5 rounded-full"
               style={{ backgroundColor: POSITIVE_COLOR }}
@@ -161,7 +161,7 @@ export function MonthlyPerformanceChart({
             />
             Positivo o plano (≥ 0R)
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.022] px-2.5 py-1">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-veil px-2.5 py-1">
             <span
               className="size-1.5 rounded-full"
               style={{ backgroundColor: NEGATIVE_COLOR }}
@@ -185,7 +185,7 @@ export function MonthlyPerformanceChart({
                 margin={{ top: 12, right: 16, left: 0, bottom: 4 }}
                 barCategoryGap="26%"
               >
-                <CartesianGrid stroke="#19261f" strokeDasharray="3 7" vertical={false} />
+                <CartesianGrid stroke="var(--racha-chart-grid)" strokeDasharray="3 7" vertical={false} />
 
                 <XAxis
                   dataKey="axisLabel"
@@ -194,7 +194,7 @@ export function MonthlyPerformanceChart({
                   tickMargin={12}
                   interval="preserveStartEnd"
                   minTickGap={12}
-                  tick={{ fill: "#6d7f74", fontSize: 10, fontFamily: "var(--font-mono)" }}
+                  tick={{ fill: "var(--racha-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
                 />
 
                 <YAxis
@@ -203,14 +203,14 @@ export function MonthlyPerformanceChart({
                   axisLine={false}
                   tickCount={5}
                   tickMargin={8}
-                  tick={{ fill: "#6d7f74", fontSize: 10, fontFamily: "var(--font-mono)" }}
+                  tick={{ fill: "var(--racha-dim)", fontSize: 10, fontFamily: "var(--font-mono)" }}
                   tickFormatter={(value) => compactRTick(Number(value))}
                 />
 
-                <ReferenceLine y={0} stroke="#2c4336" strokeDasharray="3 5" />
+                <ReferenceLine y={0} stroke="var(--racha-chart-zero)" strokeDasharray="3 5" />
 
                 <Tooltip
-                  cursor={{ fill: "rgba(132, 239, 179, 0.045)" }}
+                  cursor={{ fill: "var(--racha-chart-cursor-fill)" }}
                   isAnimationActive={false}
                   content={(props) => (
                     <MonthlyTooltip
