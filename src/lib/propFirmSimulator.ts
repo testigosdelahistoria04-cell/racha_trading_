@@ -27,6 +27,11 @@
  *     no paga y la pérdida se arrastra hasta recuperar el capital inicial.
  *     El profit split se aplica a la ganancia bruta positiva del ciclo y el
  *     fee de matrícula se suma, una sola vez, al primer retiro.
+ *   · Serie diaria: cada día operativo procesado deja un punto en `timeline`
+ *     con el balance de cierre, la etapa, los peores DD diario/total del día,
+ *     el piso de DD total vigente y los eventos clave (aprobación, retiro o
+ *     quema). Los atajos de fecha (meses, trimestres, mes aleatorio) viven
+ *     como helpers puros en este mismo módulo.
  */
 
 export type PropFirmPayoutFrequency = "quincenal" | "mensual" | "a-demanda";
@@ -221,6 +226,90 @@ export function addPropFirmDays(value: string, days: number): string {
   const ms = isoDateToUtc(value);
   if (ms === null) return value;
   return new Date(ms + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+/** Suma meses naturales sin desbordar el día: 31 ene + 1 mes → 28/29 feb. */
+export function addPropFirmMonths(value: string, months: number): string {
+  const ms = isoDateToUtc(value);
+  if (ms === null) return value;
+  const date = new Date(ms);
+  const target = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, 1));
+  const year = target.getUTCFullYear();
+  const month = target.getUTCMonth();
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), lastDay)))
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Primer día del trimestre natural al que pertenece `value` (1 ene, 1 abr, 1 jul o 1 oct). */
+export function quarterStartOf(value: string): string {
+  const ms = isoDateToUtc(value);
+  if (ms === null) return value;
+  const date = new Date(ms);
+  const month = Math.floor(date.getUTCMonth() / 3) * 3;
+  return new Date(Date.UTC(date.getUTCFullYear(), month, 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * Primeros días de trimestre entre dos fechas. Incluye el trimestre que
+ * contiene a `firstDate` (aunque su día 1 sea anterior al primer trade) y
+ * excluye los que empiezan después de `lastDate`.
+ */
+export function quarterStartDatesInRange(firstDate: string, lastDate: string): string[] {
+  const firstMs = isoDateToUtc(firstDate);
+  const lastMs = isoDateToUtc(lastDate);
+  if (firstMs === null || lastMs === null || firstMs > lastMs) return [];
+
+  const result: string[] = [];
+  let cursor = quarterStartOf(firstDate);
+  for (let guard = 0; guard < 200; guard += 1) {
+    const cursorMs = isoDateToUtc(cursor);
+    if (cursorMs === null || cursorMs > lastMs) break;
+    result.push(cursor);
+    cursor = addPropFirmMonths(cursor, 3);
+  }
+  return result;
+}
+
+/**
+ * Fecha para el atajo «Mes aleatorio»: elige un mes dentro del rango
+ * disponible y conserva el día del ancla (recortado al último día del mes y a
+ * los límites del historial). Si hay más de un mes, evita repetir el mes del
+ * ancla actual. `random` se inyecta para poder probar la función.
+ */
+export function randomPropFirmStartDate(
+  firstDate: string,
+  lastDate: string,
+  anchorDate: string | null | undefined,
+  random: () => number = Math.random,
+): string | null {
+  const firstMs = isoDateToUtc(firstDate);
+  const lastMs = isoDateToUtc(lastDate);
+  if (firstMs === null || lastMs === null || firstMs > lastMs) return null;
+
+  const first = new Date(firstMs);
+  const last = new Date(lastMs);
+  const firstMonth = first.getUTCFullYear() * 12 + first.getUTCMonth();
+  const lastMonth = last.getUTCFullYear() * 12 + last.getUTCMonth();
+  const monthCount = lastMonth - firstMonth + 1;
+
+  const anchorValidMs = anchorDate ? isoDateToUtc(anchorDate) : null;
+  const anchor = anchorValidMs !== null ? new Date(anchorValidMs) : first;
+  const anchorMonth = anchor.getUTCFullYear() * 12 + anchor.getUTCMonth();
+
+  const roll = Math.min(0.999999999, Math.max(0, Number(random()) || 0));
+  let pickedMonth = firstMonth + Math.floor(roll * monthCount);
+  if (monthCount > 1 && pickedMonth === anchorMonth) {
+    pickedMonth = pickedMonth === lastMonth ? firstMonth : pickedMonth + 1;
+  }
+
+  const year = Math.floor(pickedMonth / 12);
+  const month = pickedMonth - year * 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const candidateMs = Date.UTC(year, month, Math.min(anchor.getUTCDate(), lastDay));
+  const clampedMs = Math.min(lastMs, Math.max(firstMs, candidateMs));
+  return new Date(clampedMs).toISOString().slice(0, 10);
 }
 
 /* ========================================================================== */
@@ -448,6 +537,51 @@ export type PropFirmFundedStage = {
   onDemandTargetBalance: number | null;
 };
 
+/** Etapa visible de un punto de la serie diaria. */
+export type PropFirmTimelineStage = "fase-1" | "fase-2" | "fondeada" | "quemada";
+
+export type PropFirmTimelineEvent =
+  | { type: "fase-aprobada"; phase: 1 | 2 }
+  | {
+      type: "payout";
+      payoutNumber: number;
+      grossProfit: number;
+      traderShare: number;
+      refund: number;
+      total: number;
+      balanceBefore: number;
+    }
+  | {
+      type: "quema";
+      limitTypes: Array<"diaria" | "total">;
+      assetLabel: string;
+      dailyDrawdownPct: number;
+      totalDrawdownPct: number;
+    };
+
+/**
+ * Cierre de un día operativo de la simulación. `balance` es el equity al
+ * cierre: en un día de aprobación es el cierre de la fase aprobada (el
+ * reinicio al capital se aplica al abrir el siguiente día); en un día con
+ * retiro es el capital reiniciado tras liquidarlo. Los drawdowns son el peor
+ * valor alcanzado intra-día (tras cada trade), nunca negativos.
+ */
+export type PropFirmTimelinePoint = {
+  date: string;
+  balance: number;
+  stage: PropFirmTimelineStage;
+  /** true para días de Fase 1/Fase 2; incluye el día de quema en evaluación. */
+  evaluation: boolean;
+  /** Fase activa durante el día; null en fondeada o quema ya fondeada. */
+  phaseNumber: 1 | 2 | null;
+  dailyDrawdownPct: number;
+  totalDrawdownPct: number;
+  /** Nivel de equity que tocaba el límite de DD total durante ese día. */
+  totalLossFloor: number;
+  tradesCount: number;
+  events: PropFirmTimelineEvent[];
+};
+
 export type PropFirmSimulation = {
   outcome: PropFirmOutcome;
   reachedFunded: boolean;
@@ -471,6 +605,8 @@ export type PropFirmSimulation = {
   /** Equity al finalizar la simulación (tras el quiebre, si lo hubo). */
   finalBalance: number;
   funded: PropFirmFundedStage | null;
+  /** Serie diaria completa: un punto por día operativo procesado. */
+  timeline: PropFirmTimelinePoint[];
 };
 
 export type PropFirmAnnualSummary = {
@@ -560,6 +696,7 @@ function emptySimulation(config: PropFirmConfig): PropFirmSimulation {
     totalWithdrawn: 0,
     finalBalance: config.capital,
     funded: null,
+    timeline: [],
   };
 }
 
@@ -632,6 +769,8 @@ export function simulatePropFirm({
   const payouts: PropFirmPayout[] = [];
   const yearTotals = new Map<string, number>();
   let cumulativeNet = 0;
+  const timeline: PropFirmTimelinePoint[] = [];
+  const staticTotalLossFloor = capital * (1 - config.maxTotalLossPct / 100);
 
   /**
    * Liquida un retiro usando el equity de cierre de `date`. Solo paga si hay
@@ -670,6 +809,12 @@ export function simulatePropFirm({
   }
 
   for (const day of days) {
+    const stageAtStart: PropFirmStage = stage;
+    const phaseAtStart: 1 | 2 | null =
+      stage === "evaluacion" ? phaseStates[phaseIndex].number : null;
+    const payoutsBeforeDay = payouts.length;
+    const dayEvents: PropFirmTimelineEvent[] = [];
+
     if (stage === "fondeada") {
       if (fundedFirstTradeDate === null) fundedFirstTradeDate = day.date;
       fundedTradingDays += 1;
@@ -683,6 +828,10 @@ export function simulatePropFirm({
     // sea el capital reiniciado tras un retiro o el cierre del día anterior.
     const startOfDayEquity = equity;
     let dayBreached = false;
+    let dayClosingBalance: number | null = null;
+    let dayMaxDailyDrawdownPct = 0;
+    let dayMaxTotalDrawdownPct = 0;
+    let dayTradesCount = 0;
 
     for (const trade of day.trades) {
       const riskBase = config.compounding ? equity : capital;
@@ -714,6 +863,10 @@ export function simulatePropFirm({
       const hitDaily = dailyDrawdownPct >= config.maxDailyLossPct - EPS;
       const hitTotal = totalDrawdownPct >= config.maxTotalLossPct - EPS;
 
+      dayMaxDailyDrawdownPct = Math.max(dayMaxDailyDrawdownPct, dailyDrawdownPct);
+      dayMaxTotalDrawdownPct = Math.max(dayMaxTotalDrawdownPct, totalDrawdownPct);
+      dayTradesCount += 1;
+
       if (!hitDaily && !hitTotal) continue;
 
       const limitTypes: Array<"diaria" | "total"> = [];
@@ -739,9 +892,20 @@ export function simulatePropFirm({
         peakEquity: peak,
         equityAfter: equity,
       };
+      dayEvents.push({
+        type: "quema",
+        limitTypes: [...limitTypes],
+        assetLabel: assetLabel(trade),
+        dailyDrawdownPct: Math.max(0, dailyDrawdownPct),
+        totalDrawdownPct: Math.max(0, totalDrawdownPct),
+      });
       dayBreached = true;
       break;
     }
+
+    const dayTotalLossFloor = trailing
+      ? peak * (1 - config.maxTotalLossPct / 100)
+      : staticTotalLossFloor;
 
     if (dayBreached) {
       if (stage === "evaluacion") {
@@ -754,6 +918,18 @@ export function simulatePropFirm({
         fundedStatus = "quemada";
         fundedLastTradeDate = day.date;
       }
+      timeline.push({
+        date: day.date,
+        balance: equity,
+        stage: "quemada",
+        evaluation: stageAtStart === "evaluacion",
+        phaseNumber: stageAtStart === "evaluacion" ? phaseAtStart : null,
+        dailyDrawdownPct: Math.max(0, dayMaxDailyDrawdownPct),
+        totalDrawdownPct: Math.max(0, dayMaxTotalDrawdownPct),
+        totalLossFloor: dayTotalLossFloor,
+        tradesCount: dayTradesCount,
+        events: dayEvents,
+      });
       break;
     }
 
@@ -768,6 +944,10 @@ export function simulatePropFirm({
 
       if (targetMet && daysMet) {
         working.status = "aprobada";
+        dayEvents.push({ type: "fase-aprobada", phase: working.number });
+        // El cierre del día es el de la fase aprobada; el reinicio de balance
+        // afecta a la apertura del siguiente día operativo.
+        dayClosingBalance = equity;
 
         if (phaseIndex < phaseStates.length - 1) {
           // Fase 2: se empieza a operar el siguiente día con el capital inicial.
@@ -803,7 +983,41 @@ export function simulatePropFirm({
       ) {
         settlePayout(day.date);
       }
+
+      for (let index = payoutsBeforeDay; index < payouts.length; index += 1) {
+        const payout = payouts[index];
+        dayEvents.push({
+          type: "payout",
+          payoutNumber: payout.number,
+          grossProfit: payout.grossProfit,
+          traderShare: payout.traderShare,
+          refund: payout.refund,
+          total: payout.total,
+          balanceBefore: payout.balanceBefore,
+        });
+      }
     }
+
+    // Balance de cierre y etapa vivida durante el día. Un día de aprobación
+    // sigue perteneciendo a la fase que se aprobó; la siguiente empieza en el
+    // siguiente día operativo. Si hubo retiro, `equity` ya es el capital.
+    timeline.push({
+      date: day.date,
+      balance: dayClosingBalance ?? equity,
+      stage:
+        stageAtStart === "evaluacion"
+          ? phaseAtStart === 1
+            ? "fase-1"
+            : "fase-2"
+          : "fondeada",
+      evaluation: stageAtStart === "evaluacion",
+      phaseNumber: phaseAtStart,
+      dailyDrawdownPct: Math.max(0, dayMaxDailyDrawdownPct),
+      totalDrawdownPct: Math.max(0, dayMaxTotalDrawdownPct),
+      totalLossFloor: dayTotalLossFloor,
+      tradesCount: dayTradesCount,
+      events: dayEvents,
+    });
   }
 
   const phaseResults: PropFirmPhaseResult[] = phaseStates.map((working) => ({
@@ -868,6 +1082,7 @@ export function simulatePropFirm({
     totalWithdrawn: payouts.reduce((sum, payout) => sum + payout.total, 0),
     finalBalance: equity,
     funded,
+    timeline,
   };
 }
 

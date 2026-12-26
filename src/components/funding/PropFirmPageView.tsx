@@ -211,10 +211,17 @@ function PropFirmWorkbench({
     }));
   }, [systemAssets, realTrades, config.systemId]);
 
-  const systemRange = useMemo(
-    () => dateRangeOf(realTrades.filter((trade) => trade.system_id === config.systemId)),
-    [realTrades, config.systemId],
-  );
+  // Rango disponible de la selección actual (sistema + activos marcados),
+  // sin aplicar todavía la fecha de inicio: alimenta los atajos de fecha.
+  const availableRange = useMemo(() => {
+    const selectedIds = new Set(config.systemAssetIds);
+    return dateRangeOf(
+      realTrades.filter(
+        (trade) =>
+          trade.system_id === config.systemId && selectedIds.has(trade.system_asset_id),
+      ),
+    );
+  }, [realTrades, config.systemId, config.systemAssetIds]);
   const filteredRange = useMemo(() => dateRangeOf(filteredTrades), [filteredTrades]);
 
   function patchConfig(changes: Partial<PropFirmConfig>, customRules = false) {
@@ -260,7 +267,7 @@ function PropFirmWorkbench({
           assetChoices={assetChoices}
           selectedTradeCount={filteredTrades.length}
           filteredRange={filteredRange}
-          systemRange={systemRange}
+          availableRange={availableRange}
           onPatch={patchConfig}
           onSelectSystem={selectSystem}
         />

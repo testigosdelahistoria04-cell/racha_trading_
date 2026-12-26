@@ -2,12 +2,16 @@
 
 import {
   Building,
+  CalendarRange,
   CalendarDays,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Gauge,
   Percent,
   ReceiptText,
   Rocket,
+  Shuffle,
   ShieldCheck,
   SlidersHorizontal,
   Target,
@@ -23,12 +27,17 @@ import {
 import {
   cn,
   formatCurrency,
+  formatDateWithYear,
   formatNumber,
   formatPercent,
   formatRR,
 } from "@/lib/format";
 import {
   PROP_FIRM_RISK_OPTIONS,
+  addPropFirmMonths,
+  isIsoDateString,
+  quarterStartDatesInRange,
+  randomPropFirmStartDate,
   type PropFirmConfig,
   type PropFirmConfigField,
   type PropFirmConfigIssue,
@@ -58,7 +67,8 @@ export type PropFirmConfiguratorProps = {
   assetChoices: readonly PropFirmAssetChoice[];
   selectedTradeCount: number;
   filteredRange: PropFirmDateRange | null;
-  systemRange: PropFirmDateRange | null;
+  /** Primer y último trade disponible de la selección actual (sin corte de fecha). */
+  availableRange: PropFirmDateRange | null;
   /** Aplica un cambio. `customRules` marca el preset como «Personalizada». */
   onPatch: (patch: Partial<PropFirmConfig>, customRules?: boolean) => void;
   onSelectSystem: (systemId: string) => void;
@@ -109,6 +119,290 @@ function ConfigSection({
   );
 }
 
+const QUARTER_MONTH_LABELS: Record<string, string> = {
+  "01": "ene",
+  "04": "abr",
+  "07": "jul",
+  "10": "oct",
+};
+
+type QuarterGroup = {
+  year: string;
+  entries: Array<{ date: string; label: string }>;
+};
+
+function buildQuarterGroups(dates: readonly string[]): QuarterGroup[] {
+  const groups: QuarterGroup[] = [];
+  for (const date of dates) {
+    const year = date.slice(0, 4);
+    const entry = {
+      date,
+      label: QUARTER_MONTH_LABELS[date.slice(5, 7)] ?? date.slice(5, 7),
+    };
+    const last = groups[groups.length - 1];
+    if (last && last.year === year) last.entries.push(entry);
+    else groups.push({ year, entries: [entry] });
+  }
+  return groups;
+}
+
+/**
+ * Selector destacado de la fecha de inicio del challenge. Vive arriba del
+ * configurador y ofrece atajos de un clic: inicio del historial, primeros
+ * días de trimestre, ±1 mes y un mes aleatorio dentro del rango disponible.
+ */
+function ChallengeStartPanel({
+  config,
+  availableRange,
+  filteredRange,
+  selectedTradeCount,
+  error,
+  onPatch,
+}: {
+  config: PropFirmConfig;
+  availableRange: PropFirmDateRange | null;
+  filteredRange: PropFirmDateRange | null;
+  selectedTradeCount: number;
+  error?: string;
+  onPatch: (patch: Partial<PropFirmConfig>) => void;
+}) {
+  const range = availableRange;
+  const currentStart = isIsoDateString(config.startDate) ? config.startDate : null;
+  const quarterGroups = buildQuarterGroups(
+    range ? quarterStartDatesInRange(range.first, range.last) : [],
+  );
+
+  // Para ±1 mes partimos de la fecha actual; si quedó a la derecha del
+  // historial usamos el último día con trades para poder retroceder.
+  const baseDate = !range
+    ? null
+    : currentStart === null
+      ? range.first
+      : currentStart > range.last
+        ? range.last
+        : currentStart;
+  const previousMonth = baseDate ? addPropFirmMonths(baseDate, -1) : null;
+  const nextMonth = baseDate ? addPropFirmMonths(baseDate, 1) : null;
+  const canStepBack = Boolean(range && previousMonth && previousMonth >= range.first);
+  const canStepForward = Boolean(range && nextMonth && nextMonth <= range.last);
+  const historyStart = range?.first ?? null;
+  const historyStartActive = Boolean(historyStart && config.startDate === historyStart);
+
+  const shortcutClass =
+    "inline-flex min-h-10 items-center justify-center gap-1 rounded-full border px-3 font-mono text-[9.5px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-not-allowed disabled:opacity-35";
+
+  return (
+    <section
+      aria-labelledby="fondeo-challenge-start-title"
+      className="relative border-t border-mint/15 bg-mint/[0.035] p-4 sm:p-5"
+    >
+      <div
+        className="pointer-events-none absolute -right-12 -top-16 size-44 rounded-full bg-mint/[0.055] blur-3xl"
+        aria-hidden="true"
+      />
+      <div className="relative">
+        <div className="flex items-start gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-mint/25 bg-mint/[0.08] text-mint">
+            <CalendarRange className="size-4" strokeWidth={1.85} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="eyebrow text-mint">Punto de partida</p>
+            <h3
+              id="fondeo-challenge-start-title"
+              className="mt-0.5 text-[15px] font-semibold tracking-[-0.025em] text-ink sm:text-[16px]"
+            >
+              Fecha de inicio del challenge
+            </h3>
+            <p className="mt-0.5 text-[10.5px] leading-snug text-dim">
+              Rebobina desde aquí: entran los trades reales con fecha operativa igual o posterior
+              (inclusive).
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3">
+          <label htmlFor="fondeo-start-date" className="sr-only">
+            Fecha de inicio del challenge
+          </label>
+          <div className="relative">
+            <CalendarDays
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-mint"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <input
+              id="fondeo-start-date"
+              type="date"
+              value={config.startDate ?? ""}
+              onChange={(event) => onPatch({ startDate: event.target.value || null })}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "fondeo-start-date-error" : undefined}
+              className="field h-12 min-h-12 w-full border-mint/30 bg-surface pl-9 pr-2 font-mono text-[15px] font-semibold tabular-nums"
+            />
+          </div>
+          {error ? (
+            <p
+              id="fondeo-start-date-error"
+              role="alert"
+              className="mt-1 text-[10px] leading-snug text-coral"
+            >
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Atajos para mover la fecha de inicio"
+          className="mt-2.5 flex flex-wrap items-center gap-1.5"
+        >
+          <button
+            type="button"
+            aria-pressed={historyStartActive}
+            disabled={!historyStart}
+            onClick={() => historyStart && onPatch({ startDate: historyStart })}
+            title="Primer día con trades disponibles para esta selección"
+            className={cn(
+              shortcutClass,
+              historyStartActive
+                ? "border-mint/40 bg-mint/[0.1] text-mint"
+                : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+            )}
+          >
+            Inicio del historial
+          </button>
+          <span className="mx-0.5 hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
+          <button
+            type="button"
+            disabled={!canStepBack}
+            onClick={() => previousMonth && canStepBack && onPatch({ startDate: previousMonth })}
+            title={previousMonth ? `Ir al ${formatDateWithYear(previousMonth)}` : undefined}
+            aria-label="Un mes antes"
+            className={cn(
+              shortcutClass,
+              "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+            )}
+          >
+            <ChevronLeft className="size-3.5" strokeWidth={2} aria-hidden="true" />
+            −1 mes
+          </button>
+          <button
+            type="button"
+            disabled={!canStepForward}
+            onClick={() => nextMonth && canStepForward && onPatch({ startDate: nextMonth })}
+            title={nextMonth ? `Ir al ${formatDateWithYear(nextMonth)}` : undefined}
+            aria-label="Un mes después"
+            className={cn(
+              shortcutClass,
+              "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+            )}
+          >
+            +1 mes
+            <ChevronRight className="size-3.5" strokeWidth={2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            disabled={!range}
+            onClick={() => {
+              if (!range) return;
+              const next = randomPropFirmStartDate(
+                range.first,
+                range.last,
+                config.startDate,
+              );
+              if (next) onPatch({ startDate: next });
+            }}
+            title="Saltar a un mes aleatorio con trades disponibles"
+            className={cn(
+              shortcutClass,
+              "border-mint/25 bg-mint/[0.055] text-mint hover:border-mint/45 hover:bg-mint/[0.09]",
+            )}
+          >
+            <Shuffle className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+            Mes aleatorio
+          </button>
+        </div>
+
+        <div className="mt-3">
+          <p className="text-[9px] font-medium uppercase tracking-[0.1em] text-dim">
+            1er día de cada trimestre
+          </p>
+          {quarterGroups.length > 0 ? (
+            <div className="mt-1.5 grid gap-1.5">
+              {quarterGroups.map((group) => (
+                <div key={group.year} className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className="w-8 shrink-0 font-mono text-[9px] font-medium tabular-nums text-faint"
+                    aria-hidden="true"
+                  >
+                    {group.year}
+                  </span>
+                  {group.entries.map((entry) => {
+                    const active = config.startDate === entry.date;
+                    return (
+                      <button
+                        key={entry.date}
+                        type="button"
+                        aria-pressed={active}
+                        aria-label={`Inicio del ${formatDateWithYear(entry.date)}`}
+                        title={`Empezar el ${formatDateWithYear(entry.date)}`}
+                        onClick={() => onPatch({ startDate: entry.date })}
+                        className={cn(
+                          "min-h-9 min-w-[46px] rounded-full border px-2.5 font-mono text-[9px] font-semibold uppercase tracking-[0.05em]",
+                          "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                          active
+                            ? "border-mint/40 bg-mint/[0.12] text-mint"
+                            : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+                        )}
+                      >
+                        {entry.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-1.5 text-[10px] text-faint">
+              Sin trimestres disponibles para esta selección.
+            </p>
+          )}
+        </div>
+
+        <div className="surface-inset mt-3 px-3.5 py-3">
+          {filteredRange ? (
+            <>
+              <p className="text-[11.5px] leading-snug text-mist">
+                <span className="font-mono text-[15px] font-semibold tabular-nums text-mint">
+                  {formatNumber(selectedTradeCount, 0)}
+                </span>{" "}
+                {selectedTradeCount === 1 ? "operación real" : "operaciones reales"} entrarán a
+                la simulación.
+              </p>
+              <p className="mt-1 font-mono text-[9.5px] text-dim">
+                {filteredRange.first === filteredRange.last
+                  ? formatDateWithYear(filteredRange.first)
+                  : `${formatDateWithYear(filteredRange.first)} → ${formatDateWithYear(
+                      filteredRange.last,
+                    )}`}
+              </p>
+            </>
+          ) : (
+            <p className="text-[11.5px] leading-snug text-gold">
+              No hay operaciones reales con esta combinación de sistema, activos y fecha. Amplía
+              la selección o adelanta la fecha de inicio.
+            </p>
+          )}
+        </div>
+        <p className="mt-2 text-[9.5px] leading-relaxed text-faint">
+          La fecha solo filtra los trades de las sesiones marcadas (fecha operativa ≥ inicio). El
+          capital y las demás reglas no cambian al moverla.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 export function PropFirmConfigurator({
   config,
   issues,
@@ -116,7 +410,7 @@ export function PropFirmConfigurator({
   assetChoices,
   selectedTradeCount,
   filteredRange,
-  systemRange,
+  availableRange,
   onPatch,
   onSelectSystem,
 }: PropFirmConfiguratorProps) {
@@ -184,11 +478,20 @@ export function PropFirmConfigurator({
         </div>
       </header>
 
+      <ChallengeStartPanel
+        config={config}
+        availableRange={availableRange}
+        filteredRange={filteredRange}
+        selectedTradeCount={selectedTradeCount}
+        error={errorFor("startDate")}
+        onPatch={onPatch}
+      />
+
       <ConfigSection
         step="01 · Cuenta"
         icon={Wallet}
-        title="Capital y periodo"
-        description="Cuenta simulada en USD. La fecha de inicio es inclusiva: los trades anteriores no entran."
+        title="Capital de la cuenta"
+        description="Cuenta simulada en USD. El capital se reinicia al cambiar de fase y después de cada retiro."
       >
         <PropFirmNumberField
           id="fondeo-capital"
@@ -224,81 +527,6 @@ export function PropFirmConfigurator({
               </button>
             );
           })}
-        </div>
-
-        <div className="mt-4">
-          <label
-            htmlFor="fondeo-start-date"
-            className="block text-[10px] font-medium uppercase tracking-[0.09em] text-dim"
-          >
-            Desde la fecha operativa
-          </label>
-          <div className="mt-2 flex items-center gap-2">
-            <div className="relative min-w-0 flex-1">
-              <CalendarDays
-                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-dim"
-                strokeWidth={1.8}
-                aria-hidden="true"
-              />
-              <input
-                id="fondeo-start-date"
-                type="date"
-                value={config.startDate ?? ""}
-                min={systemRange?.first}
-                max={systemRange?.last}
-                onChange={(event) => onPatch({ startDate: event.target.value || null })}
-                aria-invalid={errorFor("startDate") ? true : undefined}
-                aria-describedby={errorFor("startDate") ? "fondeo-start-date-error" : undefined}
-                className="field h-11 min-h-11 w-full pl-9 pr-2 font-mono text-[12px] font-semibold tabular-nums"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => onPatch({ startDate: systemRange?.first ?? null })}
-              disabled={!systemRange}
-              title={
-                systemRange
-                  ? "Volver al primer trade del sistema seleccionado"
-                  : "Sin trades del sistema seleccionado"
-              }
-              className="btn-ghost min-h-11 shrink-0 whitespace-nowrap rounded-[12px] px-3 text-[10.5px] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Todo el historial
-            </button>
-          </div>
-          {errorFor("startDate") ? (
-            <p
-              id="fondeo-start-date-error"
-              role="alert"
-              className="mt-1 text-[10px] leading-snug text-coral"
-            >
-              {errorFor("startDate")}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="surface-inset mt-3 px-3.5 py-3">
-          {filteredRange ? (
-            <>
-              <p className="text-[11.5px] leading-snug text-mist">
-                <span className="font-mono text-[15px] font-semibold tabular-nums text-mint">
-                  {formatNumber(selectedTradeCount, 0)}
-                </span>{" "}
-                {selectedTradeCount === 1 ? "operación real" : "operaciones reales"} entrarán a
-                la simulación.
-              </p>
-              <p className="mt-1 font-mono text-[9.5px] text-dim">
-                {filteredRange.first === filteredRange.last
-                  ? filteredRange.first
-                  : `${filteredRange.first} → ${filteredRange.last}`}
-              </p>
-            </>
-          ) : (
-            <p className="text-[11.5px] leading-snug text-gold">
-              No hay operaciones reales con esta combinación de sistema, activos y fecha.
-              Amplía la selección o adelanta la fecha de inicio.
-            </p>
-          )}
         </div>
       </ConfigSection>
 

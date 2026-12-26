@@ -24,6 +24,7 @@ import {
   type PropFirmRiskRow,
   type PropFirmSimulation,
 } from "@/lib/propFirmSimulator";
+import { PropFirmBalanceChart } from "@/components/funding/PropFirmBalanceChart";
 import {
   cn,
   formatCurrency,
@@ -1148,6 +1149,7 @@ export function PropFirmResults({
       {simulation.outcome !== "sin-datos" ? (
         <>
           <PhaseTimeline config={config} simulation={simulation} />
+          <PropFirmBalanceChart config={config} simulation={simulation} />
           <PayoutsCard config={config} simulation={simulation} />
           <RiskOptimizer config={config} rows={riskRows} />
         </>

@@ -7,11 +7,15 @@ import {
   PROP_FIRM_PRESETS,
   PROP_FIRM_RISK_OPTIONS,
   addPropFirmDays,
+  addPropFirmMonths,
   applyPropFirmPreset,
   comparePropFirmRisk,
   filterPropFirmTrades,
   findPropFirmPreset,
   isIsoDateString,
+  quarterStartDatesInRange,
+  quarterStartOf,
+  randomPropFirmStartDate,
   simulatePropFirm,
   sortPropFirmTrades,
   summarizePropFirmPayoutsByYear,
@@ -1147,6 +1151,372 @@ test("buscador de riesgo: sin aprobadas vivas no marca «más rápida» y acepta
 });
 
 /* -------------------------------------------------------------------------- */
+/*  Atajos de fecha del challenge y serie diaria (timeline)                   */
+/* -------------------------------------------------------------------------- */
+
+test("atajos de fecha: meses sin desbordar, trimestres del historial y mes aleatorio", () => {
+  assert.equal(addPropFirmMonths("2026-01-31", 1), "2026-02-28");
+  assert.equal(addPropFirmMonths("2024-01-31", 1), "2024-02-29");
+  assert.equal(addPropFirmMonths("2026-03-31", -1), "2026-02-28");
+  assert.equal(addPropFirmMonths("2025-12-15", 1), "2026-01-15");
+  assert.equal(addPropFirmMonths("2026-01-15", -13), "2024-12-15");
+  assert.equal(addPropFirmMonths("2026-05-10", 0), "2026-05-10");
+  assert.equal(addPropFirmMonths("fecha-invalida", 1), "fecha-invalida");
+
+  assert.equal(quarterStartOf("2026-09-07"), "2026-07-01");
+  assert.equal(quarterStartOf("2026-01-01"), "2026-01-01");
+  assert.equal(quarterStartOf("2025-12-31"), "2025-10-01");
+  assert.deepEqual(quarterStartDatesInRange("2024-01-02", "2026-09-07"), [
+    "2024-01-01",
+    "2024-04-01",
+    "2024-07-01",
+    "2024-10-01",
+    "2025-01-01",
+    "2025-04-01",
+    "2025-07-01",
+    "2025-10-01",
+    "2026-01-01",
+    "2026-04-01",
+    "2026-07-01",
+  ]);
+  // El trimestre que contiene al primer trade entra aunque su día 1 sea anterior.
+  assert.deepEqual(quarterStartDatesInRange("2026-03-15", "2026-03-20"), ["2026-01-01"]);
+  assert.deepEqual(quarterStartDatesInRange("2026-04-01", "2026-04-01"), ["2026-04-01"]);
+  assert.deepEqual(quarterStartDatesInRange("2026-05-01", "2026-04-01"), []);
+
+  assert.equal(
+    randomPropFirmStartDate("2024-01-02", "2024-03-20", "2024-02-15", () => 0),
+    "2024-01-15",
+  );
+  assert.equal(
+    randomPropFirmStartDate("2024-01-02", "2024-03-20", "2024-02-15", () => 0.99),
+    "2024-03-15",
+  );
+  // Si el azar cae en el mismo mes del ancla, salta al siguiente mes.
+  assert.equal(
+    randomPropFirmStartDate("2024-01-02", "2024-03-20", "2024-01-10", () => 0),
+    "2024-02-10",
+  );
+  // Si el ancla está en el último mes, el salto vuelve al primer mes.
+  assert.equal(
+    randomPropFirmStartDate("2024-01-02", "2024-03-20", "2024-03-31", () => 0.99),
+    "2024-01-31",
+  );
+  assert.equal(
+    randomPropFirmStartDate("2024-02-01", "2024-02-29", "2024-01-31", () => 0),
+    "2024-02-29",
+  );
+  assert.equal(
+    randomPropFirmStartDate("2024-01-02", "2024-01-10", "2024-01-31", () => 0),
+    "2024-01-10",
+  );
+  assert.equal(
+    randomPropFirmStartDate("2024-01-02", "2024-01-10", "2024-01-05", () => 0.5),
+    "2024-01-05",
+  );
+  assert.equal(randomPropFirmStartDate("fecha-mala", "2024-01-01", "2024-01-10"), null);
+  assert.equal(randomPropFirmStartDate("2024-02-01", "2024-01-01", "2024-01-10"), null);
+});
+
+test("timeline: dos fases, approvals en su día, reinicio de balance y etapa de cada cierre", () => {
+  const trades = Array.from({ length: 13 }, (_, index) =>
+    makeTrade({
+      id: `tl-w-${String(index).padStart(2, "0")}`,
+      fecha_operativa: addPropFirmDays("2026-01-01", index),
+      resultado_r: 1,
+    }),
+  );
+  const result = simulate(trades, {
+    phases: 2,
+    phase1TargetPct: 8,
+    phase2TargetPct: 5,
+    maxDailyLossPct: 4,
+    maxTotalLossPct: 8,
+  });
+
+  assert.equal(result.timeline.length, 13);
+  assert.deepEqual(
+    result.timeline.map((point) => point.date),
+    Array.from({ length: 13 }, (_, index) => addPropFirmDays("2026-01-01", index)),
+  );
+  assert.deepEqual(
+    result.timeline.map((point) => point.balance),
+    [
+      10_100, 10_200, 10_300, 10_400, 10_500, 10_600, 10_700, 10_800,
+      10_100, 10_200, 10_300, 10_400, 10_500,
+    ],
+  );
+  assert.deepEqual(
+    result.timeline.map((point) => point.stage),
+    [
+      "fase-1", "fase-1", "fase-1", "fase-1", "fase-1", "fase-1", "fase-1", "fase-1",
+      "fase-2", "fase-2", "fase-2", "fase-2", "fase-2",
+    ],
+  );
+  assert.ok(result.timeline.every((point) => point.evaluation === true));
+  assert.deepEqual(
+    result.timeline.map((point) => point.phaseNumber),
+    [1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2],
+  );
+  assert.deepEqual(
+    result.timeline.map((point) => point.events.map((event) => event.type)),
+    [
+      [], [], [], [], [], [], [], ["fase-aprobada"],
+      [], [], [], [], ["fase-aprobada"],
+    ],
+  );
+  assert.deepEqual(result.timeline[7].events, [{ type: "fase-aprobada", phase: 1 }]);
+  assert.deepEqual(result.timeline[12].events, [{ type: "fase-aprobada", phase: 2 }]);
+  assert.ok(result.timeline.every((point) => point.tradesCount === 1));
+  assert.ok(result.timeline.every((point) => point.dailyDrawdownPct === 0));
+  assert.ok(result.timeline.every((point) => point.totalDrawdownPct === 0));
+  assert.ok(result.timeline.every((point) => point.totalLossFloor === 9_200));
+  // El día de aprobar Fase 1 el balance es el de cierre de la fase; la Fase 2
+  // empieza al día siguiente con el capital reiniciado (10.100 en su primer día).
+  assert.equal(result.timeline[7].balance, 10_800);
+  assert.equal(result.timeline[8].balance, 10_100);
+  // La última aprobación cierra con 10.500 y la fondeada abre al día siguiente
+  // con el capital inicial, que es el `finalBalance` cuando no hay más trades.
+  assert.equal(result.timeline[12].balance, 10_500);
+  assert.equal(result.finalBalance, 10_000);
+});
+
+test("timeline: la quema en evaluación queda como «quemada», conserva la fase y registra su evento", () => {
+  const trades = [
+    makeTrade({ id: "tl-d1", fecha_operativa: "2026-03-02", resultado_r: 2 }),
+    makeTrade({ id: "tl-d2", fecha_operativa: "2026-03-03", resultado_r: -4 }),
+    makeTrade({ id: "tl-d3", fecha_operativa: "2026-03-04", resultado_r: -2 }),
+    makeTrade({
+      id: "tl-golpe",
+      fecha_operativa: "2026-03-05",
+      resultado_r: -4,
+      sesion: "Noche (Asia)",
+      asset: { simbolo: "US30", orden_intradia: 2 },
+    }),
+  ];
+  const result = simulate(trades, {
+    phases: 2,
+    phase1TargetPct: 100,
+    phase2TargetPct: 100,
+    maxDailyLossPct: 4,
+    maxTotalLossPct: 50,
+  });
+
+  assert.equal(result.outcome, "quemada");
+  assert.equal(result.timeline.length, 4);
+  assert.deepEqual(
+    result.timeline.map((point) => point.balance),
+    [10_200, 9_800, 9_600, 9_200],
+  );
+  assert.deepEqual(
+    result.timeline.map((point) => point.stage),
+    ["fase-1", "fase-1", "fase-1", "quemada"],
+  );
+  // El día de la quema sigue contando como día de evaluación de la Fase 1.
+  assert.ok(result.timeline.every((point) => point.evaluation === true));
+  assert.ok(result.timeline.every((point) => point.phaseNumber === 1));
+  approx(result.timeline[1].dailyDrawdownPct, (400 / 10_200) * 100);
+  approx(result.timeline[2].dailyDrawdownPct, (200 / 9_800) * 100);
+  approx(result.timeline[3].dailyDrawdownPct, (400 / 9_600) * 100);
+  approx(result.timeline[1].totalDrawdownPct, 2);
+  approx(result.timeline[2].totalDrawdownPct, 4);
+  approx(result.timeline[3].totalDrawdownPct, 8);
+  assert.ok(result.timeline.every((point) => point.totalLossFloor === 5_000));
+  assert.ok(result.timeline.every((point) => point.tradesCount === 1));
+  assert.deepEqual(result.timeline[0].events, []);
+  assert.deepEqual(result.timeline[3].events.map((event) => event.type), ["quema"]);
+  const burn = result.timeline[3].events[0];
+  assert.equal(burn.type, "quema");
+  assert.deepEqual(burn.limitTypes, ["diaria"]);
+  assert.equal(burn.assetLabel, "US30 · Noche (Asia)");
+  approx(burn.dailyDrawdownPct, (400 / 9_600) * 100);
+  approx(burn.totalDrawdownPct, 8);
+  assert.equal(result.timeline[3].balance, result.finalBalance);
+});
+
+test("timeline: approvals, retiros y balance de cierre posterior al payout", () => {
+  const trades = [
+    ...Array.from({ length: 10 }, (_, index) =>
+      makeTrade({ fecha_operativa: jan(index + 1), resultado_r: 1 }),
+    ),
+    makeTrade({ fecha_operativa: "2026-01-12", resultado_r: 2 }),
+    makeTrade({ fecha_operativa: "2026-01-20", resultado_r: 3 }),
+    makeTrade({ fecha_operativa: "2026-01-26", resultado_r: 1 }),
+    makeTrade({ fecha_operativa: "2026-02-02", resultado_r: 2 }),
+    makeTrade({ fecha_operativa: "2026-02-09", resultado_r: 0.5 }),
+  ];
+  const result = simulate(trades, {
+    phases: 1,
+    phase1TargetPct: 10,
+    profitSplitPct: 80,
+    payoutFrequency: "quincenal",
+    feeRefund: 500,
+    maxTotalLossPct: 50,
+  });
+
+  assert.equal(result.timeline.length, 15);
+  const approval = result.timeline[9];
+  assert.equal(approval.date, "2026-01-10");
+  assert.equal(approval.balance, 11_000);
+  assert.equal(approval.stage, "fase-1");
+  assert.equal(approval.evaluation, true);
+  assert.equal(approval.phaseNumber, 1);
+  assert.deepEqual(approval.events, [{ type: "fase-aprobada", phase: 1 }]);
+
+  const fundedPoints = result.timeline.slice(10);
+  assert.ok(fundedPoints.every((point) => point.stage === "fondeada"));
+  assert.ok(fundedPoints.every((point) => point.evaluation === false));
+  assert.ok(fundedPoints.every((point) => point.phaseNumber === null));
+  assert.deepEqual(
+    fundedPoints.map((point) => point.balance),
+    [10_200, 10_500, 10_000, 10_200, 10_000],
+  );
+  assert.deepEqual(
+    fundedPoints.map((point) => point.events.map((event) => event.type)),
+    [[], [], ["payout"], [], ["payout"]],
+  );
+  assert.ok(result.timeline.every((point) => point.totalLossFloor === 5_000));
+
+  const firstPayoutDay = fundedPoints[2];
+  assert.equal(firstPayoutDay.date, "2026-01-26");
+  const firstEvent = firstPayoutDay.events[0];
+  assert.equal(firstEvent.type, "payout");
+  assert.equal(firstEvent.payoutNumber, 1);
+  approx(firstEvent.grossProfit, 600);
+  approx(firstEvent.traderShare, 480);
+  assert.equal(firstEvent.refund, 500);
+  approx(firstEvent.total, 980);
+  approx(firstEvent.balanceBefore, 10_600);
+
+  const secondEvent = fundedPoints[4].events[0];
+  assert.equal(secondEvent.type, "payout");
+  assert.equal(secondEvent.payoutNumber, 2);
+  approx(secondEvent.grossProfit, 250);
+  approx(secondEvent.traderShare, 200);
+  assert.equal(secondEvent.refund, 0);
+  approx(secondEvent.total, 200);
+  approx(secondEvent.balanceBefore, 10_250);
+
+  const payoutEvents = result.timeline
+    .flatMap((point) => point.events)
+    .filter((event) => event.type === "payout");
+  assert.equal(payoutEvents.length, result.totalPayouts);
+  assert.equal(result.timeline.at(-1).balance, result.finalBalance);
+});
+
+test("timeline: el piso trailing sigue al máximo y vuelve al capital tras el retiro", () => {
+  const trades = [
+    makeTrade({ fecha_operativa: "2026-01-01", resultado_r: 0 }),
+    makeTrade({ fecha_operativa: "2026-01-10", resultado_r: 5 }),
+    makeTrade({ fecha_operativa: "2026-01-15", resultado_r: 1 }),
+    makeTrade({ fecha_operativa: "2026-01-16", resultado_r: -7 }),
+  ];
+  const result = simulate(trades, {
+    phases: 0,
+    payoutFrequency: "quincenal",
+    totalDdType: "trailing",
+    maxTotalLossPct: 8,
+    maxDailyLossPct: 100,
+    profitSplitPct: 80,
+  });
+
+  assert.equal(result.timeline.length, 4);
+  assert.deepEqual(result.timeline.map((point) => point.balance), [10_000, 10_500, 10_000, 9_300]);
+  assert.ok(result.timeline.every((point) => point.stage === "fondeada"));
+  assert.ok(result.timeline.every((point) => point.evaluation === false));
+  assert.ok(result.timeline.every((point) => point.phaseNumber === null));
+  assert.deepEqual(result.timeline.map((point) => point.totalLossFloor), [9_200, 9_660, 9_752, 9_200]);
+  approx(result.timeline[3].dailyDrawdownPct, 7);
+  approx(result.timeline[3].totalDrawdownPct, 7);
+  assert.deepEqual(result.timeline[0].events, []);
+  assert.deepEqual(result.timeline[1].events, []);
+  assert.equal(result.timeline[2].events.length, 1);
+  assert.equal(result.timeline[2].events[0].type, "payout");
+  assert.equal(result.timeline[2].events[0].payoutNumber, 1);
+  approx(result.timeline[2].events[0].grossProfit, 600);
+  approx(result.timeline[2].events[0].balanceBefore, 10_600);
+  // El día del retiro el balance de cierre ya es el capital reiniciado, pero
+  // el piso que estuvo activo durante la jornada fue 10.600 × 0,92.
+  assert.equal(result.timeline[2].balance, 10_000);
+  assert.equal(result.timeline[2].totalLossFloor, 9_752);
+  assert.deepEqual(result.timeline[3].events, []);
+});
+
+test("timeline: quema ya fondeada, directo a fondeada y ausencia de datos", () => {
+  const burnedTrades = [
+    ...Array.from({ length: 8 }, (_, index) =>
+      makeTrade({ fecha_operativa: addPropFirmDays("2026-01-01", index), resultado_r: 1 }),
+    ),
+    makeTrade({ fecha_operativa: "2026-01-12", resultado_r: 3 }),
+    makeTrade({ fecha_operativa: "2026-01-23", resultado_r: 1 }),
+    makeTrade({ fecha_operativa: "2026-02-02", resultado_r: -4 }),
+    makeTrade({ fecha_operativa: "2026-02-20", resultado_r: 20 }),
+  ];
+  const burned = simulate(burnedTrades, {
+    phases: 1,
+    phase1TargetPct: 8,
+    maxDailyLossPct: 4,
+    maxTotalLossPct: 100,
+    payoutFrequency: "quincenal",
+    feeRefund: 500,
+  });
+
+  assert.equal(burned.timeline.length, 11);
+  assert.equal(burned.timeline[7].balance, 10_800);
+  assert.deepEqual(burned.timeline[7].events, [{ type: "fase-aprobada", phase: 1 }]);
+  const jan23 = burned.timeline[9];
+  assert.equal(jan23.date, "2026-01-23");
+  assert.equal(jan23.stage, "fondeada");
+  assert.equal(jan23.events[0].type, "payout");
+  assert.equal(jan23.balance, 10_000);
+  const last = burned.timeline[10];
+  assert.equal(last.date, "2026-02-02");
+  assert.equal(last.stage, "quemada");
+  // Quemada ya fondeada: no pertenece a evaluación y no tiene fase.
+  assert.equal(last.evaluation, false);
+  assert.equal(last.phaseNumber, null);
+  assert.equal(last.balance, 9_600);
+  approx(last.dailyDrawdownPct, 4);
+  approx(last.totalDrawdownPct, 4);
+  assert.deepEqual(last.events.map((event) => event.type), ["quema"]);
+  assert.deepEqual(last.events[0].limitTypes, ["diaria"]);
+  assert.equal(last.events[0].assetLabel, "XAUUSD");
+  assert.equal(burned.timeline.at(-1).balance, burned.finalBalance);
+  // La operación del 20 de febrero ya no se procesa.
+  assert.equal(burned.timeline.at(-1).date, "2026-02-02");
+
+  const directTrades = [
+    makeTrade({ fecha_operativa: "2026-01-05", resultado_r: 3 }),
+    makeTrade({ fecha_operativa: "2026-01-30", resultado_r: 3 }),
+    makeTrade({ fecha_operativa: "2026-02-04", resultado_r: 1 }),
+  ];
+  const direct = simulate(directTrades, {
+    phases: 0,
+    payoutFrequency: "mensual",
+    profitSplitPct: 80,
+  });
+  assert.equal(direct.timeline.length, 3);
+  assert.ok(direct.timeline.every((point) => point.stage === "fondeada"));
+  assert.ok(direct.timeline.every((point) => point.evaluation === false));
+  assert.ok(direct.timeline.every((point) => point.phaseNumber === null));
+  const directPayout = direct.timeline[2];
+  assert.equal(directPayout.date, "2026-02-04");
+  assert.equal(directPayout.balance, 10_000);
+  assert.deepEqual(directPayout.events.map((event) => event.type), ["payout"]);
+  approx(directPayout.events[0].grossProfit, 700);
+  approx(directPayout.events[0].traderShare, 560);
+  approx(directPayout.events[0].balanceBefore, 10_700);
+
+  assert.deepEqual(simulate([], {}).timeline, []);
+  assert.deepEqual(
+    simulate([makeTrade({ fecha_operativa: "2026-01-02", resultado_r: 5, es_demo: true })], {
+      phases: 0,
+    }).timeline,
+    [],
+  );
+});
+
+/* -------------------------------------------------------------------------- */
 /*  Integración de la página /fondeo                                          */
 /* -------------------------------------------------------------------------- */
 
@@ -1175,4 +1545,53 @@ test("/fondeo: página, navegación lateral, menú móvil y vista conectada al m
   assert.match(view, /comparePropFirmRisk/);
   assert.match(view, /validatePropFirmConfig/);
   assert.match(view, /applyPropFirmPreset/);
+  assert.match(view, /availableRange/);
+
+  const configurator = readFileSync(
+    new URL("../src/components/funding/PropFirmConfigurator.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const marker of [
+    "Fecha de inicio del challenge",
+    "Inicio del historial",
+    "−1 mes",
+    "+1 mes",
+    "Mes aleatorio",
+    "1er día de cada trimestre",
+    "quarterStartDatesInRange",
+    "addPropFirmMonths",
+    "randomPropFirmStartDate",
+  ]) {
+    assert.ok(configurator.includes(marker), `Configurador sin «${marker}»`);
+  }
+
+  const results = readFileSync(
+    new URL("../src/components/funding/PropFirmResults.tsx", import.meta.url),
+    "utf8",
+  );
+  const timelineIndex = results.indexOf("<PhaseTimeline");
+  const chartIndex = results.indexOf("<PropFirmBalanceChart");
+  const payoutsIndex = results.indexOf("<PayoutsCard");
+  assert.ok(timelineIndex > -1 && chartIndex > timelineIndex, "gráfica después de la línea de tiempo");
+  assert.ok(payoutsIndex > chartIndex, "gráfica justo debajo de la línea de tiempo");
+
+  const chart = readFileSync(
+    new URL("../src/components/funding/PropFirmBalanceChart.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const marker of [
+    "Evolución de la cuenta",
+    "Evolución completa",
+    "Solo evaluación",
+    "ReferenceLine",
+    "totalLossFloor",
+    "data-fondeo-chart-tooltip",
+    "DD diario",
+    "DD total",
+    "Fase {event.phase} aprobada",
+    "Retiro #",
+    "Cuenta quemada",
+  ]) {
+    assert.ok(chart.includes(marker), `Gráfica sin «${marker}»`);
+  }
 });
