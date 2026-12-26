@@ -32,6 +32,7 @@ import {
   applyPropFirmPreset,
   comparePropFirmRisk,
   filterPropFirmTrades,
+  propFirmOperatingDates,
   simulatePropFirm,
   validatePropFirmConfig,
   type PropFirmConfig,
@@ -231,15 +232,19 @@ function PropFirmWorkbench({
 
   // Rango disponible de la selección actual (sistema + activos marcados),
   // sin aplicar todavía la fecha de inicio: alimenta los atajos de fecha.
-  const availableRange = useMemo(() => {
+  const availableSelection = useMemo(() => {
     const selectedIds = new Set(config.systemAssetIds);
-    return dateRangeOf(
-      realTrades.filter(
-        (trade) =>
-          trade.system_id === config.systemId && selectedIds.has(trade.system_asset_id),
-      ),
+    const selectedTrades = realTrades.filter(
+      (trade) =>
+        trade.system_id === config.systemId && selectedIds.has(trade.system_asset_id),
     );
+    return {
+      range: dateRangeOf(selectedTrades),
+      operatingDates: propFirmOperatingDates(selectedTrades),
+    };
   }, [realTrades, config.systemId, config.systemAssetIds]);
+  const availableRange = availableSelection.range;
+  const availableOperatingDates = availableSelection.operatingDates;
   const filteredRange = useMemo(() => dateRangeOf(filteredTrades), [filteredTrades]);
 
   function patchConfig(changes: Partial<PropFirmConfig>, customRules = false) {
@@ -342,6 +347,7 @@ function PropFirmWorkbench({
           selectedTradeCount={filteredTrades.length}
           filteredRange={filteredRange}
           availableRange={availableRange}
+          availableOperatingDates={availableOperatingDates}
           onPatch={patchConfig}
           onSelectSystem={selectSystem}
         />

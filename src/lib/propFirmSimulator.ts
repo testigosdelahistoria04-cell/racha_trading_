@@ -312,6 +312,51 @@ export function randomPropFirmStartDate(
   return new Date(clampedMs).toISOString().slice(0, 10);
 }
 
+/**
+ * Días operativos exactos (YYYY-MM-DD) de una lista de trades reales:
+ * fechas distintas, ordenadas y sin datos demo. El llamador decide qué
+ * sistema y activos entran; este helper no amplía el rango con días sin trades.
+ */
+export function propFirmOperatingDates(
+  trades: readonly Pick<PropFirmTrade, "fecha_operativa" | "es_demo">[],
+): string[] {
+  const dates = new Set<string>();
+  for (const trade of trades) {
+    if (trade.es_demo === true) continue;
+    const raw =
+      typeof trade.fecha_operativa === "string"
+        ? trade.fecha_operativa.slice(0, 10)
+        : "";
+    if (isIsoDateString(raw)) dates.add(raw);
+  }
+  return [...dates].sort();
+}
+
+/**
+ * Fecha para el atajo «Día aleatorio»: elige al azar uno de los días
+ * operativos exactos recibidos. Si hay más de una opción y el ancla actual
+ * está entre ellos, la excluye para no repetir el día ya seleccionado.
+ * `random` se inyecta para poder probar la selección de forma determinista.
+ */
+export function randomPropFirmOperatingDay(
+  operatingDays: readonly string[],
+  anchorDate: string | null | undefined,
+  random: () => number = Math.random,
+): string | null {
+  const days = [...new Set(operatingDays.filter(isIsoDateString))].sort();
+  if (days.length === 0) return null;
+
+  const anchor = isIsoDateString(anchorDate) ? anchorDate : null;
+  const candidates =
+    anchor !== null && days.length > 1
+      ? days.filter((day) => day !== anchor)
+      : days;
+  if (candidates.length === 0) return days[0] ?? null;
+
+  const roll = Math.min(0.999999999, Math.max(0, Number(random()) || 0));
+  return candidates[Math.floor(roll * candidates.length)] ?? candidates[candidates.length - 1];
+}
+
 /* ========================================================================== */
 /*  Tipos de entrada, validación y filtrado                                   */
 /* ========================================================================== */

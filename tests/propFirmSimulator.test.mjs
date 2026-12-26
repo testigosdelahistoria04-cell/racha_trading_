@@ -13,8 +13,10 @@ import {
   filterPropFirmTrades,
   findPropFirmPreset,
   isIsoDateString,
+  propFirmOperatingDates,
   quarterStartDatesInRange,
   quarterStartOf,
+  randomPropFirmOperatingDay,
   randomPropFirmStartDate,
   simulatePropFirm,
   sortPropFirmTrades,
@@ -1218,6 +1220,51 @@ test("atajos de fecha: meses sin desbordar, trimestres del historial y mes aleat
   assert.equal(randomPropFirmStartDate("2024-02-01", "2024-01-01", "2024-01-10"), null);
 });
 
+test("atajos de fecha: Día aleatorio elige un día operativo exacto y no repite el ancla si hay más opciones", () => {
+  // Fechas con trades reales, duplicadas, desordenadas, demo e inválidas:
+  // el sorteo solo puede devolver días operativos reales distintos y exactos.
+  const trades = [
+    { fecha_operativa: "2026-01-09", es_demo: false },
+    { fecha_operativa: "2026-01-05", es_demo: false },
+    { fecha_operativa: "2026-01-05", es_demo: false },
+    { fecha_operativa: "2026-01-02", es_demo: false },
+    { fecha_operativa: "2026-01-08", es_demo: true },
+    { fecha_operativa: "2026-01-06T00:00:00.000Z", es_demo: false },
+    { fecha_operativa: "fecha-invalida", es_demo: false },
+    { fecha_operativa: "2026-02-30", es_demo: false },
+  ];
+  const days = propFirmOperatingDates(trades);
+  assert.deepEqual(days, ["2026-01-02", "2026-01-05", "2026-01-06", "2026-01-09"]);
+  assert.ok(days.every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)));
+  assert.deepEqual(propFirmOperatingDates([]), []);
+  assert.deepEqual(propFirmOperatingDates([{ fecha_operativa: "2026-01-08", es_demo: true }]), []);
+
+  // Con el ancla dentro de la lista, se excluye y el resto se sorteable por igual.
+  const withoutAnchor = ["2026-01-02", "2026-01-06", "2026-01-09"];
+  assert.equal(randomPropFirmOperatingDay(days, "2026-01-05", () => 0), withoutAnchor[0]);
+  assert.equal(randomPropFirmOperatingDay(days, "2026-01-05", () => 0.5), withoutAnchor[1]);
+  assert.equal(randomPropFirmOperatingDay(days, "2026-01-05", () => 0.99), withoutAnchor[2]);
+  for (const roll of [0, 0.1, 0.25, 0.5, 0.75, 0.999999999]) {
+    const picked = randomPropFirmOperatingDay(days, "2026-01-05", () => roll);
+    assert.ok(days.includes(picked), `pick inválido: ${picked}`);
+    assert.notEqual(picked, "2026-01-05", `repitió el ancla con roll ${roll}`);
+  }
+
+  // Si el ancla no es un día operativo (p. ej. un trimestre), no se descarta nada.
+  assert.equal(randomPropFirmOperatingDay(days, "2026-01-01", () => 0), "2026-01-02");
+  assert.equal(randomPropFirmOperatingDay(days, "2026-01-01", () => 0.99), "2026-01-09");
+  assert.equal(randomPropFirmOperatingDay(days, null, () => 0.5), "2026-01-06");
+  assert.equal(randomPropFirmOperatingDay(days, "ancla-invalida", () => 0), "2026-01-02");
+  // Un solo día operativo se devuelve aunque coincida con el ancla (no hay otra opción).
+  assert.equal(randomPropFirmOperatingDay(["2026-01-05"], "2026-01-05", () => 0), "2026-01-05");
+  // Extremos del azar y entradas inválidas.
+  assert.equal(randomPropFirmOperatingDay(["2026-01-05", "2026-01-06"], null, () => 1), "2026-01-06");
+  assert.equal(randomPropFirmOperatingDay(["2026-01-05", "2026-01-06"], null, () => -1), "2026-01-05");
+  assert.equal(randomPropFirmOperatingDay(["2026-01-05", "2026-01-06"], null, () => Number.NaN), "2026-01-05");
+  assert.equal(randomPropFirmOperatingDay([], "2026-01-05", () => 0), null);
+  assert.equal(randomPropFirmOperatingDay(["no-es-fecha", "2026-02-30"], null, () => 0), null);
+});
+
 test("timeline: dos fases, approvals en su día, reinicio de balance y etapa de cada cierre", () => {
   const trades = Array.from({ length: 13 }, (_, index) =>
     makeTrade({
@@ -1546,6 +1593,8 @@ test("/fondeo: página, navegación lateral, menú móvil y vista conectada al m
   assert.match(view, /validatePropFirmConfig/);
   assert.match(view, /applyPropFirmPreset/);
   assert.match(view, /availableRange/);
+  assert.match(view, /propFirmOperatingDates/);
+  assert.match(view, /availableOperatingDates/);
 
   const configurator = readFileSync(
     new URL("../src/components/funding/PropFirmConfigurator.tsx", import.meta.url),
@@ -1557,10 +1606,13 @@ test("/fondeo: página, navegación lateral, menú móvil y vista conectada al m
     "−1 mes",
     "+1 mes",
     "Mes aleatorio",
+    "Día aleatorio",
     "1er día de cada trimestre",
     "quarterStartDatesInRange",
     "addPropFirmMonths",
     "randomPropFirmStartDate",
+    "randomPropFirmOperatingDay",
+    "availableOperatingDates",
   ]) {
     assert.ok(configurator.includes(marker), `Configurador sin «${marker}»`);
   }

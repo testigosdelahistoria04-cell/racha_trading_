@@ -37,6 +37,7 @@ import {
   addPropFirmMonths,
   isIsoDateString,
   quarterStartDatesInRange,
+  randomPropFirmOperatingDay,
   randomPropFirmStartDate,
   type PropFirmConfig,
   type PropFirmConfigField,
@@ -69,6 +70,8 @@ export type PropFirmConfiguratorProps = {
   filteredRange: PropFirmDateRange | null;
   /** Primer y último trade disponible de la selección actual (sin corte de fecha). */
   availableRange: PropFirmDateRange | null;
+  /** Días operativos exactos de la selección actual (sin aplicar el corte de fecha). */
+  availableOperatingDates: readonly string[];
   /** Aplica un cambio. `customRules` marca el preset como «Personalizada». */
   onPatch: (patch: Partial<PropFirmConfig>, customRules?: boolean) => void;
   onSelectSystem: (systemId: string) => void;
@@ -149,11 +152,12 @@ function buildQuarterGroups(dates: readonly string[]): QuarterGroup[] {
 /**
  * Selector destacado de la fecha de inicio del challenge. Vive arriba del
  * configurador y ofrece atajos de un clic: inicio del historial, primeros
- * días de trimestre, ±1 mes y un mes aleatorio dentro del rango disponible.
+ * días de trimestre, ±1 mes, un mes aleatorio y un día operativo aleatorio.
  */
 function ChallengeStartPanel({
   config,
   availableRange,
+  availableOperatingDates,
   filteredRange,
   selectedTradeCount,
   error,
@@ -161,6 +165,7 @@ function ChallengeStartPanel({
 }: {
   config: PropFirmConfig;
   availableRange: PropFirmDateRange | null;
+  availableOperatingDates: readonly string[];
   filteredRange: PropFirmDateRange | null;
   selectedTradeCount: number;
   error?: string;
@@ -321,6 +326,25 @@ function ChallengeStartPanel({
             <Shuffle className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
             Mes aleatorio
           </button>
+          <button
+            type="button"
+            disabled={availableOperatingDates.length === 0}
+            onClick={() => {
+              const next = randomPropFirmOperatingDay(
+                availableOperatingDates,
+                config.startDate,
+              );
+              if (next) onPatch({ startDate: next });
+            }}
+            title="Saltar a un día operativo real aleatorio dentro del rango disponible"
+            className={cn(
+              shortcutClass,
+              "border-mint/25 bg-mint/[0.055] text-mint hover:border-mint/45 hover:bg-mint/[0.09]",
+            )}
+          >
+            <Shuffle className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+            Día aleatorio
+          </button>
         </div>
 
         <div className="mt-3">
@@ -411,6 +435,7 @@ export function PropFirmConfigurator({
   selectedTradeCount,
   filteredRange,
   availableRange,
+  availableOperatingDates,
   onPatch,
   onSelectSystem,
 }: PropFirmConfiguratorProps) {
@@ -481,6 +506,7 @@ export function PropFirmConfigurator({
       <ChallengeStartPanel
         config={config}
         availableRange={availableRange}
+        availableOperatingDates={availableOperatingDates}
         filteredRange={filteredRange}
         selectedTradeCount={selectedTradeCount}
         error={errorFor("startDate")}
