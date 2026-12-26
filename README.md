@@ -60,6 +60,7 @@ Una operación de `XAUUSD` en `Sistema 1:0.75` es distinta de `XAUUSD` en `Siste
   - **Crear cuenta demo**: genera **120 operaciones demo** (60 por sistema base: 1:0.5 y 1:0.75; 4 por día hábil en 30 días) en la Bitácora Maestra y una cuenta demo que combina los 4 activos de ambos sistemas. Los datos demo quedan aislados por `es_demo`.
 - **`/` — Panel**: selector de cuenta, chips del simulador por Activo + Sesión + Sistema R:R (ej. `JP225 · Noche (Asia)` y `JP225 · Día (Europa/NY)`), KPIs, curva, salud de prop firm, ADN de la cuenta, tarjeta de sesiones de la cuenta y últimas operaciones. En cuentas Axi Select muestra la insignia de fase y una tarjeta con PnL base, capital y PnL de asignación simulados y la **Ganancia Neta Retirable estimada**.
 - **`/analitica` — Análisis**: los chips en vivo encienden o apagan cada sesión por separado y alimentan salud, edge, curva diaria R/$, Sharpe/Sortino, desgloses, rachas, análisis de día siguiente y Montecarlo. Incluye **desglose por activo y sesión** y un bloque comparativo **Sesión / Horario** (R neto, ops, días, acierto, expectativa, profit factor y mejor/peor R, agrupado por etiqueta + `desplazamiento_dia`), además del **gráfico de barras mensual con Recharts**.
+- **`/fondeo` — Cuentas de Fondeo CFDs**: configurador totalmente editable con presets rápidos (Estándar 2 Fases 8%/5%, Clásico 10%/5%, 1 Fase 10% trailing y Personalizada): capital, sistema R:R, sesiones Activo + Sesión, riesgo por trade, interés compuesto, 1/2 fases o directo a fondeada, objetivos, días mínimos, DD diario y total estático/trailing, profit split, payout quincenal/mensual/a demanda, fee refund y fecha de inicio. Rebobina los trades reales y muestra veredicto, línea de tiempo de aprobación, detalle de quema (día, activo y DD alcanzado), tabla de retiros con resumen anual y buscador de riesgo óptimo (0,5 / 1 / 1,5 / 2 / 2,5 %). Disponible en la navegación lateral y en el menú móvil completo.
 - **`/calendario` — Calendario mensual**: cuadrícula de lunes a domingo con navegación entre meses, selector de cuenta activa y resumen del mes (Total R, Total $, días verdes vs. rojos y % de días ganadores). Cada día con operaciones se colorea según su resultado (verde, rojo o ámbar para 0R) y muestra R, $ y número de operaciones; al pulsar un día se despliega el listado exacto con activo, sistema R:R, resultado y notas. En móvil la barra inferior conserva 5 accesos y Ajustes está siempre visible como botón con engranaje junto al selector de tema de la cabecera.
 - **`/informes` — Informes visuales**: infografías de rendimiento diario, semanal (lunes a domingo) y mensual con navegación por período, botón «Actual / Último con datos», vista previa en R, en dinero o en ambos, y desglose por operación (diario) o por activo + sesión (semanal/mensual). En cuentas Axi Select la tarjeta principal y el pie de la infografía muestran el PnL de la cuenta base, el capital de asignación simulado, el PnL de asignación y la Ganancia Neta Retirable; si el período es negativo lo retirable es $0,00 y la pérdida queda en la cuenta base. Se calculan en el navegador con las operaciones y los ajustes de riesgo en vivo de la cuenta activa y se descargan como PNG nativo a 2×/3× con nombre descriptivo. En móvil, Informes y el resto de secciones están en el menú desplegable de la cabecera.
 - **`/historial` — Historial de la cuenta activa**: operaciones de la Bitácora que coinciden con sus sesiones activas, con sistema R:R y sesión visibles, editar y eliminar.
@@ -113,6 +114,19 @@ Cuando una cuenta tiene `fecha_inicio`, todos los selectores y el motor consider
 Cada cuenta puede marcarse como parte del programa Axi Select. La ficha guarda `axi_fase`, `axi_multiplicador` (p. ej. 25 = 25x) y `axi_profit_share` como fracción (0.50 = 50 %). La proyección es: **capital de asignación = capital base × multiplicador**, **PnL de asignación = PnL de la cuenta base × multiplicador** y **Ganancia Neta Retirable = PnL de asignación × Profit Share**, únicamente cuando el PnL neto es positivo. Si el período cierra en negativo, la pérdida se queda en la cuenta base y lo retirable es $0,00; el PnL de asignación se muestra solo como referencia simulada.
 
 En una base existente ejecuta una vez [`supabase/migration_axi_select.sql`](supabase/migration_axi_select.sql): usa `ADD COLUMN IF NOT EXISTS`, no borra ni reescribe datos y es reejecutable. Las cuentas existentes quedan con `es_axi_select = false` y los valores neutros por defecto. Para instalaciones nuevas las columnas ya están en `schema_supabase.sql`. Validada en PGlite ejecutándola dos veces: conserva la fila existente, acepta la configuración Axi y hace cumplir los `CHECK` de multiplicador y Profit Share. El cálculo puro vive en [`src/lib/axiSelect.ts`](src/lib/axiSelect.ts) y se comparte entre Panel, la infografía PNG de Informes y el Reporte Ejecutivo mensual (PDF).
+
+### Cuentas de Fondeo CFDs (`/fondeo`)
+
+Módulo dedicado que **no necesita migraciones ni escribe en Supabase**: lee los trades reales de la Bitácora Maestra y los rejuega en tu navegador. La configuración vive solo en la vista; cambiarla no modifica tus cuentas ni tus operaciones.
+
+- **Configurador**: presets orientativos «Estándar 2 Fases 8% / 5%», «Clásico 10% / 5%», «1 Fase 10% trailing» y «Personalizada». Todos los campos son editables: capital, sistema R:R, checkboxes de Activo + Sesión (identidad `system_asset_id`), riesgo por trade, interés compuesto, fases (1, 2 o directo a fondeada), objetivos y días mínimos por fase, drawdown diario y total (estático o trailing), profit split, frecuencia de payout (quincenal cada 14 días, mensual cada 30 o a demanda al alcanzar X %), reembolso de matrícula y fecha de inicio inclusiva. Editar una regla marca el preset como «Personalizada»; aplicar un preset conserva capital, sistema, activos, riesgo, fee y fecha.
+- **Filtro y orden** ([`src/lib/propFirmSimulator.ts`](src/lib/propFirmSimulator.ts)): solo trades reales (`es_demo = false`) del sistema elegido, de las sesiones marcadas y con `fecha_operativa >= inicio`. Rejuego canónico: fecha, orden intradía del par, `created_at`, `id`.
+- **Dinero y riesgo**: cada trade produce `resultado_r × riesgo_en_$`. Sin compuesto el riesgo es `riesgo % × capital inicial de la etapa`; con compuesto, `riesgo % × equity inmediatamente anterior`. Un 0R no mueve el balance.
+- **Drawdown**: la pérdida diaria se mide contra el equity del inicio del día operativo; la total es estática (suelo en el capital inicial de la etapa) o trailing (sobre el máximo equity de la etapa). Se comprueba tras cada operación: si se toca, la cuenta se quema en el acto, se guarda fecha, activo, día de la fase y drawdown alcanzado, y no se procesan más trades.
+- **Fases**: cada fase empieza en el capital inicial; al pasar a fondeada también se reinicia (la ganancia de la evaluación no se arrastra). Se aprueba al cierre de un día operativo si el equity alcanza el objetivo y ya se cumplieron los días mínimos. «Día operativo» = fecha con al menos una operación de la selección.
+- **Payouts**: los cortes programados vencen por calendario desde el inicio de la fondeada y se liquidan al cierre del primer día operativo que alcanza la fecha; «a demanda» se liquida al cierre del primer día con la ganancia objetivo. Solo se cobra si el balance supera el capital inicial; un ciclo en pérdidas o plano no paga y la pérdida se arrastra (la siguiente ganancia pagadera se mide contra el capital inicial). Después de cada retiro, balance y trailing vuelven al capital inicial. El profit split se aplica a la ganancia bruta y el fee se suma una sola vez al primer retiro.
+- **Resultados**: veredicto, KPIs, línea de tiempo con fechas y días operativos por fase, detalle de quema, tabla de retiros con ganancia bruta / tu parte / reembolso / total / acumulado del año, resumen anual y comparativa con riesgos de 0,5 / 1 / 1,5 / 2 / 2,5 % sobre la misma selección. «Más rápida» es el menor tiempo hasta fondeo entre los riesgos que siguen fondeados al final del histórico; «Mayor retiro» es el mayor total neto retirado.
+- **Alcance**: la simulación termina en tu último trade real filtrado; no proyecta operaciones futuras ni promete aprobación. Presets y cifras son orientativos: cada prop firm cambia reglas por promoción. Capturas de la revisión local en `docs/screenshots/fondeo-*.png`.
 
 ### Migrar tu base de datos actual (sin perder tablas)
 
@@ -210,6 +224,7 @@ src/
     portfolio/selection.ts                  # Selectores por system_asset_id + respaldo legado + aislamiento demo
     portfolio/session.ts                    # Etiquetas, normalización y sufijo contextual de sesión
     axiSelect.ts                            # Fases, normalización y proyección pura de Axi Select
+    propFirmSimulator.ts                    # Motor puro de Cuentas de Fondeo CFDs (fases, DD, payouts, riesgo)
     tradingAnalytics.ts                     # Motor estadístico (identidad por sesión) + desglose por Activo/Sesión
     trading/simulation.ts                   # Conversión y validación pura del % de riesgo en vivo
     calendar.ts                             # Cuadrícula mensual, navegación y resumen puro del calendario
@@ -229,6 +244,10 @@ src/
     trades/TradeFormDialog.tsx              # Alta/edición directa en la Bitácora Maestra
     reports/ReportsPageView.tsx             # Selector de período, moneda y cuenta para /informes
     reports/ReportInfographicCanvas.tsx     # Vista previa nativa y descarga PNG 2×/3×
+    funding/PropFirmPageView.tsx            # Página /fondeo: estado, presets y metodología
+    funding/PropFirmConfigurator.tsx        # Configurador editable de reglas
+    funding/PropFirmResults.tsx             # Veredicto, timeline, payouts, resumen anual y riesgo óptimo
+    funding/PropFirmFields.tsx              # Campos numéricos, grupos de opciones e interruptor táctiles
     layout/MobileNavMenu.tsx                # Menú móvil de cabecera con todas las secciones
     dashboard/, analytics/, history/, settings/, layout/, ui/
   app/(app)/
@@ -237,6 +256,7 @@ src/
     calendario/page.tsx                     # Calendario
     cuentas/page.tsx                        # Cuentas
     analitica/page.tsx                      # Análisis
+    fondeo/page.tsx                         # Cuentas de Fondeo CFDs
     informes/page.tsx                       # Informes visuales
     historial/page.tsx                      # Historial
     ajustes/page.tsx                        # Ajustes
@@ -253,6 +273,7 @@ tests/
   multiSessionMigration.test.mjs            # Garantías estáticas de esquema y migración SQL
   performanceReport.test.mjs                # Períodos, agrupaciones, R/USD, formato y nombres PNG
   axiSelect.test.mjs                        # Fases, PnL positivo/negativo, informes, PDF y SQL
+  propFirmSimulator.test.mjs                # Reglas, orden, DD, payouts, fee, riesgo y navegación /fondeo
 ```
 
 ---
@@ -260,7 +281,7 @@ tests/
 ## Scripts y verificación
 
 ```bash
-npm test          # 157 pruebas: motor, riesgo en vivo, CSV, demo, sesiones, SQL, calendario, PnL mensual, tema y Axi Select
+npm test          # 187 pruebas: motor, riesgo en vivo, CSV, demo, sesiones, SQL, calendario, PnL mensual, tema, Axi Select y Cuentas de Fondeo
 npm run typecheck # tsc --noEmit
 npm run build     # build de producción Next.js 16
 npm run dev       # desarrollo
@@ -270,12 +291,13 @@ npm run icons     # regenerar iconos PWA
 
 Estado verificado de esta evolución:
 
-- `npm test` ✅ **157/157** (incluye 12 pruebas nuevas de Axi Select: fases, normalización, PnL positivo/negativo, Informes, Reporte mensual y SQL).
+- `npm test` ✅ **187/187** (incluye 25 pruebas nuevas de Cuentas de Fondeo CFDs: presets, validación, días mínimos, reset de fases y trailing, DD diario/total estático y trailing, orden intradía, quema en fondeada, payouts quincenal/mensual/a demanda, fee refund, arrastre de pérdidas, resumen anual, buscador de riesgo y navegación).
 - `npm run typecheck` ✅
-- `npm run build` ✅ (rutas privadas estáticas `/`, `/bitacora`, `/calendario`, `/cuentas`, `/analitica`, `/historial`, `/ajustes`, `/activos`; `/login` se sirve dinámicamente).
+- `npm run build` ✅ (rutas privadas estáticas `/`, `/bitacora`, `/calendario`, `/cuentas`, `/analitica`, `/fondeo`, `/historial`, `/ajustes`, `/activos`; `/login` se sirve dinámicamente).
+- Revisión de `/fondeo` con Chrome headless y Supabase simulado local (fixture de prueba de 5.600 operaciones, 12 configuraciones de sesión): escritorio 1440 px y móvil 390 px, tema Día y Noche. Se comprobaron login, enlace lateral, menú móvil (Fondeo activo y barra inferior de 5 accesos), overflow horizontal 0, presets, cambio de sistema 1:0,5 ↔ 1:0,75, riesgo 2,5 % → quema con día/activo/DD, validación al quedarse sin activos, apertura de la metodología y ausencia de errores de consola. Capturas: `docs/screenshots/fondeo-desktop-noche.png`, `fondeo-payouts-noche.png`, `fondeo-quemada-noche.png` y `fondeo-movil-dia.png`.
 - Revisión con navegador real y Supabase simulado local: 2.200 operaciones, 2 cuentas, escritorio 1440 px y móvil 390 px, tema Día y Noche. Se comprobaron input/coma decimal, slider, presets, interés compuesto, Restaurar, inválidos, reinicio al cambiar de cuenta, navegación Panel↔Análisis↔Calendario, Montecarlo, guardado/recarga y ausencia de overflow horizontal.
 - SQL ✅ en PostgreSQL efímero (PGlite 0.6.4): `schema_supabase.sql` completo + re-ejecución + bootstrap + segunda sesión/regla/trade; y `migration_multi_sesion.sql` sobre el esquema anterior real con 2/2 trades y 5/5 reglas conservadas, regla pausada intacta, configuración huérfana recreada y segunda ejecución sin cambios (ver arriba).
-- La revisión visual Día / Noche de fases anteriores se conserva como histórico en `docs/screenshots/tema-*.png`; la de esta evolución se hizo con el Supabase simulado descrito arriba y no añadió capturas nuevas al repositorio.
+- La revisión visual Día / Noche de fases anteriores se conserva como histórico en `docs/screenshots/tema-*.png`; las capturas `docs/screenshots/fondeo-*.png` documentan el módulo de Cuentas de Fondeo con el fixture local descrito arriba.
 
 > Las capturas de `docs/screenshots` sin prefijo `tema-` pertenecen a fases anteriores de la interfaz y se conservan como histórico; la vista vigente es la descrita en este README. Las capturas `tema-*.png` documentan el selector Día / Noche (revisión local con datos demo).
 

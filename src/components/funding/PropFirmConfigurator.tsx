@@ -1,0 +1,708 @@
+"use client";
+
+import {
+  Building,
+  CalendarDays,
+  Check,
+  Gauge,
+  Percent,
+  ReceiptText,
+  Rocket,
+  ShieldCheck,
+  SlidersHorizontal,
+  Target,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import {
+  PropFirmNumberField,
+  PropFirmOptionGroup,
+  PropFirmSwitch,
+} from "@/components/funding/PropFirmFields";
+import {
+  cn,
+  formatCurrency,
+  formatNumber,
+  formatPercent,
+  formatRR,
+} from "@/lib/format";
+import {
+  PROP_FIRM_RISK_OPTIONS,
+  type PropFirmConfig,
+  type PropFirmConfigField,
+  type PropFirmConfigIssue,
+  type PropFirmPhaseCount,
+  type PropFirmPayoutFrequency,
+  type PropFirmTotalDdType,
+} from "@/lib/propFirmSimulator";
+import type { System, SystemAsset } from "@/types/trading";
+
+export type PropFirmSystemChoice = {
+  system: System;
+  tradeCount: number;
+};
+
+export type PropFirmAssetChoice = {
+  systemAsset: SystemAsset;
+  tradeCount: number;
+  label: string;
+};
+
+export type PropFirmDateRange = { first: string; last: string };
+
+export type PropFirmConfiguratorProps = {
+  config: PropFirmConfig;
+  issues: readonly PropFirmConfigIssue[];
+  systemChoices: readonly PropFirmSystemChoice[];
+  assetChoices: readonly PropFirmAssetChoice[];
+  selectedTradeCount: number;
+  filteredRange: PropFirmDateRange | null;
+  systemRange: PropFirmDateRange | null;
+  /** Aplica un cambio. `customRules` marca el preset como «Personalizada». */
+  onPatch: (patch: Partial<PropFirmConfig>, customRules?: boolean) => void;
+  onSelectSystem: (systemId: string) => void;
+};
+
+const CAPITAL_PRESETS = [10_000, 25_000, 50_000, 100_000, 200_000] as const;
+
+function capitalChipLabel(value: number): string {
+  return value >= 1_000 ? `$${Number((value / 1_000).toFixed(1))}k` : `$${value}`;
+}
+
+function percentPoints(value: number): string | null {
+  if (!Number.isFinite(value)) return null;
+  return formatPercent(value, { decimals: Number.isInteger(value) ? 0 : 2 });
+}
+
+function ConfigSection({
+  step,
+  icon: Icon,
+  title,
+  description,
+  children,
+}: {
+  step: string;
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="border-t border-line p-4 sm:p-5" aria-label={title}>
+      <div className="flex items-start gap-3">
+        <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[9px] border border-mint/15 bg-mint/[0.05] text-mint">
+          <Icon className="size-3.5" strokeWidth={1.85} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="font-mono text-[8.5px] font-medium uppercase tracking-[0.14em] text-dim">
+            {step}
+          </p>
+          <h3 className="mt-0.5 text-[13px] font-semibold tracking-[-0.015em] text-ink">
+            {title}
+          </h3>
+          <p className="mt-0.5 text-[10.5px] leading-snug text-dim">{description}</p>
+        </div>
+      </div>
+      <div className="mt-3.5">{children}</div>
+    </section>
+  );
+}
+
+export function PropFirmConfigurator({
+  config,
+  issues,
+  systemChoices,
+  assetChoices,
+  selectedTradeCount,
+  filteredRange,
+  systemRange,
+  onPatch,
+  onSelectSystem,
+}: PropFirmConfiguratorProps) {
+  const issueByField = new Map<PropFirmConfigField, string>();
+  for (const issue of issues) {
+    if (!issueByField.has(issue.field)) issueByField.set(issue.field, issue.message);
+  }
+  const errorFor = (field: PropFirmConfigField): string | undefined => issueByField.get(field);
+
+  const capitalIsValid = Number.isFinite(config.capital) && config.capital > 0;
+  const riskIsValid = Number.isFinite(config.riskPct) && config.riskPct > 0;
+  const oneR =
+    capitalIsValid && riskIsValid ? (config.capital * config.riskPct) / 100 : null;
+
+  const targetMoney = (targetPct: number): string | undefined =>
+    capitalIsValid && Number.isFinite(targetPct) && targetPct > 0
+      ? `≈ ${formatCurrency((config.capital * targetPct) / 100, "USD")} de beneficio`
+      : undefined;
+
+  const onDemandLabel = percentPoints(config.onDemandTargetPct);
+  const selectedAssetIds = new Set(config.systemAssetIds);
+  const selectedAssetsCount = assetChoices.filter((choice) =>
+    selectedAssetIds.has(choice.systemAsset.id),
+  ).length;
+
+  const phases = config.phases;
+  const phasesOptions = [
+    { value: 1 as PropFirmPhaseCount, label: "1 Fase" },
+    { value: 2 as PropFirmPhaseCount, label: "2 Fases" },
+    { value: 0 as PropFirmPhaseCount, label: "Directo", sublabel: "A fondeada" },
+  ];
+  const ddOptions = [
+    { value: "estatico" as PropFirmTotalDdType, label: "Estático", sublabel: "Capital inicial" },
+    { value: "trailing" as PropFirmTotalDdType, label: "Trailing", sublabel: "Máximo alcanzado" },
+  ];
+  const payoutOptions = [
+    { value: "quincenal" as PropFirmPayoutFrequency, label: "Quincenal", sublabel: "Cada 14 días" },
+    { value: "mensual" as PropFirmPayoutFrequency, label: "Mensual", sublabel: "Cada 30 días" },
+    { value: "a-demanda" as PropFirmPayoutFrequency, label: "A demanda", sublabel: "Al llegar a X%" },
+  ];
+
+  return (
+    <section
+      id="fondeo-configurador"
+      aria-labelledby="fondeo-config-title"
+      className="surface-card scroll-mt-24 overflow-hidden lg:scroll-mt-8"
+    >
+      <div className="hairline-top" aria-hidden="true" />
+      <header className="flex items-start gap-3 p-4 pb-4 sm:p-5">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-mint/15 bg-mint/[0.05] text-mint">
+          <SlidersHorizontal className="size-4" strokeWidth={1.85} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="eyebrow text-mint">Configurador</p>
+          <h2
+            id="fondeo-config-title"
+            className="mt-1 text-[18px] font-semibold tracking-[-0.03em] text-ink sm:text-[20px]"
+          >
+            Reglas de tu challenge
+          </h2>
+          <p className="mt-1 text-[11px] leading-snug text-dim">
+            Todo es editable y se recalcula al instante. Nada se guarda ni modifica tus
+            trades o cuentas.
+          </p>
+        </div>
+      </header>
+
+      <ConfigSection
+        step="01 · Cuenta"
+        icon={Wallet}
+        title="Capital y periodo"
+        description="Cuenta simulada en USD. La fecha de inicio es inclusiva: los trades anteriores no entran."
+      >
+        <PropFirmNumberField
+          id="fondeo-capital"
+          label="Capital de la cuenta"
+          value={config.capital}
+          onChange={(value) => onPatch({ capital: value })}
+          prefix="$"
+          error={errorFor("capital")}
+          hint="Ejemplos: $10.000, $25.000, $50.000, $100.000 o $200.000."
+        />
+        <div
+          role="group"
+          aria-label="Capitales rápidos"
+          className="mt-2 flex flex-wrap gap-1.5"
+        >
+          {CAPITAL_PRESETS.map((value) => {
+            const active = Math.abs(config.capital - value) < 1e-9;
+            return (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onPatch({ capital: value })}
+                className={cn(
+                  "min-h-9 rounded-full border px-3 font-mono text-[10.5px] font-semibold tabular-nums",
+                  "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                  active
+                    ? "border-mint/40 bg-mint/[0.1] text-mint"
+                    : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+                )}
+              >
+                {capitalChipLabel(value)}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-4">
+          <label
+            htmlFor="fondeo-start-date"
+            className="block text-[10px] font-medium uppercase tracking-[0.09em] text-dim"
+          >
+            Desde la fecha operativa
+          </label>
+          <div className="mt-2 flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <CalendarDays
+                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-dim"
+                strokeWidth={1.8}
+                aria-hidden="true"
+              />
+              <input
+                id="fondeo-start-date"
+                type="date"
+                value={config.startDate ?? ""}
+                min={systemRange?.first}
+                max={systemRange?.last}
+                onChange={(event) => onPatch({ startDate: event.target.value || null })}
+                aria-invalid={errorFor("startDate") ? true : undefined}
+                aria-describedby={errorFor("startDate") ? "fondeo-start-date-error" : undefined}
+                className="field h-11 min-h-11 w-full pl-9 pr-2 font-mono text-[12px] font-semibold tabular-nums"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => onPatch({ startDate: systemRange?.first ?? null })}
+              disabled={!systemRange}
+              title={
+                systemRange
+                  ? "Volver al primer trade del sistema seleccionado"
+                  : "Sin trades del sistema seleccionado"
+              }
+              className="btn-ghost min-h-11 shrink-0 whitespace-nowrap rounded-[12px] px-3 text-[10.5px] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Todo el historial
+            </button>
+          </div>
+          {errorFor("startDate") ? (
+            <p
+              id="fondeo-start-date-error"
+              role="alert"
+              className="mt-1 text-[10px] leading-snug text-coral"
+            >
+              {errorFor("startDate")}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="surface-inset mt-3 px-3.5 py-3">
+          {filteredRange ? (
+            <>
+              <p className="text-[11.5px] leading-snug text-mist">
+                <span className="font-mono text-[15px] font-semibold tabular-nums text-mint">
+                  {formatNumber(selectedTradeCount, 0)}
+                </span>{" "}
+                {selectedTradeCount === 1 ? "operación real" : "operaciones reales"} entrarán a
+                la simulación.
+              </p>
+              <p className="mt-1 font-mono text-[9.5px] text-dim">
+                {filteredRange.first === filteredRange.last
+                  ? filteredRange.first
+                  : `${filteredRange.first} → ${filteredRange.last}`}
+              </p>
+            </>
+          ) : (
+            <p className="text-[11.5px] leading-snug text-gold">
+              No hay operaciones reales con esta combinación de sistema, activos y fecha.
+              Amplía la selección o adelanta la fecha de inicio.
+            </p>
+          )}
+        </div>
+      </ConfigSection>
+
+      <ConfigSection
+        step="02 · Universo"
+        icon={Building}
+        title="Sistema, activos y sesiones"
+        description="Marca qué sesiones Activo + Sistema operarías en esta cuenta. Solo trades reales: los demo nunca entran."
+      >
+        <div role="group" aria-label="Sistema R:R" className="grid grid-cols-2 gap-2">
+          {systemChoices.map(({ system, tradeCount }) => {
+            const active = config.systemId === system.id;
+            return (
+              <button
+                key={system.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelectSystem(system.id)}
+                className={cn(
+                  "flex min-h-[56px] flex-col items-start justify-center rounded-[15px] border px-3 py-2 text-left",
+                  "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                  active
+                    ? "border-mint/40 bg-mint/[0.08]"
+                    : "border-line bg-inset hover:border-line-strong hover:bg-veil",
+                )}
+              >
+                <span className="flex w-full items-center justify-between gap-2">
+                  <span
+                    className={cn(
+                      "font-mono text-[13px] font-semibold tracking-[-0.01em]",
+                      active ? "text-ink" : "text-mist",
+                    )}
+                  >
+                    {formatRR(Number(system.rr_objetivo))}
+                  </span>
+                  {active ? (
+                    <Check className="size-3.5 text-mint" strokeWidth={2.4} aria-hidden="true" />
+                  ) : null}
+                </span>
+                <span className="mt-0.5 text-[9.5px] leading-snug text-dim">
+                  {formatNumber(tradeCount, 0)} trades reales
+                  {system.activo ? "" : " · pausado"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[10px] font-medium uppercase tracking-[0.09em] text-dim">
+            Activos y sesiones
+          </p>
+          <div className="flex items-center gap-1.5">
+            <span className="mr-1 font-mono text-[9px] text-faint" aria-hidden="true">
+              {selectedAssetsCount}/{assetChoices.length}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onPatch({ systemAssetIds: assetChoices.map((choice) => choice.systemAsset.id) })
+              }
+              disabled={assetChoices.length === 0 || selectedAssetsCount === assetChoices.length}
+              className="inline-flex min-h-9 items-center rounded-full border border-line px-2.5 font-mono text-[9px] font-medium uppercase tracking-[0.06em] text-mist transition-colors hover:border-mint/35 hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Todos
+            </button>
+            <button
+              type="button"
+              onClick={() => onPatch({ systemAssetIds: [] })}
+              disabled={assetChoices.length === 0 || selectedAssetsCount === 0}
+              className="inline-flex min-h-9 items-center rounded-full border border-line px-2.5 font-mono text-[9px] font-medium uppercase tracking-[0.06em] text-mist transition-colors hover:border-mint/35 hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Ninguno
+            </button>
+          </div>
+        </div>
+
+        {assetChoices.length > 0 ? (
+          <div className="mt-2 grid gap-1.5">
+            {assetChoices.map(({ systemAsset, tradeCount, label }) => {
+              const checked = selectedAssetIds.has(systemAsset.id);
+              return (
+                <button
+                  key={systemAsset.id}
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  title={label}
+                  onClick={() =>
+                    onPatch({
+                      systemAssetIds: checked
+                        ? config.systemAssetIds.filter((id) => id !== systemAsset.id)
+                        : [...config.systemAssetIds, systemAsset.id],
+                    })
+                  }
+                  className={cn(
+                    "flex min-h-11 w-full items-center gap-2.5 rounded-[13px] border px-3 py-2 text-left",
+                    "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                    checked
+                      ? "border-mint/30 bg-mint/[0.055]"
+                      : "border-line bg-inset hover:border-line-strong hover:bg-veil",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex size-[18px] shrink-0 items-center justify-center rounded-[6px] border transition-colors duration-150",
+                      checked
+                        ? "border-mint bg-mint text-on-mint"
+                        : "border-line-strong bg-veil-soft text-transparent",
+                    )}
+                    aria-hidden="true"
+                  >
+                    <Check className="size-3" strokeWidth={2.7} />
+                  </span>
+                  <span
+                    className={cn(
+                      "min-w-0 flex-1 truncate text-[12px] font-semibold tracking-[-0.005em]",
+                      checked ? "text-ink" : "text-mist",
+                    )}
+                  >
+                    {label}
+                  </span>
+                  <span className="shrink-0 font-mono text-[9px] tabular-nums text-dim">
+                    {formatNumber(tradeCount, 0)} trades
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="surface-inset mt-2 px-3.5 py-3 text-[11px] leading-snug text-dim">
+            Este sistema todavía no tiene activos configurados.
+          </p>
+        )}
+
+        {errorFor("systemId") ? (
+          <p role="alert" className="mt-2 text-[10px] text-coral">
+            {errorFor("systemId")}
+          </p>
+        ) : null}
+        {errorFor("systemAssetIds") ? (
+          <p role="alert" className="mt-2 text-[10px] text-coral">
+            {errorFor("systemAssetIds")}
+          </p>
+        ) : null}
+      </ConfigSection>
+
+      <ConfigSection
+        step="03 · Riesgo"
+        icon={Gauge}
+        title="Riesgo por trade e interés compuesto"
+        description="Cada operación arriesga el porcentaje elegido; su resultado en $ es R × riesgo en dólares."
+      >
+        <PropFirmNumberField
+          id="fondeo-risk"
+          label="Riesgo por trade"
+          value={config.riskPct}
+          onChange={(value) => onPatch({ riskPct: value })}
+          suffix="%"
+          error={errorFor("riskPct")}
+          hint={
+            oneR !== null
+              ? `1 R ≈ ${formatCurrency(oneR, "USD")} al abrir la cuenta${
+                  config.compounding ? " (con compuesto se recalcula en cada trade)" : " (riesgo fijo)"
+                }.`
+              : undefined
+          }
+        />
+        <div
+          role="group"
+          aria-label="Riesgos rápidos por trade"
+          className="mt-2 flex flex-wrap gap-1.5"
+        >
+          {PROP_FIRM_RISK_OPTIONS.map((risk) => {
+            const active = Math.abs(config.riskPct - risk) < 1e-9;
+            return (
+              <button
+                key={risk}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onPatch({ riskPct: risk })}
+                className={cn(
+                  "min-h-9 rounded-full border px-3 font-mono text-[10.5px] font-semibold tabular-nums",
+                  "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                  active
+                    ? "border-mint/40 bg-mint/[0.1] text-mint"
+                    : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+                )}
+              >
+                {formatNumber(risk, Number.isInteger(risk) ? 0 : 1)}%
+              </button>
+            );
+          })}
+        </div>
+        <div className="mt-3">
+          <PropFirmSwitch
+            checked={config.compounding}
+            onChange={(checked) => onPatch({ compounding: checked })}
+            label="Interés compuesto"
+            description={
+              config.compounding
+                ? "El riesgo en $ se recalcula sobre el equity previo a cada trade."
+                : "Riesgo fijo en $: % sobre el capital inicial de la etapa."
+            }
+          />
+        </div>
+      </ConfigSection>
+
+      <ConfigSection
+        step="04 · Evaluación"
+        icon={Target}
+        title="Fases, objetivos y días mínimos"
+        description="La fase se aprueba al cierre de un día operativo cuando el equity alcanza el objetivo y ya cumpliste los días mínimos."
+      >
+        <PropFirmOptionGroup
+          label="Fases de evaluación"
+          value={config.phases}
+          options={phasesOptions}
+          onChange={(value) => onPatch({ phases: value }, true)}
+        />
+
+        {phases === 0 ? (
+          <div className="surface-inset mt-3 flex items-start gap-2.5 px-3.5 py-3">
+            <Rocket className="mt-0.5 size-4 shrink-0 text-mint" strokeWidth={1.8} aria-hidden="true" />
+            <p className="text-[11px] leading-relaxed text-mist">
+              Modo directo: el primer día operativo ya es cuenta fondeada. No hay objetivos
+              de evaluación ni días mínimos; solo aplican el riesgo y los drawdowns.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3">
+              <PropFirmNumberField
+                id="fondeo-target-1"
+                label="Objetivo Fase 1"
+                value={config.phase1TargetPct}
+                onChange={(value) => onPatch({ phase1TargetPct: value }, true)}
+                suffix="%"
+                error={errorFor("phase1TargetPct")}
+                hint={targetMoney(config.phase1TargetPct)}
+              />
+              {phases === 2 ? (
+                <PropFirmNumberField
+                  id="fondeo-target-2"
+                  label="Objetivo Fase 2"
+                  value={config.phase2TargetPct}
+                  onChange={(value) => onPatch({ phase2TargetPct: value }, true)}
+                  suffix="%"
+                  error={errorFor("phase2TargetPct")}
+                  hint={targetMoney(config.phase2TargetPct)}
+                />
+              ) : null}
+              <PropFirmNumberField
+                id="fondeo-min-days-1"
+                label="Días mínimos Fase 1"
+                value={config.phase1MinDays}
+                onChange={(value) => onPatch({ phase1MinDays: value }, true)}
+                suffix="días"
+                error={errorFor("phase1MinDays")}
+                hint="0 = sin mínimo. Solo cuentan días con trades."
+              />
+              {phases === 2 ? (
+                <PropFirmNumberField
+                  id="fondeo-min-days-2"
+                  label="Días mínimos Fase 2"
+                  value={config.phase2MinDays}
+                  onChange={(value) => onPatch({ phase2MinDays: value }, true)}
+                  suffix="días"
+                  error={errorFor("phase2MinDays")}
+                  hint="0 = sin mínimo. Solo cuentan días con trades."
+                />
+              ) : null}
+            </div>
+            <p className="mt-2.5 text-[10px] leading-relaxed text-faint">
+              Día operativo = fecha con al menos una operación dentro de la selección. Si tocas
+              el objetivo antes de cumplir el mínimo, la fase sigue abierta y el mercado
+              puede devolverte por debajo.
+            </p>
+          </>
+        )}
+      </ConfigSection>
+
+      <ConfigSection
+        step="05 · Drawdown"
+        icon={ShieldCheck}
+        title="Límites que queman la cuenta"
+        description="El límite se vigila después de cada operación: si una la toca, la cuenta se quema en el acto."
+      >
+        <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+          <PropFirmNumberField
+            id="fondeo-daily-dd"
+            label="Pérdida máxima diaria"
+            value={config.maxDailyLossPct}
+            onChange={(value) => onPatch({ maxDailyLossPct: value }, true)}
+            suffix="%"
+            error={errorFor("maxDailyLossPct")}
+            hint="Sobre el equity al inicio del día operativo."
+          />
+          <PropFirmNumberField
+            id="fondeo-total-dd"
+            label="Pérdida máxima total"
+            value={config.maxTotalLossPct}
+            onChange={(value) => onPatch({ maxTotalLossPct: value }, true)}
+            suffix="%"
+            error={errorFor("maxTotalLossPct")}
+            hint={
+              config.totalDdType === "trailing"
+                ? "Sobre el máximo alcanzado en la etapa."
+                : "Sobre el capital inicial de la etapa."
+            }
+          />
+        </div>
+        <PropFirmOptionGroup
+          className="mt-3"
+          label="Tipo de drawdown total"
+          value={config.totalDdType}
+          options={ddOptions}
+          onChange={(value) => onPatch({ totalDdType: value }, true)}
+        />
+        <p className="mt-2.5 text-[10px] leading-relaxed text-faint">
+          {config.totalDdType === "trailing"
+            ? "El trailing persigue el máximo de equity de la etapa y vuelve al capital inicial al cambiar de fase o cobrar un retiro."
+            : "El estático mantiene el suelo fijo en el capital inicial de la etapa, aunque el balance suba."}{" "}
+          La pérdida diaria siempre se mide contra el equity de apertura del día.
+        </p>
+      </ConfigSection>
+
+      <ConfigSection
+        step="06 · Pagos"
+        icon={ReceiptText}
+        title="Fondeo, profit split y reembolso"
+        description="Lo que cobras ya fondeado: split sobre la ganancia positiva del ciclo y devolución del fee en el primer retiro."
+      >
+        <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+          <PropFirmNumberField
+            id="fondeo-profit-split"
+            label="Profit split para ti"
+            value={config.profitSplitPct}
+            onChange={(value) => onPatch({ profitSplitPct: value }, true)}
+            suffix="%"
+            error={errorFor("profitSplitPct")}
+            hint="Sobre la ganancia bruta positiva del ciclo."
+          />
+          <PropFirmNumberField
+            id="fondeo-fee-refund"
+            label="Reembolso de matrícula"
+            value={config.feeRefund}
+            onChange={(value) => onPatch({ feeRefund: value })}
+            prefix="$"
+            error={errorFor("feeRefund")}
+            hint="Opcional. Se suma una sola vez al primer retiro."
+          />
+        </div>
+
+        <PropFirmOptionGroup
+          className="mt-3"
+          label="Frecuencia de pagos"
+          value={config.payoutFrequency}
+          options={payoutOptions}
+          onChange={(value) => onPatch({ payoutFrequency: value }, true)}
+        />
+
+        {config.payoutFrequency === "a-demanda" ? (
+          <div className="mt-3">
+            <PropFirmNumberField
+              id="fondeo-on-demand-target"
+              label="Objetivo para retirar a demanda"
+              value={config.onDemandTargetPct}
+              onChange={(value) => onPatch({ onDemandTargetPct: value }, true)}
+              suffix="%"
+              error={errorFor("onDemandTargetPct")}
+              hint={
+                onDemandLabel
+                  ? `Se dispara al cierre del primer día con +${onDemandLabel} de ganancia sobre el capital inicial.`
+                  : "Se evalúa al cierre de cada día operativo."
+              }
+            />
+          </div>
+        ) : (
+          <p className="mt-2.5 text-[10px] leading-relaxed text-faint">
+            Los cortes van por calendario desde que arranca la cuenta fondeada. Si vencen en
+            un día sin operaciones, se liquidan con el cierre del siguiente día operativo.
+          </p>
+        )}
+        <p className="mt-2 text-[10px] leading-relaxed text-faint">
+          Solo se cobra si el ciclo cierra por encima del capital inicial. Tras cada retiro el
+          balance (y el trailing) vuelven al capital inicial; una pérdida sin retiro se arrastra.
+        </p>
+      </ConfigSection>
+
+      <footer className="border-t border-line bg-veil-soft px-4 py-3.5 sm:px-5">
+        <div className="flex items-start gap-2.5">
+          <Percent className="mt-0.5 size-3.5 shrink-0 text-dim" strokeWidth={1.8} aria-hidden="true" />
+          <p className="text-[10px] leading-relaxed text-dim">
+            Presets orientativos: FTMO, FundingPips, The5ers, Alpha Capital y otras cambian
+            reglas por promoción. Edita cada valor con las condiciones reales de tu cuenta.
+          </p>
+        </div>
+        <div className="mt-3 xl:hidden">
+          <a href="#fondeo-resultado" className="btn-primary min-h-11 w-full text-[12px]">
+            Ver resultado de la simulación
+          </a>
+        </div>
+      </footer>
+    </section>
+  );
+}

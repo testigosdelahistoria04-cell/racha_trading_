@@ -5,6 +5,7 @@ import {
   CalendarDays,
   ChartNoAxesCombined,
   FileChartColumnIncreasing,
+  Landmark,
   LayoutDashboard,
   Settings,
   ShieldCheck,
@@ -34,15 +35,17 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/calendario", label: "Calendario", icon: CalendarDays },
   { href: "/cuentas", label: "Cuentas", icon: WalletCards },
   { href: "/analitica", label: "Análisis", icon: ChartNoAxesCombined },
+  { href: "/fondeo", label: "Fondeo", icon: Landmark },
   { href: "/informes", label: "Informes", icon: FileChartColumnIncreasing },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
 ];
 
 // En móvil la barra inferior conserva sus 5 accesos históricos para que los
-// rótulos respiren. Informes y Ajustes viven en la cabecera: Ajustes con su
-// botón directo y todas las secciones dentro del menú desplegable.
+// rótulos respiren. Fondeo, Informes y Ajustes viven en la cabecera: Ajustes
+// con su botón directo y todas las secciones dentro del menú desplegable.
 const MOBILE_NAV_ITEMS: NavItem[] = NAV_ITEMS.filter(
-  (item) => item.href !== "/ajustes" && item.href !== "/informes",
+  (item) =>
+    item.href !== "/ajustes" && item.href !== "/informes" && item.href !== "/fondeo",
 );
 
 function isActivePath(pathname: string, href: string): boolean {
@@ -107,12 +110,15 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
 
       {/* Sidebar de escritorio */}
       <aside className="fixed inset-y-0 left-0 z-40 hidden w-[254px] flex-col border-r border-line bg-chrome/90 backdrop-blur-2xl lg:flex">
-        <div className="flex items-center justify-between gap-2 px-6 pb-8 pt-8">
+        <div className="flex shrink-0 items-center justify-between gap-2 px-6 pb-8 pt-8">
           <BrandLockup href="/" size="md" />
           <ThemeToggle />
         </div>
 
-        <nav aria-label="Navegación principal" className="flex-1 px-4">
+        <nav
+          aria-label="Navegación principal"
+          className="min-h-0 flex-1 overflow-y-auto px-4 pb-2"
+        >
           <p className="px-3.5 font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-faint">
             Espacio de trabajo
           </p>
@@ -166,7 +172,7 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
           </div>
         </nav>
 
-        <div className="mt-auto px-4 pb-4">
+        <div className="mt-auto shrink-0 px-4 pb-4">
           <div className="mb-3 rounded-2xl border border-line bg-veil-soft px-4 py-3.5">
             <div className="flex items-center gap-2">
               <ShieldCheck className="size-3.5 text-mint" aria-hidden="true" />
