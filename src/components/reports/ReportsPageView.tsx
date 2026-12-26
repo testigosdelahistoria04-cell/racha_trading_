@@ -14,10 +14,16 @@ import Link from "next/link";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
+import { PropFirmBadge } from "@/components/prop-firm/PropFirmBadge";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { ReportInfographicCanvas } from "@/components/reports/ReportInfographicCanvas";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { cn, formatPercent } from "@/lib/format";
+import {
+  propFirmBadgeLabel,
+  propFirmPayoutFrequencyLabel,
+  resolvePropFirmAccountSettings,
+} from "@/lib/propFirmAccount";
 import {
   buildPerformanceReport,
   formatReportMoney,
@@ -70,6 +76,9 @@ export function ReportsPageView() {
 
   const today = getBogotaDateTime().date;
   const reportingPortfolio = simulationPortfolio ?? activePortfolio;
+  const propFirmSettings = reportingPortfolio
+    ? resolvePropFirmAccountSettings(reportingPortfolio)
+    : null;
   const report = useMemo(() => {
     if (!reportingPortfolio) return null;
     return buildPerformanceReport({
@@ -379,6 +388,9 @@ export function ReportsPageView() {
                   <p className="break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
                     {reportingPortfolio.nombre}
                   </p>
+                  {propFirmSettings?.activa ? (
+                    <PropFirmBadge label={propFirmBadgeLabel(propFirmSettings)} />
+                  ) : null}
                   {report.axiSelect ? (
                     <AxiSelectBadge label={report.axiSelect.badgeLabel} />
                   ) : null}
@@ -410,6 +422,32 @@ export function ReportsPageView() {
                       {report.axiSelect.esNegativo
                         ? "Período negativo: las pérdidas solo afectan tu cuenta base y lo retirable es $0,00."
                         : `Incluye el multiplicador ${report.axiSelect.multiplicador}x y el Profit Share.`}
+                    </p>
+                  </div>
+                ) : null}
+                {report.propFirm ? (
+                  <div className="mt-3 rounded-xl border border-gold/20 bg-gold/[0.045] px-3 py-2.5">
+                    <p className="font-mono text-[8.5px] font-semibold uppercase tracking-[0.13em] text-dim">
+                      Ganancia Neta Retirable · Fondeada
+                    </p>
+                    <p className="mt-1 font-mono text-[17px] font-medium leading-none tracking-[-0.04em] tabular-nums text-mint">
+                      {formatReportMoney(
+                        report.propFirm.netWithdrawableUsd,
+                        report.currency,
+                      )}
+                    </p>
+                    <p className="mt-1.5 text-[10px] leading-snug text-dim">
+                      {report.propFirm.pnlUsd > 0
+                        ? `PnL positivo del período × ${formatPercent(
+                            report.propFirm.profitSplit * 100,
+                            {
+                              decimals:
+                                (report.propFirm.profitSplit * 100) % 1 === 0 ? 0 : 2,
+                            },
+                          )} Profit Split. Pago ${propFirmPayoutFrequencyLabel(
+                            report.propFirm.payoutFrequency,
+                          ).toLowerCase()}.`
+                        : `El período no tiene ganancia positiva: la ganancia neta retirable es ${formatReportMoney(0, report.currency)}.`}
                     </p>
                   </div>
                 ) : null}

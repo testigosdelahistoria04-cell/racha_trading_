@@ -4,6 +4,7 @@ import {
   ArrowDownRight,
   Check,
   Info,
+  Landmark,
   Layers,
   LoaderCircle,
   Pencil,
@@ -19,6 +20,12 @@ import {
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
+import { PropFirmBadge } from "@/components/prop-firm/PropFirmBadge";
+import {
+  PropFirmAccountFieldsSection,
+  type PropFirmAccountFormErrors,
+  type PropFirmAccountFormValues,
+} from "@/components/portfolios/PropFirmAccountFieldsSection";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useModalDialog } from "@/components/ui/useModalDialog";
@@ -31,6 +38,19 @@ import {
   resolveAxiSelectSettings,
 } from "@/lib/axiSelect";
 import { DEMO_PORTFOLIO_NAME, DEMO_TRADE_COUNT, isDemoPortfolio } from "@/lib/demo/demoPortfolio";
+import {
+  PROP_FIRM_ACCOUNT_DEFAULTS,
+  findPropFirmAccountPreset,
+  normalizePropFirmAccountFields,
+  propFirmBadgeLabel,
+  propFirmStageOptions,
+  reconcilePropFirmStage,
+  resolvePropFirmAccountSettings,
+  type PropFirmAccountFields,
+  type PropFirmAccountPhaseCount,
+  type PropFirmAccountPresetId,
+  type PropFirmAccountStage,
+} from "@/lib/propFirmAccount";
 import {
   cn,
   formatCurrency,
@@ -57,7 +77,9 @@ import type {
   SystemAsset,
 } from "@/types/trading";
 
-type PortfolioFormState = {
+type AccountKind = "estandar" | "axi" | "prop";
+
+type PortfolioFormState = PropFirmAccountFormValues & {
   nombre: string;
   capital_base: string;
   riesgo_pct: string;
@@ -68,7 +90,7 @@ type PortfolioFormState = {
   tipo_dd_total: "estatico" | "trailing";
   /** Cadena vacía = sin corte (todo el historial). */
   fecha_inicio: string;
-  es_axi_select: boolean;
+  tipo_cuenta: AccountKind;
   axi_fase: string;
   axi_multiplicador: string;
   /** Porcentaje editable: 50 = 50 %. Se guarda como fracción 0.5. */
@@ -76,7 +98,7 @@ type PortfolioFormState = {
   selectedPairKeys: string[];
 };
 
-type FormErrors = Partial<
+type BaseFormErrors = Partial<
   Record<
     | "nombre"
     | "capital_base"
@@ -92,6 +114,8 @@ type FormErrors = Partial<
   >
 >;
 
+type FormErrors = BaseFormErrors & PropFirmAccountFormErrors;
+
 type ModalState =
   | { mode: "create" }
   | { mode: "edit"; portfolio: Portfolio }
@@ -105,6 +129,22 @@ function parseDecimal(value: string): number {
 function percentInputFromFraction(fraction: number): string {
   const pct = fraction * 100;
   return String(Number(pct.toFixed(3)));
+}
+
+function propFormFromFields(fields: PropFirmAccountFields): PropFirmAccountFormValues {
+  return {
+    prop_fases: String(fields.prop_fases),
+    prop_fase_actual: String(fields.prop_fase_actual),
+    prop_objetivo_f1_pct: String(fields.prop_objetivo_f1_pct),
+    prop_objetivo_f2_pct: String(fields.prop_objetivo_f2_pct),
+    prop_dias_minimos: String(fields.prop_dias_minimos),
+    prop_dd_diario_pct: String(fields.prop_dd_diario_pct),
+    prop_dd_total_pct: String(fields.prop_dd_total_pct),
+    prop_dd_tipo: fields.prop_dd_tipo,
+    prop_profit_split_pct: percentInputFromFraction(fields.prop_profit_split),
+    prop_frecuencia_pago: fields.prop_frecuencia_pago,
+    prop_fee_monto: String(fields.prop_fee_monto),
+  };
 }
 
 function emptyForm(
@@ -124,10 +164,11 @@ function emptyForm(
     max_total_dd_pct: "",
     tipo_dd_total: "estatico",
     fecha_inicio: "",
-    es_axi_select: false,
+    tipo_cuenta: "estandar",
     axi_fase: AXI_SELECT_CUSTOM_PHASE,
     axi_multiplicador: "1",
     axi_profit_share_pct: "100",
+    ...propFormFromFields(PROP_FIRM_ACCOUNT_DEFAULTS),
     selectedPairKeys: systemAssets
       .filter((configured) => activeSystems.has(configured.system_id))
       .map(systemAssetKey),
@@ -154,10 +195,15 @@ function formFromPortfolio(
       portfolio.max_total_dd_pct === null ? "" : String(portfolio.max_total_dd_pct),
     tipo_dd_total: portfolio.tipo_dd_total === "trailing" ? "trailing" : "estatico",
     fecha_inicio: portfolio.fecha_inicio ?? "",
-    es_axi_select: Boolean(portfolio.es_axi_select),
+    tipo_cuenta: portfolio.es_prop_firm
+      ? "prop"
+      : portfolio.es_axi_select
+        ? "axi"
+        : "estandar",
     axi_fase: findAxiSelectPhasePreset(portfolio.axi_fase)?.id ?? AXI_SELECT_CUSTOM_PHASE,
     axi_multiplicador: String(portfolio.axi_multiplicador ?? 1),
     axi_profit_share_pct: percentInputFromFraction(portfolio.axi_profit_share ?? 1),
+    ...propFormFromFields(normalizePropFirmAccountFields(portfolio)),
     selectedPairKeys: rules
       .filter((rule) => rule.portfolio_id === portfolio.id)
       .map(rulePairKey)
@@ -173,6 +219,30 @@ function FieldError({ id, children }: { id: string; children: ReactNode }) {
     </p>
   );
 }
+
+const ACCOUNT_TYPE_OPTIONS = [
+  {
+    value: "estandar",
+    title: "Estándar / Personal",
+    description: "Capital, riesgo y DD libres.",
+    icon: WalletCards,
+    tone: "border-mint/20 bg-mint/[0.06] text-mint",
+  },
+  {
+    value: "axi",
+    title: "Axi Select",
+    description: "Proyección a cuenta de asignación.",
+    icon: Sparkles,
+    tone: "border-sky/20 bg-sky/[0.06] text-sky",
+  },
+  {
+    value: "prop",
+    title: "Cuenta de Fondeo",
+    description: "Prop Firm CFD: fases, DD, split y fee.",
+    icon: Landmark,
+    tone: "border-gold/25 bg-gold/[0.07] text-gold",
+  },
+] as const;
 
 /**
  * Gestión completa de cuentas: alta, edición, borrado y demo. Cada cuenta
@@ -272,9 +342,81 @@ export function PortfoliosManager() {
     });
   }
 
-  function toggleAxiSelect() {
-    setForm((current) => ({ ...current, es_axi_select: !current.es_axi_select }));
-    clearErrorFields(["axi_multiplicador", "axi_profit_share_pct"]);
+  function selectAccountType(kind: AccountKind) {
+    setForm((current) => {
+      if (kind !== "prop" || current.tipo_cuenta === "prop") {
+        return { ...current, tipo_cuenta: kind };
+      }
+      // Al pasar una cuenta existente a Prop Firm, sus límites genéricos (si
+      // los tenía) sirven como punto de partida editable del bloque.
+      const hasDaily = Boolean(current.max_daily_dd_pct.trim());
+      const hasTotal = Boolean(current.max_total_dd_pct.trim());
+      return {
+        ...current,
+        tipo_cuenta: kind,
+        prop_dd_diario_pct: hasDaily
+          ? current.max_daily_dd_pct
+          : current.prop_dd_diario_pct,
+        prop_dd_total_pct: hasTotal
+          ? current.max_total_dd_pct
+          : current.prop_dd_total_pct,
+        prop_dd_tipo:
+          hasDaily || hasTotal
+            ? current.tipo_dd_total === "trailing"
+              ? "trailing"
+              : "static"
+            : current.prop_dd_tipo,
+      };
+    });
+    setErrors({});
+  }
+
+  function updatePropFirmField(
+    field: keyof PropFirmAccountFormValues,
+    value: string,
+  ) {
+    setForm((current) => {
+      const next: PortfolioFormState = { ...current, [field]: value };
+      if (field === "prop_fases") {
+        const fases = (value === "0" ? 0 : value === "1" ? 1 : 2) as PropFirmAccountPhaseCount;
+        next.prop_fase_actual = String(
+          reconcilePropFirmStage(
+            fases,
+            Number(current.prop_fase_actual) as PropFirmAccountStage,
+          ),
+        );
+      }
+      if (field === "prop_dd_diario_pct") next.max_daily_dd_pct = value;
+      if (field === "prop_dd_total_pct") next.max_total_dd_pct = value;
+      if (field === "prop_dd_tipo") {
+        next.tipo_dd_total = value === "trailing" ? "trailing" : "estatico";
+      }
+      return next;
+    });
+    if (field === "prop_fases") {
+      clearErrorFields([field, "prop_fase_actual"]);
+    } else {
+      clearErrorFields([field]);
+    }
+  }
+
+  function applyPropFirmAccountPreset(presetId: PropFirmAccountPresetId) {
+    const preset = findPropFirmAccountPreset(presetId);
+    if (!preset) return;
+    setForm((current) => {
+      const merged: PropFirmAccountFields = {
+        ...normalizePropFirmAccountFields(current),
+        ...preset.values,
+      };
+      return {
+        ...current,
+        ...propFormFromFields(merged),
+        max_daily_dd_pct: String(preset.values.prop_dd_diario_pct),
+        max_total_dd_pct: String(preset.values.prop_dd_total_pct),
+        tipo_dd_total: preset.values.prop_dd_tipo === "trailing" ? "trailing" : "estatico",
+      };
+    });
+    setErrors({});
   }
 
   function selectAxiPhase(phaseId: string) {
@@ -375,7 +517,10 @@ export function PortfoliosManager() {
     let axiMultiplier = 1;
     let axiProfitShare = 1;
 
-    if (form.es_axi_select) {
+    const isAxi = form.tipo_cuenta === "axi";
+    const isProp = form.tipo_cuenta === "prop";
+
+    if (isAxi) {
       const rawMultiplier = form.axi_multiplicador.trim();
       const parsedMultiplier = parseDecimal(rawMultiplier);
       const roundedMultiplier = Math.round(parsedMultiplier * 100) / 100;
@@ -412,6 +557,140 @@ export function PortfoliosManager() {
       axiFase = form.axi_fase.trim() || AXI_SELECT_CUSTOM_PHASE;
     }
 
+    let propFields: PropFirmAccountFields = {
+      ...normalizePropFirmAccountFields(form),
+      es_prop_firm: isProp,
+    };
+
+    if (isProp) {
+      const fases: PropFirmAccountPhaseCount =
+        form.prop_fases === "0" ? 0 : form.prop_fases === "1" ? 1 : 2;
+      const stage = Number(form.prop_fase_actual) as PropFirmAccountStage;
+      const stageAllowed = propFirmStageOptions(fases).includes(stage);
+      if (!stageAllowed) {
+        nextErrors.prop_fase_actual =
+          fases === 0
+            ? "Con 0 fases la etapa debe ser Fondeada."
+            : "Elige una etapa válida para el número de fases.";
+      }
+
+      const parseBounded = (
+        field: keyof PropFirmAccountFormValues,
+        raw: string,
+        message: string,
+        min: number,
+        max: number,
+      ): number | null => {
+        const parsed = parseDecimal(raw);
+        if (!raw.trim() || !Number.isFinite(parsed) || parsed < min || parsed > max) {
+          nextErrors[field] = message;
+          return null;
+        }
+        return Math.round(parsed * 100) / 100;
+      };
+
+      const f1 =
+        fases >= 1
+          ? parseBounded(
+              "prop_objetivo_f1_pct",
+              form.prop_objetivo_f1_pct,
+              "Objetivo Fase 1: número mayor que 0 y hasta 9.999,99 %.",
+              0.01,
+              9999.99,
+            )
+          : propFields.prop_objetivo_f1_pct;
+      const f2 =
+        fases === 2
+          ? parseBounded(
+              "prop_objetivo_f2_pct",
+              form.prop_objetivo_f2_pct,
+              "Objetivo Fase 2: número mayor que 0 y hasta 9.999,99 %.",
+              0.01,
+              9999.99,
+            )
+          : propFields.prop_objetivo_f2_pct;
+
+      const daysParsed = parseDecimal(form.prop_dias_minimos);
+      let minDays = propFields.prop_dias_minimos;
+      if (fases >= 1) {
+        if (
+          !form.prop_dias_minimos.trim() ||
+          !Number.isFinite(daysParsed) ||
+          !Number.isInteger(daysParsed) ||
+          daysParsed < 0 ||
+          daysParsed > 365
+        ) {
+          nextErrors.prop_dias_minimos = "Días mínimos: entero entre 0 y 365.";
+        } else {
+          minDays = daysParsed;
+        }
+      }
+
+      const dailyDd = parseBounded(
+        "prop_dd_diario_pct",
+        form.prop_dd_diario_pct,
+        "Daily DD: número mayor que 0 y hasta 100 %.",
+        0.01,
+        100,
+      );
+      const totalDd = parseBounded(
+        "prop_dd_total_pct",
+        form.prop_dd_total_pct,
+        "Max DD: número mayor que 0 y hasta 100 %.",
+        0.01,
+        100,
+      );
+      const splitPct = parseBounded(
+        "prop_profit_split_pct",
+        form.prop_profit_split_pct,
+        "Profit Split: porcentaje entre 0 y 100.",
+        0,
+        100,
+      );
+      const fee = form.prop_fee_monto.trim()
+        ? parseBounded(
+            "prop_fee_monto",
+            form.prop_fee_monto,
+            "Fee pagado: importe entre 0 y 9.999.999.999,99.",
+            0,
+            9_999_999_999.99,
+          )
+        : 0;
+
+      if (form.prop_dd_tipo !== "static" && form.prop_dd_tipo !== "trailing") {
+        nextErrors.prop_dd_tipo = "Elige drawdown total estático o trailing.";
+      }
+      if (
+        form.prop_frecuencia_pago !== "biweekly" &&
+        form.prop_frecuencia_pago !== "monthly" &&
+        form.prop_frecuencia_pago !== "ondemand"
+      ) {
+        nextErrors.prop_frecuencia_pago = "Elige una frecuencia de pago válida.";
+      }
+
+      propFields = {
+        es_prop_firm: true,
+        prop_fases: fases,
+        prop_fase_actual: stageAllowed ? stage : fases === 0 ? 3 : 1,
+        prop_objetivo_f1_pct: f1 ?? propFields.prop_objetivo_f1_pct,
+        prop_objetivo_f2_pct: f2 ?? propFields.prop_objetivo_f2_pct,
+        prop_dias_minimos: minDays,
+        prop_dd_diario_pct: dailyDd ?? propFields.prop_dd_diario_pct,
+        prop_dd_total_pct: totalDd ?? propFields.prop_dd_total_pct,
+        prop_dd_tipo: form.prop_dd_tipo === "trailing" ? "trailing" : "static",
+        prop_profit_split:
+          splitPct === null
+            ? propFields.prop_profit_split
+            : Math.min(1, Math.max(0, Math.round(splitPct * 100) / 10_000)),
+        prop_frecuencia_pago:
+          form.prop_frecuencia_pago === "monthly" ||
+          form.prop_frecuencia_pago === "ondemand"
+            ? form.prop_frecuencia_pago
+            : "biweekly",
+        prop_fee_monto: fee ?? propFields.prop_fee_monto,
+      };
+    }
+
     const parseOptionalLimit = (
       raw: string,
       field: "max_daily_dd_pct" | "max_total_dd_pct",
@@ -439,14 +718,22 @@ export function PortfoliosManager() {
       riesgo_por_operacion: riskFraction,
       interes_compuesto: form.interes_compuesto === "si",
       moneda: currency,
-      max_daily_dd_pct: maxDaily,
-      max_total_dd_pct: maxTotal,
-      tipo_dd_total: form.tipo_dd_total === "trailing" ? ("trailing" as const) : ("estatico" as const),
+      max_daily_dd_pct: isProp ? propFields.prop_dd_diario_pct : maxDaily,
+      max_total_dd_pct: isProp ? propFields.prop_dd_total_pct : maxTotal,
+      tipo_dd_total: isProp
+        ? propFields.prop_dd_tipo === "trailing"
+          ? ("trailing" as const)
+          : ("estatico" as const)
+        : form.tipo_dd_total === "trailing"
+          ? ("trailing" as const)
+          : ("estatico" as const),
       fecha_inicio: startDate || null,
-      es_axi_select: form.es_axi_select,
-      axi_fase: form.es_axi_select ? axiFase : null,
-      axi_multiplicador: form.es_axi_select ? axiMultiplier : 1,
-      axi_profit_share: form.es_axi_select ? axiProfitShare : 1,
+      es_axi_select: isAxi,
+      axi_fase: isAxi ? axiFase : null,
+      axi_multiplicador: isAxi ? axiMultiplier : 1,
+      axi_profit_share: isAxi ? axiProfitShare : 1,
+      ...propFields,
+      es_prop_firm: isProp,
     };
     const selectedKeys = new Set(form.selectedPairKeys);
     const selectedPairs = systemAssets
@@ -675,6 +962,7 @@ export function PortfoliosManager() {
               );
             const titleId = `portfolio-${portfolio.id}`;
             const ddTypeLabel = portfolio.tipo_dd_total === "trailing" ? "Trailing" : "Estático";
+            const propFirmSettings = resolvePropFirmAccountSettings(portfolio);
             const isActive = portfolio.id === activePortfolioId;
             const activePairs = pairItems.filter(
               (item) => item.rule.incluido_en_simulacion && item.system.activo,
@@ -715,6 +1003,9 @@ export function PortfoliosManager() {
                             <AxiSelectBadge
                               label={axiSelectBadgeLabel(resolveAxiSelectSettings(portfolio))}
                             />
+                          ) : null}
+                          {propFirmSettings.activa ? (
+                            <PropFirmBadge label={propFirmBadgeLabel(propFirmSettings)} />
                           ) : null}
                           {isActive ? (
                             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-mint/15 bg-mint/[0.05] px-2.5 py-1 font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-mint">
@@ -1144,6 +1435,64 @@ export function PortfoliosManager() {
                   {errors.nombre ? <FieldError id="pf-name-error">{errors.nombre}</FieldError> : null}
                 </div>
 
+                <fieldset className="mt-4">
+                  <legend className="mb-2 block text-[12.5px] font-semibold text-ink">
+                    Tipo de cuenta
+                  </legend>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {ACCOUNT_TYPE_OPTIONS.map((option) => {
+                      const selected = form.tipo_cuenta === option.value;
+                      const Icon = option.icon;
+                      return (
+                        <label
+                          key={option.value}
+                          className={cn(
+                            "flex min-h-[86px] cursor-pointer items-start gap-2.5 rounded-[16px] border px-3 py-3 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
+                            selected
+                              ? "border-mint/40 bg-mint/[0.07]"
+                              : "border-line bg-inset hover:border-line-strong",
+                          )}
+                        >
+                          <input
+                            type="radio"
+                            name="tipo_cuenta"
+                            value={option.value}
+                            checked={selected}
+                            onChange={() => selectAccountType(option.value)}
+                            disabled={isSaving}
+                            className="sr-only"
+                          />
+                          <span
+                            className={cn(
+                              "flex size-7 shrink-0 items-center justify-center rounded-lg border",
+                              option.tone,
+                            )}
+                          >
+                            <Icon className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0">
+                            <span
+                              className={cn(
+                                "block text-[11.5px] font-semibold leading-snug",
+                                selected ? "text-ink" : "text-mist",
+                              )}
+                            >
+                              {option.title}
+                            </span>
+                            <span className="mt-1 block text-[9.5px] leading-snug text-dim">
+                              {option.description}
+                            </span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-[10px] leading-relaxed text-dim">
+                    El tipo define qué reglas extra se guardan. Una cuenta es Estándar/Personal,
+                    Axi Select o Cuenta de Fondeo; los campos de los otros tipos quedan inertes.
+                  </p>
+                </fieldset>
+
                 <div className="mt-4 rounded-2xl border border-line bg-veil-soft px-4 py-4">
                   <label
                     htmlFor="pf-start-date"
@@ -1198,49 +1547,22 @@ export function PortfoliosManager() {
                   )}
                 </div>
 
-                <div className="mt-4 rounded-2xl border border-line bg-veil-soft px-4 py-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p id="pf-axi-label" className="text-[12.5px] font-semibold text-ink">
-                        ¿Es cuenta del programa Axi Select?
-                      </p>
-                      <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
-                        Activa la proyección de tus ganancias a una cuenta de asignación con su
-                        multiplicador y Profit Share.
-                      </p>
+                {form.tipo_cuenta === "axi" ? (
+                  <div className="mt-4 rounded-2xl border border-line bg-veil-soft px-4 py-4">
+                    <div className="flex items-start gap-2.5">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-[11px] border border-sky/20 bg-sky/[0.06] text-sky">
+                        <Sparkles className="size-4" strokeWidth={1.85} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p id="pf-axi-label" className="text-[12.5px] font-semibold text-ink">
+                          Programa Axi Select
+                        </p>
+                        <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
+                          Proyecta tus ganancias a una cuenta de asignación con su multiplicador
+                          y Profit Share. Elige la fase o edita los valores a mano.
+                        </p>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={form.es_axi_select}
-                      aria-labelledby="pf-axi-label"
-                      onClick={toggleAxiSelect}
-                      disabled={isSaving}
-                      title={
-                        form.es_axi_select
-                          ? "Quitar Axi Select de esta cuenta"
-                          : "Activar Axi Select en esta cuenta"
-                      }
-                      className={cn(
-                        "relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border p-1 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-wait disabled:opacity-50",
-                        form.es_axi_select
-                          ? "border-mint/40 bg-mint/20"
-                          : "border-line-strong bg-inset",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "block size-5 rounded-full transition-transform duration-150",
-                          form.es_axi_select
-                            ? "translate-x-5 bg-mint"
-                            : "translate-x-0 bg-faint",
-                        )}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </div>
-
-                  {form.es_axi_select ? (
                     <div className="mt-4 border-t border-line pt-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <label
@@ -1418,8 +1740,18 @@ export function PortfoliosManager() {
                         retirable es $0,00.
                       </p>
                     </div>
-                  ) : null}
-                </div>
+                  </div>
+                ) : null}
+
+                {form.tipo_cuenta === "prop" ? (
+                  <PropFirmAccountFieldsSection
+                    values={form}
+                    errors={errors}
+                    disabled={isSaving}
+                    onChange={updatePropFirmField}
+                    onApplyPreset={applyPropFirmAccountPreset}
+                  />
+                ) : null}
 
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
                   <div>
@@ -1553,6 +1885,8 @@ export function PortfoliosManager() {
                   </fieldset>
                 </div>
 
+                {form.tipo_cuenta !== "prop" ? (
+                  <>
                 <div className="mt-4 grid grid-cols-2 gap-3 sm:gap-4">
                   <div>
                     <label htmlFor="pf-dd-daily" className="mb-2 block text-[12.5px] font-semibold text-ink">
@@ -1683,6 +2017,8 @@ export function PortfoliosManager() {
                     })}
                   </div>
                 </fieldset>
+                  </>
+                ) : null}
 
                 <fieldset className="mt-5">
                   <legend className="mb-1.5 text-[12.5px] font-semibold text-ink">

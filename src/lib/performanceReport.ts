@@ -4,6 +4,10 @@ import {
   type AxiSelectProjection,
 } from "./axiSelect";
 import { MONTH_NAMES_ES, WEEKDAY_NAMES_ES } from "./calendar";
+import {
+  buildPropFirmReportSummary,
+  type PropFirmReportSummary,
+} from "./propFirmAccount";
 import { getBogotaDateTime, isValidIsoDate } from "./tradingAnalytics";
 
 /**
@@ -58,6 +62,10 @@ export type PerformanceReportPortfolio = Pick<
     Pick<
       Portfolio,
       "es_axi_select" | "axi_fase" | "axi_multiplicador" | "axi_profit_share"
+      | "es_prop_firm" | "prop_fases" | "prop_fase_actual"
+      | "prop_objetivo_f1_pct" | "prop_objetivo_f2_pct" | "prop_dias_minimos"
+      | "prop_dd_diario_pct" | "prop_dd_total_pct" | "prop_dd_tipo"
+      | "prop_profit_split" | "prop_frecuencia_pago" | "prop_fee_monto"
     >
   >;
 
@@ -147,6 +155,11 @@ export type PerformanceReport = {
    * neto retirable). null si la cuenta no pertenece al programa.
    */
   axiSelect: AxiSelectProjection | null;
+  /**
+   * Resumen de retiro Prop Firm del período. Solo se rellena cuando la cuenta
+   * es de fondeo CFD y está en etapa Fondeada; en el resto es null.
+   */
+  propFirm: PropFirmReportSummary | null;
 };
 
 /* ========================================================================== */
@@ -706,5 +719,6 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
       capitalBase,
       basePnlUsd: totalUsd,
     }),
+    propFirm: buildPropFirmReportSummary(input.portfolio, totalUsd),
   };
 }

@@ -72,6 +72,29 @@ create table if not exists public.portfolios (
                           check (axi_multiplicador > 0),
   axi_profit_share      numeric(5, 4) not null default 1
                           check (axi_profit_share >= 0 and axi_profit_share <= 1),
+  -- Cuenta de Fondeo CFD (Prop Firm): configuración de reglas y etapa actual.
+  -- Los campos son inocuos cuando es_prop_firm = false.
+  es_prop_firm          boolean not null default false,
+  -- 0 = directo a fondeada, 1 = una fase de evaluación, 2 = dos fases.
+  prop_fases            integer not null default 2
+                          check (prop_fases in (0, 1, 2)),
+  -- 1 = Fase 1, 2 = Fase 2, 3 = cuenta fondeada.
+  prop_fase_actual      integer not null default 1
+                          check (prop_fase_actual in (1, 2, 3)),
+  prop_objetivo_f1_pct  numeric(6, 2) not null default 8.0,
+  prop_objetivo_f2_pct  numeric(6, 2) not null default 5.0,
+  prop_dias_minimos     integer not null default 3
+                          check (prop_dias_minimos >= 0),
+  prop_dd_diario_pct    numeric(6, 2) not null default 5.0,
+  prop_dd_total_pct     numeric(6, 2) not null default 10.0,
+  prop_dd_tipo          text not null default 'static'
+                          check (prop_dd_tipo in ('static', 'trailing')),
+  prop_profit_split     numeric(5, 4) not null default 0.80
+                          check (prop_profit_split >= 0 and prop_profit_split <= 1),
+  prop_frecuencia_pago  text not null default 'biweekly'
+                          check (prop_frecuencia_pago in ('biweekly', 'monthly', 'ondemand')),
+  prop_fee_monto        numeric(12, 2) not null default 0
+                          check (prop_fee_monto >= 0),
   created_at            timestamptz not null default now(),
   constraint portfolios_user_nombre_key unique (user_id, nombre)
 );
@@ -84,6 +107,18 @@ comment on column public.portfolios.es_axi_select is 'true = la cuenta pertenece
 comment on column public.portfolios.axi_fase is 'Fase Axi Select: Seed, Incubation, Acceleration, Pro, Pro 500, Pro M o Personalizada. NULL si no aplica.';
 comment on column public.portfolios.axi_multiplicador is 'Multiplicador de asignación Axi Select (25 = 25x). Solo aplica si es_axi_select = true.';
 comment on column public.portfolios.axi_profit_share is 'Profit Share como fracción 0–1 (0.50 = 50 %). Solo se aplica sobre ganancias netas positivas.';
+comment on column public.portfolios.es_prop_firm is 'true = la cuenta es una Cuenta de Fondeo CFD (Prop Firm) con reglas propias de fases, drawdown, profit split y fee.';
+comment on column public.portfolios.prop_fases is 'Fases de evaluación de la cuenta Prop Firm: 0 = directo a fondeada, 1 = una fase, 2 = dos fases.';
+comment on column public.portfolios.prop_fase_actual is 'Etapa actual de la cuenta Prop Firm: 1 = Fase 1, 2 = Fase 2, 3 = cuenta fondeada.';
+comment on column public.portfolios.prop_objetivo_f1_pct is 'Objetivo de ganancia de la Fase 1 en puntos porcentuales (8.00 = 8 %).';
+comment on column public.portfolios.prop_objetivo_f2_pct is 'Objetivo de ganancia de la Fase 2 en puntos porcentuales (5.00 = 5 %).';
+comment on column public.portfolios.prop_dias_minimos is 'Días mínimos de trading con operaciones para aprobar una fase.';
+comment on column public.portfolios.prop_dd_diario_pct is 'Pérdida máxima diaria en puntos porcentuales, medida sobre el equity al inicio del día.';
+comment on column public.portfolios.prop_dd_total_pct is 'Pérdida máxima total en puntos porcentuales (estática o trailing según prop_dd_tipo).';
+comment on column public.portfolios.prop_dd_tipo is 'Tipo de drawdown total de la cuenta Prop Firm: static (capital inicial) o trailing (máximo alcanzado).';
+comment on column public.portfolios.prop_profit_split is 'Profit Split de la cuenta Prop Firm como fracción 0–1 (0.80 = 80 % para el trader).';
+comment on column public.portfolios.prop_frecuencia_pago is 'Frecuencia de payout: biweekly (cada 14 días), monthly (cada 30 días) u ondemand (a demanda).';
+comment on column public.portfolios.prop_fee_monto is 'Costo/matrícula pagada del challenge Prop Firm; 0 si no hay fee.';
 
 -- 1.2 Catálogo global de símbolos. El R:R ya no vive aquí: vive en systems.
 create table if not exists public.assets (

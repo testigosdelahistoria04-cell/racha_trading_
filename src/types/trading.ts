@@ -36,6 +36,22 @@ export type Portfolio = {
   axi_multiplicador: number;
   /** Fracción del Profit Share: 0.5 = 50 %. */
   axi_profit_share: number;
+  /** Cuenta de Fondeo CFD (Prop Firm). Los campos prop_* son inocuos si es false. */
+  es_prop_firm: boolean;
+  /** 0 = directo a fondeada · 1 = una fase · 2 = dos fases. */
+  prop_fases: 0 | 1 | 2;
+  /** 1 = Fase 1 · 2 = Fase 2 · 3 = cuenta fondeada. */
+  prop_fase_actual: 1 | 2 | 3;
+  prop_objetivo_f1_pct: number;
+  prop_objetivo_f2_pct: number;
+  prop_dias_minimos: number;
+  prop_dd_diario_pct: number;
+  prop_dd_total_pct: number;
+  prop_dd_tipo: "static" | "trailing";
+  /** Fracción 0–1: 0.80 = 80 % para el trader. */
+  prop_profit_split: number;
+  prop_frecuencia_pago: "biweekly" | "monthly" | "ondemand";
+  prop_fee_monto: number;
   created_at: string;
 };
 

@@ -3,8 +3,13 @@
 import { ChevronDown, WalletCards } from "lucide-react";
 import type { ChangeEvent } from "react";
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
+import { PropFirmBadge } from "@/components/prop-firm/PropFirmBadge";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { axiSelectBadgeLabel, resolveAxiSelectSettings } from "@/lib/axiSelect";
+import {
+  propFirmBadgeLabel,
+  resolvePropFirmAccountSettings,
+} from "@/lib/propFirmAccount";
 
 /**
  * Selector de cuenta activa. Cambia el WorkspaceProvider en memoria y
@@ -21,6 +26,9 @@ export function AccountSwitcher() {
     portfolios.find((portfolio) => portfolio.id === selectedId) ?? null;
   const axiSettings = selectedPortfolio
     ? resolveAxiSelectSettings(selectedPortfolio)
+    : null;
+  const propFirmSettings = selectedPortfolio
+    ? resolvePropFirmAccountSettings(selectedPortfolio)
     : null;
 
   function handleChange(event: ChangeEvent<HTMLSelectElement>) {
@@ -56,7 +64,12 @@ export function AccountSwitcher() {
           aria-hidden="true"
         />
       </div>
-      {axiSettings?.activa ? (
+      {propFirmSettings?.activa ? (
+        <PropFirmBadge
+          label={propFirmBadgeLabel(propFirmSettings)}
+          className="sm:self-end"
+        />
+      ) : axiSettings?.activa ? (
         <AxiSelectBadge
           label={axiSelectBadgeLabel(axiSettings)}
           className="sm:self-end"

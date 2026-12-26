@@ -1,8 +1,16 @@
 "use client";
 
-import { Check, ChevronDown, CircleDashed, Info, Landmark } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  CircleDashed,
+  Info,
+  Landmark,
+  LoaderCircle,
+  Save,
+} from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   PropFirmConfigurator,
   type PropFirmAssetChoice,
@@ -12,7 +20,7 @@ import {
 import { PropFirmResults } from "@/components/funding/PropFirmResults";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { cn } from "@/lib/format";
+import { cn, formatCurrency, formatRR } from "@/lib/format";
 import { sortSystemAssets, sortSystems } from "@/lib/portfolio/selection";
 import {
   formatAssetSessionLabel,
@@ -30,6 +38,7 @@ import {
   type PropFirmConfigIssue,
   type PropFirmPresetId,
 } from "@/lib/propFirmSimulator";
+import { buildPropFirmAccountDraft } from "@/lib/propFirmAccount";
 import type { System, SystemAsset, Trade } from "@/types/trading";
 
 /* -------------------------------------------------------------------------- */
@@ -164,6 +173,15 @@ function PropFirmWorkbench({
   const [config, setConfig] = useState<PropFirmConfig>(() =>
     buildInitialConfig(realTrades, systems, systemAssets),
   );
+  const { createPortfolio, portfolios } = useWorkspace();
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [savedAccountName, setSavedAccountName] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAccountError(null);
+    setSavedAccountName(null);
+  }, [config]);
 
   const issues = useMemo(() => validatePropFirmConfig(config), [config]);
   const filteredTrades = useMemo(
@@ -236,6 +254,62 @@ function PropFirmWorkbench({
     setConfig((previous) => applyPropFirmPreset(previous, presetId));
   }
 
+  async function saveAsRealAccount() {
+    if (savingAccount || issues.length > 0) return;
+    const system = systems.find((item) => item.id === config.systemId) ?? null;
+    if (!system) {
+      setAccountError("No se encontró el sistema R:R seleccionado. Recarga la página.");
+      return;
+    }
+    const selectedIds = new Set(config.systemAssetIds);
+    const pairs = systemAssets
+      .filter((item) => item.system_id === config.systemId && selectedIds.has(item.id))
+      .map((item) => ({
+        system_id: item.system_id,
+        asset_id: item.asset_id,
+        system_asset_id: item.id,
+      }));
+    if (pairs.length === 0) {
+      setAccountError("Marca al menos un activo para crear la cuenta real.");
+      return;
+    }
+
+    setSavingAccount(true);
+    setAccountError(null);
+    setSavedAccountName(null);
+    try {
+      // Nombre legible y único (la base valida (user_id, nombre)). Se puede
+      // editar después en /cuentas.
+      const baseName = `Prop Firm · ${formatRR(system.rr_objetivo)} · ${formatCurrency(
+        config.capital,
+        "USD",
+      )}`.slice(0, 76).trim();
+      const existingNames = new Set(portfolios.map((portfolio) => portfolio.nombre));
+      let candidate = baseName || "Cuenta de Fondeo CFD";
+      let suffix = 2;
+      while (existingNames.has(candidate)) {
+        const tail = ` (${suffix})`;
+        candidate = `${baseName.slice(0, 80 - tail.length).trim()}${tail}`;
+        suffix += 1;
+      }
+
+      const draft = buildPropFirmAccountDraft(config, candidate);
+      const result = await createPortfolio(draft, pairs);
+      if (result.error) {
+        setAccountError(result.error.message);
+        return;
+      }
+      setSavedAccountName(candidate);
+    } catch (caught) {
+      console.error("[racha] Error inesperado guardando la cuenta Prop Firm:", caught);
+      setAccountError(
+        "No pudimos conectar con Supabase. No se guardó la cuenta; inténtalo de nuevo.",
+      );
+    } finally {
+      setSavingAccount(false);
+    }
+  }
+
   function selectSystem(systemId: string) {
     setConfig((previous) => {
       const systemTrades = realTrades.filter((trade) => trade.system_id === systemId);
@@ -276,13 +350,118 @@ function PropFirmWorkbench({
           {issues.length > 0 ? (
             <ConfigIssues issues={issues} />
           ) : simulation ? (
-            <PropFirmResults config={config} simulation={simulation} riskRows={riskRows} />
+            <>
+              <SaveAccountPanel
+                saving={savingAccount}
+                error={accountError}
+                savedName={savedAccountName}
+                startStageLabel={config.phases === 0 ? "Fondeada" : "Fase 1"}
+                onSave={saveAsRealAccount}
+              />
+              <PropFirmResults config={config} simulation={simulation} riskRows={riskRows} />
+            </>
           ) : null}
         </div>
       </div>
 
       <FundingMethod />
     </>
+  );
+}
+
+function SaveAccountPanel({
+  saving,
+  error,
+  savedName,
+  startStageLabel,
+  onSave,
+}: {
+  saving: boolean;
+  error: string | null;
+  savedName: string | null;
+  startStageLabel: string;
+  onSave: () => void | Promise<void>;
+}) {
+  return (
+    <section
+      aria-labelledby="fondeo-save-title"
+      className="surface-card relative mb-4 overflow-hidden p-4 sm:p-5"
+    >
+      <div className="hairline-top" aria-hidden="true" />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[13px] border border-gold/25 bg-gold/[0.07] text-gold">
+            <Landmark className="size-[18px]" strokeWidth={1.85} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="eyebrow text-gold">Cuenta real</p>
+            <h2
+              id="fondeo-save-title"
+              className="mt-1 text-[17px] font-semibold tracking-[-0.03em] text-ink"
+            >
+              ¿Es tu challenge real?
+            </h2>
+            <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-mist">
+              Guarda esta configuración como una Cuenta de Fondeo CFD en Cuentas: capital,
+              activos, riesgo, interés compuesto, DD, objetivos, días mínimos, Profit Split,
+              frecuencia, fee y fecha de inicio. Arranca en <strong className="font-semibold text-ink">{startStageLabel}</strong>{" "}
+              y podrás editar la etapa cuando avances.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void onSave()}
+          disabled={saving}
+          className="btn-primary min-h-12 w-full shrink-0 cursor-pointer justify-center px-4 text-center text-[12.5px] whitespace-normal sm:w-auto sm:max-w-[250px]"
+        >
+          {saving ? (
+            <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+          ) : (
+            <Save className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+          )}
+          {saving ? "Guardando cuenta…" : "Guardar configuración como cuenta real"}
+        </button>
+      </div>
+
+      {error ? (
+        <p
+          role="alert"
+          className="relative mt-3 rounded-2xl border border-coral/20 bg-coral/[0.065] px-3.5 py-2.5 text-[11.5px] leading-relaxed text-coral"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      {savedName ? (
+        <div
+          role="status"
+          className="relative mt-3 rounded-2xl border border-mint/20 bg-mint/[0.05] px-3.5 py-3 text-[11.5px] leading-relaxed text-mint"
+        >
+          <p className="flex items-start gap-2">
+            <Check className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+            <span>
+              Cuenta «{savedName}» creada y activada. Ya lee tus operaciones reales de la
+              Bitácora; revisa su etapa y reglas en Cuentas y su seguimiento en el Panel.
+            </span>
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2 pl-6">
+            <Link
+              href="/cuentas"
+              className="inline-flex min-h-9 items-center rounded-lg border border-mint/25 px-3 font-semibold text-mint transition-colors hover:bg-mint/[0.08]"
+            >
+              Ir a Cuentas
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex min-h-9 items-center rounded-lg border border-mint/25 px-3 font-semibold text-mint transition-colors hover:bg-mint/[0.08]"
+            >
+              Ver en el Panel
+            </Link>
+          </div>
+        </div>
+      ) : null}
+    </section>
   );
 }
 
