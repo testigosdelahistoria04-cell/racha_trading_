@@ -8,7 +8,15 @@ import {
   formatPercent,
   formatR,
 } from "@/lib/format";
+import {
+  formatCop,
+  formatCopEquivalent,
+  formatCopUpdatedAt,
+  resolveCopConversion,
+  type CopCurrencySettings,
+} from "@/lib/currencyCop";
 import type { MonthlyReport, MonthlyReportAssetRow } from "@/lib/monthlyReport";
+import { propFirmPayoutFrequencyLabel } from "@/lib/propFirmAccount";
 
 function signedCurrency(value: number, currency: string): string {
   const absolute = Math.abs(value);
@@ -50,11 +58,14 @@ function ReportKpi({
   value,
   hint,
   tone = "text-ink",
+  copValue,
 }: {
   label: string;
   value: React.ReactNode;
   hint?: string;
   tone?: string;
+  /** Equivalente en COP debajo del importe principal (si la conversión está activa). */
+  copValue?: string | null;
 }) {
   return (
     <div className="break-inside-avoid rounded-[9px] border border-line bg-inset px-3 py-2.5">
@@ -69,6 +80,11 @@ function ReportKpi({
       >
         {value}
       </p>
+      {copValue ? (
+        <p className="mt-1 font-mono text-[10px] font-medium leading-none tracking-[-0.02em] tabular-nums text-mist">
+          {copValue}
+        </p>
+      ) : null}
       {hint ? <p className="mt-1.5 text-[8.5px] leading-snug text-dim">{hint}</p> : null}
     </div>
   );
@@ -156,9 +172,23 @@ function AssetRows({ assets, currency }: { assets: MonthlyReportAssetRow[]; curr
  * controlado por useMonthlyReportPrinter); el CSS de impresión fuerza la
  * paleta clara de --racha-* para que Día y Noche impriman igual de legibles.
  */
-export function MonthlyReportDocument({ report }: { report: MonthlyReport }) {
+export type MonthlyReportCopPreference = Pick<CopCurrencySettings, "enabled" | "trm"> & {
+  updatedAt?: string | null;
+};
+
+export function MonthlyReportDocument({
+  report,
+  cop = null,
+}: {
+  report: MonthlyReport;
+  /** Preferencia de conversión a COP leída de localStorage al imprimir. */
+  cop?: MonthlyReportCopPreference | null;
+}) {
   const { summary, currency } = report;
   const hasActivity = report.hasActivity;
+  const copConversion = resolveCopConversion(cop, currency);
+  const copEquivalent = (valueUsd: number): string | null =>
+    copConversion ? formatCopEquivalent(valueUsd, copConversion.trm) : null;
   const drawdownLimitLabel =
     report.drawdownLimitPct === null
       ? "Sin límite"
@@ -235,16 +265,23 @@ export function MonthlyReportDocument({ report }: { report: MonthlyReport }) {
             <p className="font-mono text-[7.5px] font-semibold uppercase tracking-[0.12em] text-sky">
               Axi Select · Ganancia Neta Retirable estimada
             </p>
-            <p
-              className={cn(
-                "font-mono text-[17px] font-semibold leading-none tracking-[-0.04em] tabular-nums",
-                report.axiSelect.gananciaNetaRetirable > 0.005
-                  ? "text-mint"
-                  : "text-ink",
-              )}
-            >
-              {signedCurrency(report.axiSelect.gananciaNetaRetirable, currency)}
-            </p>
+            <div className="text-right">
+              <p
+                className={cn(
+                  "font-mono text-[17px] font-semibold leading-none tracking-[-0.04em] tabular-nums",
+                  report.axiSelect.gananciaNetaRetirable > 0.005
+                    ? "text-mint"
+                    : "text-ink",
+                )}
+              >
+                {signedCurrency(report.axiSelect.gananciaNetaRetirable, currency)}
+              </p>
+              {copEquivalent(report.axiSelect.gananciaNetaRetirable) ? (
+                <p className="mt-1 font-mono text-[10px] font-medium leading-none tracking-[-0.02em] tabular-nums text-mist">
+                  {copEquivalent(report.axiSelect.gananciaNetaRetirable)}
+                </p>
+              ) : null}
+            </div>
           </div>
           <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[8px] leading-snug">
             <div className="flex items-baseline gap-1.5">
@@ -285,6 +322,84 @@ export function MonthlyReportDocument({ report }: { report: MonthlyReport }) {
         </section>
       ) : null}
 
+      {report.propFirm ? (
+        <section
+          className="mt-3 break-inside-avoid rounded-[10px] border border-gold/25 bg-gold/[0.055] px-3 py-2.5"
+          aria-label="Resumen Prop Firm del mes"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <p className="font-mono text-[7.5px] font-semibold uppercase tracking-[0.12em] text-gold">
+              Prop Firm · Ganancia Neta Retirable estimada
+            </p>
+            <div className="text-right">
+              <p
+                className={cn(
+                  "font-mono text-[17px] font-semibold leading-none tracking-[-0.04em] tabular-nums",
+                  report.propFirm.netWithdrawableUsd > 0.005
+                    ? "text-mint"
+                    : "text-ink",
+                )}
+              >
+                {signedCurrency(report.propFirm.netWithdrawableUsd, currency)}
+              </p>
+              {copEquivalent(report.propFirm.netWithdrawableUsd) ? (
+                <p className="mt-1 font-mono text-[10px] font-medium leading-none tracking-[-0.02em] tabular-nums text-mist">
+                  {copEquivalent(report.propFirm.netWithdrawableUsd)}
+                </p>
+              ) : null}
+            </div>
+          </div>
+          <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-[8px] leading-snug">
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-dim">Ganancia del período</dt>
+              <dd
+                className={cn(
+                  "font-mono text-[9px] font-semibold tabular-nums",
+                  toneForValue(report.propFirm.pnlUsd),
+                )}
+              >
+                {signedCurrency(report.propFirm.pnlUsd, currency)}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-dim">Acumulado del ciclo</dt>
+              <dd
+                className={cn(
+                  "font-mono text-[9px] font-semibold tabular-nums",
+                  toneForValue(report.propFirm.cyclePnlUsd),
+                )}
+              >
+                {signedCurrency(report.propFirm.cyclePnlUsd, currency)}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-dim">Profit Split</dt>
+              <dd className="font-mono text-[9px] font-semibold tabular-nums text-ink">
+                {formatPercent(report.propFirm.profitSplit * 100, {
+                  decimals: (report.propFirm.profitSplit * 100) % 1 === 0 ? 0 : 2,
+                })}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-dim">Frecuencia de pago</dt>
+              <dd className="font-mono text-[9px] font-semibold text-ink">
+                {propFirmPayoutFrequencyLabel(report.propFirm.payoutFrequency)}
+              </dd>
+            </div>
+          </dl>
+          {report.propFirm.breached ? (
+            <p className="mt-1.5 text-[8px] leading-snug text-coral">
+              Se superó un límite de drawdown en el ciclo: sin retiro estimable.
+            </p>
+          ) : report.propFirm.cycleLossCarryUsd > 0 ? (
+            <p className="mt-1.5 text-[8px] leading-snug text-gold">
+              El ciclo aún arrastra {formatCurrency(report.propFirm.cycleLossCarryUsd, currency)} de
+              pérdida sin recuperar antes del Profit Split.
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       {/* Tarjetas resumen */}
       <section className="mt-4" aria-label="Resumen ejecutivo del mes">
         <div className="flex items-baseline justify-between gap-4">
@@ -312,12 +427,30 @@ export function MonthlyReportDocument({ report }: { report: MonthlyReport }) {
           <ReportKpi
             label="Total $"
             value={hasActivity ? signedCurrency(summary.totalUsd, currency) : "—"}
+            copValue={
+              hasActivity && copConversion
+                ? formatCopEquivalent(summary.totalUsd, copConversion.trm)
+                : null
+            }
             hint={
               hasActivity
                 ? `${summary.netReturnPct === null ? "—" : `${summary.netReturnPct > 0 ? "+" : summary.netReturnPct < 0 ? "−" : ""}${formatNumber(Math.abs(summary.netReturnPct), 2)} %`} sobre equity inicial`
                 : "PnL neto del mes"
             }
             tone={hasActivity ? toneForValue(summary.totalUsd) : "text-dim"}
+          />
+          <ReportKpi
+            label="Valor de 1R"
+            value={formatCurrency(summary.oneRUsd, currency)}
+            copValue={
+              copConversion
+                ? formatCopEquivalent(summary.oneRUsd, copConversion.trm)
+                : null
+            }
+            hint={`1R al cierre · ${formatPercent(report.riskPerOperation, {
+              fraction: true,
+              decimals: 2,
+            })} ${report.compounding ? "compuesto" : "sobre capital base"}`}
           />
           <ReportKpi
             label="% Acierto"
@@ -514,6 +647,16 @@ export function MonthlyReportDocument({ report }: { report: MonthlyReport }) {
             Bogotá · UTC−5
           </p>
         </div>
+        {copConversion ? (
+          <p className="mt-2 border-t border-line pt-1.5 font-mono text-[7.5px] leading-[1.6] text-dim">
+            TRM de referencia aplicada:{" "}
+            <span className="font-semibold text-ink">
+              {formatCop(copConversion.trm)} por USD
+            </span>
+            {cop?.updatedAt ? ` · actualizada ${formatCopUpdatedAt(cop.updatedAt)}` : ""}.
+            {" "}Conversión referencial USD → COP.
+          </p>
+        ) : null}
       </footer>
     </article>
   );

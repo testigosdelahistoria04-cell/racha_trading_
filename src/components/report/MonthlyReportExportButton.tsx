@@ -3,6 +3,7 @@
 import { FileDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
 import { MonthlyReportDocument } from "@/components/report/MonthlyReportDocument";
 import { cn } from "@/lib/format";
 import type { MonthlyReport } from "@/lib/monthlyReport";
@@ -33,6 +34,7 @@ export function MonthlyReportExportButton({
   disabled = false,
   disabledReason,
 }: MonthlyReportExportButtonProps) {
+  const { settings: copSettings } = useCopCurrency();
   const [report, setReport] = useState<MonthlyReport | null>(null);
   const [printNonce, setPrintNonce] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -140,7 +142,7 @@ export function MonthlyReportExportButton({
       {report
         ? createPortal(
             <div className="monthly-report-portal">
-              <MonthlyReportDocument report={report} />
+              <MonthlyReportDocument report={report} cop={copSettings} />
             </div>,
             document.body,
           )

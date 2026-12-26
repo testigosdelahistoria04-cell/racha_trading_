@@ -13,12 +13,19 @@ import {
 import Link from "next/link";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
+import { CopTrmChip } from "@/components/currency/CopTrmChip";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
 import { PropFirmBadge } from "@/components/prop-firm/PropFirmBadge";
+import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { ReportInfographicCanvas } from "@/components/reports/ReportInfographicCanvas";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { cn, formatPercent } from "@/lib/format";
+import {
+  formatCop,
+  formatCopEquivalent,
+  resolveCopConversion,
+} from "@/lib/currencyCop";
 import {
   propFirmBadgeLabel,
   propFirmPayoutFrequencyLabel,
@@ -69,6 +76,7 @@ export function ReportsPageView() {
     simulationPortfolio,
     portfolioTrades,
   } = useWorkspace();
+  const { settings: copSettings } = useCopCurrency();
 
   const [period, setPeriod] = useState<PerformanceReportPeriod>("daily");
   const [anchorDate, setAnchorDate] = useState<string>(() => getBogotaDateTime().date);
@@ -89,6 +97,9 @@ export function ReportsPageView() {
       now: new Date(),
     });
   }, [anchorDate, period, portfolioTrades, reportingPortfolio]);
+  const copConversion = report
+    ? resolveCopConversion(copSettings, report.currency)
+    : null;
 
   const normalizedAnchor = normalizeReportAnchor(period, anchorDate);
   const currentAnchor = normalizeReportAnchor(period, today);
@@ -233,6 +244,8 @@ export function ReportsPageView() {
                   <FileChartColumnIncreasing className="size-[18px]" strokeWidth={1.8} aria-hidden="true" />
                 </span>
               </div>
+
+              <CopTrmChip className="mt-3" />
 
               <div
                 role="tablist"
@@ -418,6 +431,14 @@ export function ReportsPageView() {
                         report.currency,
                       )}
                     </p>
+                    {copConversion ? (
+                      <p className="mt-1.5 font-mono text-[11px] font-medium leading-none tracking-[-0.02em] tabular-nums text-dim">
+                        {formatCopEquivalent(
+                          report.axiSelect.gananciaNetaRetirable,
+                          copConversion.trm,
+                        )}
+                      </p>
+                    ) : null}
                     <p className="mt-1.5 text-[10px] leading-snug text-dim">
                       {report.axiSelect.esNegativo
                         ? "Período negativo: las pérdidas solo afectan tu cuenta base y lo retirable es $0,00."
@@ -436,6 +457,14 @@ export function ReportsPageView() {
                         report.currency,
                       )}
                     </p>
+                    {copConversion ? (
+                      <p className="mt-1.5 font-mono text-[11px] font-medium leading-none tracking-[-0.02em] tabular-nums text-dim">
+                        {formatCopEquivalent(
+                          report.propFirm.netWithdrawableUsd,
+                          copConversion.trm,
+                        )}
+                      </p>
+                    ) : null}
                     <p className="mt-1.5 text-[10px] leading-snug text-dim">
                       {report.propFirm.breached
                         ? `Se superó un límite de drawdown en este ciclo: el quiebre queda latched y no hay retiro estimable. Pago ${propFirmPayoutFrequencyLabel(
@@ -463,6 +492,11 @@ export function ReportsPageView() {
                   La infografía usa las operaciones y los ajustes de riesgo en vivo de esta cuenta.
                   No modifica ni guarda datos en Supabase.
                 </p>
+                {copConversion ? (
+                  <p className="mt-1.5 font-mono text-[9.5px] leading-relaxed text-dim">
+                    TRM aplicada: {formatCop(copConversion.trm)} por USD.
+                  </p>
+                ) : null}
               </div>
             </div>
           </section>

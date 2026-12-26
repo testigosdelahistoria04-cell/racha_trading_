@@ -7,6 +7,7 @@ import { MonthlyReportExportButton } from "@/components/report/MonthlyReportExpo
 import { isMonthKey, monthLabelEs, shiftMonthKey } from "@/lib/calendar";
 import { cn, formatCurrency, formatNumber, formatR } from "@/lib/format";
 import { buildMonthlyReport } from "@/lib/monthlyReport";
+import { propFirmEffectiveRiskFraction } from "@/lib/propFirmAccount";
 import { buildSimulationAssetsForRules, selectPortfolioTrades } from "@/lib/portfolio/selection";
 import { calculateTradingAnalytics, getBogotaDateTime } from "@/lib/tradingAnalytics";
 
@@ -38,6 +39,20 @@ export function MonthlyReportCard() {
     activePortfolio ??
     portfolios[0] ??
     null;
+
+  // En cuentas Prop Firm el PDF debe usar el riesgo de la etapa vigente
+  // (evaluación o fondeada), igual que /calendario y /informes.
+  const reportingPortfolio = useMemo(() => {
+    if (!selectedPortfolio) return null;
+    const propRisk = propFirmEffectiveRiskFraction(selectedPortfolio);
+    if (
+      propRisk === null ||
+      Math.abs(propRisk - selectedPortfolio.riesgo_por_operacion) <= 1e-12
+    ) {
+      return selectedPortfolio;
+    }
+    return { ...selectedPortfolio, riesgo_por_operacion: propRisk };
+  }, [selectedPortfolio]);
 
   // Si la cuenta seleccionada desaparece (o aún no había cuentas al montar),
   // caemos a la cuenta activa o a la primera disponible.
@@ -110,40 +125,40 @@ export function MonthlyReportCard() {
   }, [monthOptions, monthKey, currentMonth]);
 
   const preview = useMemo(() => {
-    if (!selectedPortfolio) return null;
+    if (!reportingPortfolio) return null;
     const now = new Date();
     const analytics = calculateTradingAnalytics({
       trades: reportTrades,
-      portfolio: selectedPortfolio,
+      portfolio: reportingPortfolio,
       assets: reportAssets,
       now,
     });
     return buildMonthlyReport({
       analytics,
       trades: reportTrades,
-      portfolio: selectedPortfolio,
+      portfolio: reportingPortfolio,
       monthKey,
       now,
     });
-  }, [selectedPortfolio, reportTrades, reportAssets, monthKey]);
+  }, [reportingPortfolio, reportTrades, reportAssets, monthKey]);
 
   const buildReport = useCallback(() => {
-    if (!selectedPortfolio) return null;
+    if (!reportingPortfolio) return null;
     const now = new Date();
     const analytics = calculateTradingAnalytics({
       trades: reportTrades,
-      portfolio: selectedPortfolio,
+      portfolio: reportingPortfolio,
       assets: reportAssets,
       now,
     });
     return buildMonthlyReport({
       analytics,
       trades: reportTrades,
-      portfolio: selectedPortfolio,
+      portfolio: reportingPortfolio,
       monthKey,
       now,
     });
-  }, [selectedPortfolio, reportTrades, reportAssets, monthKey]);
+  }, [reportingPortfolio, reportTrades, reportAssets, monthKey]);
 
   const currency = selectedPortfolio?.moneda ?? "USD";
 

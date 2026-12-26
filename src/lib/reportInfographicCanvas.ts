@@ -1,5 +1,11 @@
 import palette from "./reportPalette.json";
 import {
+  formatCop,
+  formatCopEquivalent,
+  resolveCopConversion,
+  type CopConversion,
+} from "./currencyCop";
+import {
   buildPerformanceReportFilename,
   formatReportMoney,
   formatReportMoneyAmount,
@@ -41,12 +47,15 @@ const FOOTER_PILL_HEIGHT = 37;
 const FOOTER_PILL_GAP = 5;
 const FOOTER_BRAND_HEIGHT = 24;
 const AXI_HERO_ROW_HEIGHT = 18;
+const AXI_HERO_COP_EXTRA = 12;
 const AXI_NOTE_LINE_HEIGHT = 11.5;
 const AXI_FOOTER_BADGE_TOP_OFFSET = 10;
 const AXI_FOOTER_GRID_TOP_OFFSET = 26;
 const AXI_FOOTER_ROW_HEIGHT = 26;
+const AXI_FOOTER_COP_EXTRA = 11;
 const AXI_FOOTER_NOTE_LINE_HEIGHT = 10.5;
 const AXI_FOOTER_BOTTOM_PADDING = 10;
+const TRM_NOTE_LINE_HEIGHT = 10;
 const AXI_HERO_LOSS_NOTE =
   "Las pérdidas solo afectan tu cuenta base. El Profit Share solo aplica sobre ganancias netas positivas.";
 const AXI_FOOTER_LOSS_NOTE =
@@ -84,6 +93,8 @@ export type AxiSceneRow = {
   label: string;
   value: string;
   tone: AxiSceneTone;
+  /** Equivalente en COP debajo del importe USD cuando la conversión está activa. */
+  copValue?: string;
 };
 
 export type AxiHeroLayout = {
@@ -92,6 +103,8 @@ export type AxiHeroLayout = {
   badgeSize: number;
   rowsTop: number;
   rowHeight: number;
+  /** Top absoluto de cada fila (las filas con COP son más altas). */
+  rowTops: number[];
   rows: AxiSceneRow[];
   noteY: number | null;
   noteLines: string[];
@@ -100,6 +113,7 @@ export type AxiHeroLayout = {
 export type AxiFooterLayout = {
   top: number;
   height: number;
+  rowHeight: number;
   badgeSize: number;
   rows: AxiSceneRow[];
   noteLines: string[];
@@ -131,6 +145,9 @@ export type ReportInfographicLayout = {
   heroMainSize: number;
   heroSecondaryTop: number | null;
   heroSecondarySize: number | null;
+  /** Línea «≈ $… COP» debajo del resultado neto (solo en USD o Ambos). */
+  heroCopTop: number | null;
+  heroCopSize: number | null;
   heroAssetsLabelY: number;
   heroAssetsY: number;
   heroAssetLines: string[];
@@ -146,6 +163,8 @@ export type ReportInfographicLayout = {
   efficiencyPillTop: number;
   balancePillTop: number;
   footerBrandTop: number;
+  trmNoteLines: string[];
+  trmNoteTop: number | null;
   /** Proyección Axi Select dentro de la tarjeta principal (hero). */
   axiHero: AxiHeroLayout | null;
   /** Resumen Prop Firm en etapa Fondeada dentro del hero; null si no aplica. */
@@ -157,6 +176,8 @@ export type ReportInfographicLayout = {
 export type ReportInfographicRenderOptions = {
   displayMode: PerformanceReportDisplayMode;
   pixelRatio: number;
+  /** Preferencia de conversión a COP; ausente/null = sin equivalentes. */
+  cop?: CopConversion | null;
 };
 
 function fontFor(family: FontFamily): string {
@@ -412,9 +433,10 @@ function drawTrackedText(
 export function computeReportInfographicLayout(
   ctx: CanvasRenderingContext2D,
   report: PerformanceReport,
-  options: { displayMode: PerformanceReportDisplayMode },
+  options: { displayMode: PerformanceReportDisplayMode; cop?: CopConversion | null },
 ): ReportInfographicLayout {
   const { displayMode } = options;
+  const cop = resolveCopConversion(options.cop, report.currency);
   const summary = report.summary;
   const axi = report.axiSelect;
   const axiHeroRows: AxiSceneRow[] = axi
@@ -438,6 +460,9 @@ export function computeReportInfographicLayout(
           label: "GANANCIA NETA RETIRABLE (PROFIT SHARE)",
           value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
           tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
+          copValue: cop
+            ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm)
+            : undefined,
         },
       ]
     : [];
@@ -462,6 +487,9 @@ export function computeReportInfographicLayout(
           label: "GANANCIA NETA RETIRABLE",
           value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
           tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
+          copValue: cop
+            ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm)
+            : undefined,
         },
       ]
     : [];
@@ -479,6 +507,9 @@ export function computeReportInfographicLayout(
           label: "GANANCIA NETA RETIRABLE (PROFIT SPLIT)",
           value: formatReportMoney(propFirm.netWithdrawableUsd, report.currency),
           tone: propFirm.netWithdrawableUsd > 0 ? "mint" : "ink",
+          copValue: cop
+            ? formatCopEquivalent(propFirm.netWithdrawableUsd, cop.trm)
+            : undefined,
         },
         {
           label: "GANANCIA DEL PERÍODO",
@@ -496,6 +527,14 @@ export function computeReportInfographicLayout(
           tone: "mist",
         },
       ]
+    : [];
+  const trmNoteLines = cop
+    ? wrapText(
+        ctx,
+        `TRM aplicada: ${formatCop(cop.trm)} por USD · conversión referencial`,
+        CONTENT_WIDTH,
+        { size: 7.8, weight: 550, color: palette.mist },
+      )
     : [];
   let cursor = 22;
 
@@ -537,6 +576,8 @@ export function computeReportInfographicLayout(
   let heroMainSize: number;
   let heroSecondaryTop: number | null = null;
   let heroSecondarySize: number | null = null;
+  let heroCopTop: number | null = null;
+  let heroCopSize: number | null = null;
 
   if (displayMode === "BOTH") {
     heroMainSize = fitTextSize(
@@ -573,6 +614,22 @@ export function computeReportInfographicLayout(
     heroY += heroMainSize * 1.04;
   }
 
+  if (cop && (displayMode === "USD" || displayMode === "BOTH")) {
+    heroY += 5;
+    heroCopTop = heroY;
+    heroCopSize = fitTextSize(
+      ctx,
+      formatCopEquivalent(summary.totalUsd, cop.trm),
+      heroInnerWidth,
+      14,
+      10.5,
+      650,
+      "sans",
+      -0.15,
+    );
+    heroY += heroCopSize * 1.2;
+  }
+
   heroY += 12;
   const heroAssetsLabelY = heroY;
   heroY += 10 + 5;
@@ -591,6 +648,15 @@ export function computeReportInfographicLayout(
   const heroAssetsBottom = heroY + heroAssetLines.length * heroAssetLineHeight;
   let axiHero: AxiHeroLayout | null = null;
   let propFirmHero: AxiHeroLayout | null = null;
+  const measureHeroRows = (rows: AxiSceneRow[], rowsTop: number) => {
+    const rowTops: number[] = [];
+    let bottom = rowsTop;
+    for (const row of rows) {
+      rowTops.push(bottom);
+      bottom += AXI_HERO_ROW_HEIGHT + (row.copValue ? AXI_HERO_COP_EXTRA : 0);
+    }
+    return { rowTops, bottom };
+  };
   if (axi) {
     const dividerY = heroAssetsBottom + 5;
     const badgeY = dividerY + 11;
@@ -605,9 +671,10 @@ export function computeReportInfographicLayout(
       0.45,
     );
     const rowsTop = badgeY + 10 + 7;
+    const measuredRows = measureHeroRows(axiHeroRows, rowsTop);
     let noteY: number | null = null;
     let noteLines: string[] = [];
-    let bottom = rowsTop + axiHeroRows.length * AXI_HERO_ROW_HEIGHT;
+    let bottom = measuredRows.bottom;
     if (axi.esNegativo) {
       noteY = bottom + 4;
       noteLines = wrapText(ctx, AXI_HERO_LOSS_NOTE, heroInnerWidth, {
@@ -624,6 +691,7 @@ export function computeReportInfographicLayout(
       badgeSize,
       rowsTop,
       rowHeight: AXI_HERO_ROW_HEIGHT,
+      rowTops: measuredRows.rowTops,
       rows: axiHeroRows,
       noteY,
       noteLines,
@@ -642,7 +710,8 @@ export function computeReportInfographicLayout(
       0.45,
     );
     const rowsTop = badgeY + 10 + 7;
-    const bottom = rowsTop + propFirmHeroRows.length * AXI_HERO_ROW_HEIGHT;
+    const measuredRows = measureHeroRows(propFirmHeroRows, rowsTop);
+    const bottom = measuredRows.bottom;
     heroY = bottom + 15;
     propFirmHero = {
       dividerY,
@@ -650,6 +719,7 @@ export function computeReportInfographicLayout(
       badgeSize,
       rowsTop,
       rowHeight: AXI_HERO_ROW_HEIGHT,
+      rowTops: measuredRows.rowTops,
       rows: propFirmHeroRows,
       noteY: null,
       noteLines: [],
@@ -668,15 +738,19 @@ export function computeReportInfographicLayout(
           color: palette.mist,
         })
       : [];
+  const axiFooterRowHeight =
+    AXI_FOOTER_ROW_HEIGHT +
+    (axiFooterRows.some((row) => Boolean(row.copValue)) ? AXI_FOOTER_COP_EXTRA : 0);
   const axiFooterDraft: Omit<AxiFooterLayout, "top"> | null = axi
     ? {
         height:
           AXI_FOOTER_GRID_TOP_OFFSET +
-          AXI_FOOTER_ROW_HEIGHT * 2 +
+          axiFooterRowHeight * 2 +
           (axiFooterNoteLines.length > 0
             ? 4 + axiFooterNoteLines.length * AXI_FOOTER_NOTE_LINE_HEIGHT
             : 0) +
           AXI_FOOTER_BOTTOM_PADDING,
+        rowHeight: axiFooterRowHeight,
         badgeSize: fitTextSize(
           ctx,
           axi.badgeLabel,
@@ -782,6 +856,8 @@ export function computeReportInfographicLayout(
       heroMainSize,
       heroSecondaryTop,
       heroSecondarySize,
+      heroCopTop,
+      heroCopSize,
       heroAssetsLabelY,
       heroAssetsY,
       heroAssetLines,
@@ -796,6 +872,7 @@ export function computeReportInfographicLayout(
       axiHero,
       propFirmHero,
       axiFooter: axiFooterDraft,
+      trmNoteLines,
       contentBottom: cursor,
     });
   }
@@ -818,6 +895,8 @@ export function computeReportInfographicLayout(
     heroMainSize,
     heroSecondaryTop,
     heroSecondarySize,
+    heroCopTop,
+    heroCopSize,
     heroAssetsLabelY,
     heroAssetsY,
     heroAssetLines,
@@ -832,6 +911,7 @@ export function computeReportInfographicLayout(
     axiHero,
     propFirmHero,
     axiFooter: axiFooterDraft,
+    trmNoteLines,
     contentBottom: cursor,
   });
 }
@@ -844,6 +924,7 @@ type ReportInfographicLayoutDraft = Omit<
   | "efficiencyPillTop"
   | "balancePillTop"
   | "footerBrandTop"
+  | "trmNoteTop"
   | "axiFooter"
 > & {
   contentBottom: number;
@@ -854,7 +935,13 @@ function finishLayout(
   partial: ReportInfographicLayoutDraft,
 ): ReportInfographicLayout {
   const footerBaseHeight =
-    FOOTER_PILL_HEIGHT * 2 + FOOTER_PILL_GAP + 14 + FOOTER_BRAND_HEIGHT;
+    FOOTER_PILL_HEIGHT * 2 +
+    FOOTER_PILL_GAP +
+    14 +
+    FOOTER_BRAND_HEIGHT +
+    (partial.trmNoteLines.length > 0
+      ? partial.trmNoteLines.length * TRM_NOTE_LINE_HEIGHT + 7
+      : 0);
   const axiFooterExtraHeight = partial.axiFooter
     ? partial.axiFooter.height + FOOTER_PILL_GAP
     : 0;
@@ -870,6 +957,8 @@ function finishLayout(
   const efficiencyPillTop = footerTop + axiFooterExtraHeight;
   const balancePillTop = efficiencyPillTop + FOOTER_PILL_HEIGHT + FOOTER_PILL_GAP;
   const footerBrandTop = balancePillTop + FOOTER_PILL_HEIGHT + 14;
+  const trmNoteTop =
+    partial.trmNoteLines.length > 0 ? footerBrandTop + FOOTER_BRAND_HEIGHT + 7 : null;
 
   const { contentBottom: _contentBottom, axiFooter: _axiFooter, ...rest } = partial;
   void _contentBottom;
@@ -884,6 +973,7 @@ function finishLayout(
     efficiencyPillTop,
     balancePillTop,
     footerBrandTop,
+    trmNoteTop,
   };
 }
 
@@ -892,8 +982,9 @@ export function measurePerformanceReportInfographic(
   ctx: CanvasRenderingContext2D,
   report: PerformanceReport,
   displayMode: PerformanceReportDisplayMode,
+  cop?: CopConversion | null,
 ): ReportInfographicLayout {
-  return computeReportInfographicLayout(ctx, report, { displayMode });
+  return computeReportInfographicLayout(ctx, report, { displayMode, cop });
 }
 
 /* ========================================================================== */
@@ -926,7 +1017,7 @@ function drawProgramHero(
   });
 
   scene.rows.forEach((row, index) => {
-    const y = scene.rowsTop + index * scene.rowHeight;
+    const y = scene.rowTops[index] ?? scene.rowsTop + index * scene.rowHeight;
     drawTrackedText(ctx, row.label, innerX, y + 2.4, {
       size: 6.85,
       weight: 600,
@@ -957,6 +1048,31 @@ function drawProgramHero(
       },
       "right",
     );
+    if (row.copValue) {
+      const copSize = fitTextSize(
+        ctx,
+        row.copValue,
+        innerWidth * 0.58,
+        8.5,
+        6.3,
+        650,
+        "sans",
+        -0.1,
+      );
+      drawTrackedText(
+        ctx,
+        row.copValue,
+        innerX + innerWidth,
+        y + 12.4,
+        {
+          size: copSize,
+          weight: 650,
+          color: palette.mist,
+          tracking: -0.1,
+        },
+        "right",
+      );
+    }
   });
 
   if (scene.noteY !== null) {
@@ -979,7 +1095,11 @@ export function drawPerformanceReportInfographic(
   options: ReportInfographicRenderOptions,
 ): ReportInfographicLayout {
   const { displayMode, pixelRatio } = options;
-  const layout = computeReportInfographicLayout(ctx, report, { displayMode });
+  const cop = resolveCopConversion(options.cop, report.currency);
+  const layout = computeReportInfographicLayout(ctx, report, {
+    displayMode,
+    cop: options.cop,
+  });
   const width = layout.width;
   const height = layout.height;
   const summary = report.summary;
@@ -1135,6 +1255,25 @@ export function drawPerformanceReportInfographic(
       color: style.accent,
       tracking: displayMode === "R" ? -1.8 : -1.1,
     });
+  }
+
+  if (
+    cop &&
+    layout.heroCopTop !== null &&
+    layout.heroCopSize !== null
+  ) {
+    drawTrackedText(
+      ctx,
+      formatCopEquivalent(summary.totalUsd, cop.trm),
+      heroInnerX,
+      layout.heroCopTop,
+      {
+        size: layout.heroCopSize,
+        weight: 650,
+        color: palette.mist,
+        tracking: -0.15,
+      },
+    );
   }
 
   drawTrackedText(ctx, "ACTIVOS OPERADOS", heroInnerX, layout.heroAssetsLabelY, {
@@ -1360,7 +1499,7 @@ export function drawPerformanceReportInfographic(
       const column = index % 2;
       const rowIndex = Math.floor(index / 2);
       const cellX = axiInnerX + column * (cellWidth + columnGap);
-      const cellY = gridTop + rowIndex * AXI_FOOTER_ROW_HEIGHT;
+      const cellY = gridTop + rowIndex * axiFooter.rowHeight;
       drawTrackedText(ctx, row.label, cellX, cellY, {
         size: 6.8,
         weight: 600,
@@ -1384,9 +1523,18 @@ export function drawPerformanceReportInfographic(
         color: axiToneColor(row.tone),
         tracking: -0.2,
       });
+      if (row.copValue) {
+        const copSize = fitTextSize(ctx, row.copValue, cellWidth, 8.3, 6.1, 600);
+        drawTrackedText(ctx, row.copValue, cellX, cellY + 23, {
+          size: copSize,
+          weight: 600,
+          color: palette.mist,
+          tracking: -0.1,
+        });
+      }
     });
     if (axiFooter.noteLines.length > 0) {
-      const noteTop = gridTop + AXI_FOOTER_ROW_HEIGHT * 2 + 4;
+      const noteTop = gridTop + axiFooter.rowHeight * 2 + 4;
       axiFooter.noteLines.forEach((line, index) => {
         drawTrackedText(
           ctx,
@@ -1472,6 +1620,18 @@ export function drawPerformanceReportInfographic(
   ctx.fill();
   drawTrackedText(ctx, report.statusLabel, statusPillX + 19, layout.footerBrandTop + 7, statusStyle);
 
+  if (layout.trmNoteTop !== null) {
+    layout.trmNoteLines.forEach((line, index) => {
+      drawTrackedText(
+        ctx,
+        line,
+        REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
+        layout.trmNoteTop! + index * TRM_NOTE_LINE_HEIGHT,
+        { size: 7.8, weight: 550, color: palette.mist },
+      );
+    });
+  }
+
   return layout;
 }
 
@@ -1513,12 +1673,16 @@ export function renderPerformanceReportToCanvas(
   report: PerformanceReport,
   displayMode: PerformanceReportDisplayMode,
   pixelRatio: number,
+  cop?: CopConversion | null,
 ): { canvas: HTMLCanvasElement; layout: ReportInfographicLayout } {
   const measureCanvas = document.createElement("canvas");
   const measureCtx = measureCanvas.getContext("2d");
   if (!measureCtx) throw new Error("Canvas 2D no está disponible en este navegador.");
 
-  const measured = computeReportInfographicLayout(measureCtx, report, { displayMode });
+  const measured = computeReportInfographicLayout(measureCtx, report, {
+    displayMode,
+    cop,
+  });
   const ratio = Math.max(1, pixelRatio);
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(measured.width * ratio);
@@ -1526,7 +1690,11 @@ export function renderPerformanceReportToCanvas(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D no está disponible en este navegador.");
 
-  const layout = drawPerformanceReportInfographic(ctx, report, { displayMode, pixelRatio: ratio });
+  const layout = drawPerformanceReportInfographic(ctx, report, {
+    displayMode,
+    pixelRatio: ratio,
+    cop,
+  });
   return { canvas, layout };
 }
 
@@ -1545,15 +1713,19 @@ export type ReportPngDownload = {
 export async function downloadPerformanceReportPng(
   report: PerformanceReport,
   displayMode: PerformanceReportDisplayMode,
+  cop?: CopConversion | null,
 ): Promise<ReportPngDownload> {
   await ensureReportFonts();
 
   const measureCanvas = document.createElement("canvas");
   const measureCtx = measureCanvas.getContext("2d");
   if (!measureCtx) throw new Error("Canvas 2D no está disponible en este navegador.");
-  const logical = computeReportInfographicLayout(measureCtx, report, { displayMode });
+  const logical = computeReportInfographicLayout(measureCtx, report, {
+    displayMode,
+    cop,
+  });
   const pixelRatio = chooseReportExportPixelRatio(logical.height);
-  const { canvas } = renderPerformanceReportToCanvas(report, displayMode, pixelRatio);
+  const { canvas } = renderPerformanceReportToCanvas(report, displayMode, pixelRatio, cop);
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(

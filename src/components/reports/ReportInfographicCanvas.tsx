@@ -1,8 +1,15 @@
 "use client";
 
 import { ImageDown, LoaderCircle } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatAxiMultiplier, formatAxiProfitShare } from "@/lib/axiSelect";
+import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
+import {
+  formatCop,
+  formatCopEquivalent,
+  resolveCopConversion,
+  type CopConversion,
+} from "@/lib/currencyCop";
 import { cn } from "@/lib/format";
 import {
   buildPerformanceReportFilename,
@@ -44,6 +51,7 @@ function resultForMode(
 function describeReport(
   report: PerformanceReport,
   displayMode: PerformanceReportDisplayMode,
+  cop: CopConversion | null,
 ): string {
   const summary = report.summary;
   const netResult = resultForMode(
@@ -59,7 +67,8 @@ function describeReport(
         `PnL de la cuenta base ${formatReportMoney(axi.basePnlUsd, report.currency)}.`,
         `Capital de asignación simulado ${formatReportMoneyAmount(axi.capitalAsignacion, report.currency)}.`,
         `PnL de asignación ${formatReportMoney(axi.pnlAsignacion, report.currency)}.`,
-        `Ganancia neta retirable ${formatReportMoney(axi.gananciaNetaRetirable, report.currency)}.`,
+        `Ganancia neta retirable ${formatReportMoney(axi.gananciaNetaRetirable, report.currency)}.` +
+          (cop ? ` Equivalente ${formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm)}.` : ""),
         axi.esNegativo
           ? "Resultado negativo: las pérdidas solo afectan la cuenta base y el Profit Share no aplica."
           : "",
@@ -74,7 +83,10 @@ function describeReport(
         `Ganancia neta retirable ${formatReportMoneyAmount(
           propFirm.netWithdrawableUsd,
           report.currency,
-        )} con ${formatReportPercent(propFirm.profitSplit * 100)} Profit Split.`,
+        )} con ${formatReportPercent(propFirm.profitSplit * 100)} Profit Split.` +
+          (cop
+            ? ` Equivalente ${formatCopEquivalent(propFirm.netWithdrawableUsd, cop.trm)}.`
+            : ""),
         propFirm.breached
           ? "Se superó un límite de drawdown en el ciclo: quiebre latched, sin retiro estimable."
           : propFirm.pnlUsd > 0
@@ -100,13 +112,20 @@ function describeReport(
     `Cuenta ${report.accountName}.`,
     axiDescription,
     propFirmDescription,
-    `Resultado neto ${netResult}, ${report.statusLabel.toLowerCase()}.`,
+    `Resultado neto ${netResult}${
+      cop && (displayMode === "USD" || displayMode === "BOTH")
+        ? ` (${formatCopEquivalent(summary.totalUsd, cop.trm)})`
+        : ""
+    }, ${report.statusLabel.toLowerCase()}.`,
     `${summary.totalTrades} operaciones: ${summary.wins} ganadas, ${summary.losses} perdidas y ${summary.breakEven} break even.`,
     `Win rate ${summary.winRateLabel} (${summary.proportionLabel}).`,
     breakdown.length > 0
       ? `Desglose: ${breakdown}.`
       : "Sin operaciones registradas en este período.",
-  ].join(" ");
+    cop ? `TRM aplicada: ${formatCop(cop.trm)} por USD.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**
@@ -119,6 +138,7 @@ export function ReportInfographicCanvas({
   displayMode,
 }: ReportInfographicCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { settings: copSettings } = useCopCurrency();
   const [logicalHeight, setLogicalHeight] = useState(REPORT_INFOGRAPHIC_MIN_HEIGHT);
   const [previewReady, setPreviewReady] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -126,7 +146,11 @@ export function ReportInfographicCanvas({
   const [exportError, setExportError] = useState<string | null>(null);
   const descriptionId = `report-description-${useId().replace(/:/g, "")}`;
 
-  const description = describeReport(report, displayMode);
+  const copConversion = useMemo(
+    () => resolveCopConversion(copSettings, report.currency),
+    [copSettings, report.currency],
+  );
+  const description = describeReport(report, displayMode, copConversion);
   const exportRatio = chooseReportExportPixelRatio(logicalHeight);
   const exportWidth = REPORT_INFOGRAPHIC_WIDTH * exportRatio;
   const exportHeight = Math.round(logicalHeight * exportRatio);
@@ -156,9 +180,16 @@ export function ReportInfographicCanvas({
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
-      const measured = computeReportInfographicLayout(ctx, report, { displayMode });
+      const measured = computeReportInfographicLayout(ctx, report, {
+        displayMode,
+        cop: copConversion,
+      });
       canvas.height = Math.round(measured.height * ratio);
-      drawPerformanceReportInfographic(ctx, report, { displayMode, pixelRatio: ratio });
+      drawPerformanceReportInfographic(ctx, report, {
+        displayMode,
+        pixelRatio: ratio,
+        cop: copConversion,
+      });
       if (cancelled) return;
 
       setLogicalHeight(measured.height);
@@ -169,7 +200,7 @@ export function ReportInfographicCanvas({
     return () => {
       cancelled = true;
     };
-  }, [report, displayMode]);
+  }, [report, displayMode, copConversion]);
 
   const handleDownload = useCallback(async () => {
     if (exporting) return;
@@ -178,7 +209,11 @@ export function ReportInfographicCanvas({
     setExportError(null);
 
     try {
-      const downloaded = await downloadPerformanceReportPng(report, displayMode);
+      const downloaded = await downloadPerformanceReportPng(
+        report,
+        displayMode,
+        copConversion,
+      );
       setNotice(
         `Infografía descargada: ${downloaded.filename} · ${downloaded.width}×${downloaded.height} px.`,
       );
@@ -190,7 +225,7 @@ export function ReportInfographicCanvas({
     } finally {
       setExporting(false);
     }
-  }, [displayMode, exporting, report]);
+  }, [copConversion, displayMode, exporting, report]);
 
   return (
     <div className="w-full">

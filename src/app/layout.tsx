@@ -4,6 +4,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./globals.css";
 import { PwaInstallListener } from "@/components/pwa/PwaInstallListener";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
+import { CopCurrencyProvider } from "@/components/providers/CopCurrencyProvider";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
@@ -80,7 +81,7 @@ export default function RootLayout({
       </head>
       <body>
         <ThemeProvider>
-          {children}
+          <CopCurrencyProvider>{children}</CopCurrencyProvider>
           <PwaInstallListener />
           <ServiceWorkerRegistrar />
         </ThemeProvider>

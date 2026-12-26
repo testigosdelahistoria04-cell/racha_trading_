@@ -4,6 +4,11 @@ import {
   type AxiSelectProjection,
 } from "./axiSelect";
 import {
+  buildPropFirmReportSummary,
+  resolvePropFirmAccountSettings,
+  type PropFirmReportSummary,
+} from "./propFirmAccount";
+import {
   MONTH_NAMES_ES,
   buildMonthCells,
   chunkIntoWeeks,
@@ -72,7 +77,24 @@ export type MonthlyReportPortfolio = Pick<
 } & Partial<
   Pick<
     Portfolio,
-    "es_axi_select" | "axi_fase" | "axi_multiplicador" | "axi_profit_share"
+    | "es_axi_select"
+    | "axi_fase"
+    | "axi_multiplicador"
+    | "axi_profit_share"
+    | "es_prop_firm"
+    | "prop_fases"
+    | "prop_fase_actual"
+    | "prop_objetivo_f1_pct"
+    | "prop_objetivo_f2_pct"
+    | "prop_dias_minimos"
+    | "prop_dd_diario_pct"
+    | "prop_dd_total_pct"
+    | "prop_dd_tipo"
+    | "prop_profit_split"
+    | "prop_frecuencia_pago"
+    | "prop_fee_monto"
+    | "prop_riesgo_evaluacion_pct"
+    | "prop_riesgo_fondeada_pct"
   >
 >;
 
@@ -125,6 +147,8 @@ export type MonthlyReportSummary = {
   breakEven: number;
   totalR: number;
   totalUsd: number;
+  /** 1R en $ al cierre del mes (equity final × riesgo si compone; si no, capital × riesgo). */
+  oneRUsd: number;
   winRatePct: number | null;
   /** R medio por operación. */
   expectancyR: number | null;
@@ -170,6 +194,11 @@ export type MonthlyReport = {
   hasActivity: boolean;
   /** Proyección Axi Select del mes; null si la cuenta no es del programa. */
   axiSelect: AxiSelectProjection | null;
+  /**
+   * Retiro Prop Firm del mes; solo existe en cuentas de fondeo CFD en etapa
+   * Fondeada. Usa el PnL acumulado del ciclo vigente × Profit Split.
+   */
+  propFirm: PropFirmReportSummary | null;
 };
 
 function normalizeReportNow(value?: Date | string | number): Date {
@@ -318,6 +347,8 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
   // 2) Replay de equity de la cuenta completa; se acumula solo lo del mes.
   const monthPrefix = `${monthKey}-`;
   const monthStart = `${monthKey}-01`;
+  const propFirmSettings = resolvePropFirmAccountSettings(portfolio);
+  const DRAWDOWN_EPSILON = 1e-9;
 
   let equity = capitalBase;
   let equityAtMonthStart: number | null = null;
@@ -327,6 +358,13 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
   let monthFinalEquity = capitalBase;
   let maxDrawdownUsd = 0;
   let maxDrawdownPct = 0;
+  // Seguimiento del ciclo Prop Firm vigente hasta el cierre del mes auditado.
+  // Solo se usa cuando `propFirmSettings.activa` es true.
+  let cyclePeakEquity = capitalBase;
+  let cyclePnlThroughMonth = 0;
+  let cycleBreached = false;
+  let dayStartEquity = capitalBase;
+  let previousTradeDate: string | null = null;
 
   let trades = 0;
   let wins = 0;
@@ -339,6 +377,11 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
   const assetAccumulators = new Map<string, AssetAccumulator>();
 
   for (const trade of included) {
+    if (trade.fecha !== previousTradeDate) {
+      dayStartEquity = equity;
+      previousTradeDate = trade.fecha;
+    }
+
     // Equity inmediatamente antes de la primera operación del mes o posterior.
     if (equityAtMonthStart === null && trade.fecha >= monthStart) {
       equityAtMonthStart = equity;
@@ -349,6 +392,28 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
       (compounding ? Math.max(0, equity) : Math.max(0, capitalBase)) * riskFraction;
     const pnlUsd = trade.resultadoR * riskDollars;
     equity += pnlUsd;
+
+    if (equity > cyclePeakEquity) cyclePeakEquity = equity;
+    // El reporte de un mes histórico no debe mirar operaciones posteriores.
+    if (trade.fecha.slice(0, 7) <= monthKey) {
+      cyclePnlThroughMonth = equity - capitalBase;
+      if (propFirmSettings.activa) {
+        const dailyDrawdownPct =
+          dayStartEquity > 0
+            ? ((dayStartEquity - equity) / dayStartEquity) * 100
+            : 100;
+        const totalReference =
+          propFirmSettings.ddTipo === "trailing" ? cyclePeakEquity : capitalBase;
+        const totalDrawdownPct =
+          totalReference > 0 ? ((totalReference - equity) / totalReference) * 100 : 100;
+        if (
+          dailyDrawdownPct >= propFirmSettings.ddDiarioPct - DRAWDOWN_EPSILON ||
+          totalDrawdownPct >= propFirmSettings.ddTotalPct - DRAWDOWN_EPSILON
+        ) {
+          cycleBreached = true;
+        }
+      }
+    }
 
     if (!isInMonth) continue;
 
@@ -468,6 +533,8 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
     breakEven,
     totalR,
     totalUsd,
+    oneRUsd:
+      Math.max(0, compounding ? finalEquityUsd : capitalBase) * riskFraction,
     winRatePct: trades > 0 ? (wins / trades) * 100 : null,
     expectancyR: trades > 0 ? totalR / trades : null,
     profitFactor: grossLossR > 0 ? grossProfitR / grossLossR : null,
@@ -506,6 +573,10 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
     axiSelect: buildAxiSelectProjectionForPortfolio(portfolio, {
       capitalBase,
       basePnlUsd: summary.totalUsd,
+    }),
+    propFirm: buildPropFirmReportSummary(portfolio, summary.totalUsd, {
+      cyclePnlUsd: cyclePnlThroughMonth,
+      breached: cycleBreached,
     }),
   };
 }

@@ -8,6 +8,7 @@ import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { InstallAppCard } from "@/components/pwa/InstallAppCard";
 import { MonthlyReportCard } from "@/components/report/MonthlyReportCard";
 import { AppearanceCard } from "@/components/settings/AppearanceCard";
+import { CopCurrencyCard } from "@/components/settings/CopCurrencyCard";
 import { DemoDataCard } from "@/components/settings/DemoDataCard";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { CsvExportRow } from "@/lib/csvExport";
@@ -80,6 +81,7 @@ export function SettingsView() {
       <div className="mt-7 grid items-start gap-4 sm:mt-8 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] xl:gap-5">
         <div className="space-y-4 xl:space-y-5">
           <AppearanceCard />
+          <CopCurrencyCard />
 
           {/* Sesión */}
           <section
