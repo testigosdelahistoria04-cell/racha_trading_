@@ -67,6 +67,19 @@ function describeReport(
         .filter(Boolean)
         .join(" ")
     : "";
+  const propFirm = report.propFirm;
+  const propFirmDescription = propFirm
+    ? [
+        `Cuenta de Fondeo CFD en etapa Fondeada.`,
+        `Ganancia neta retirable ${formatReportMoneyAmount(
+          propFirm.netWithdrawableUsd,
+          report.currency,
+        )} con ${formatReportPercent(propFirm.profitSplit * 100)} Profit Split.`,
+        propFirm.pnlUsd > 0
+          ? `Ganancia del período ${formatReportMoney(propFirm.pnlUsd, report.currency)} antes del Profit Split.`
+          : `El período no tiene ganancia positiva: la ganancia neta retirable es ${formatReportMoneyAmount(0, report.currency)}.`,
+      ].join(" ")
+    : "";
   const breakdown = report.breakdown
     .map((row) => {
       const result = resultForMode(report, displayMode, row.resultR, row.resultUsd);
@@ -80,6 +93,7 @@ function describeReport(
     `${report.reportLabel.toLowerCase()}: ${report.periodLabel}, hora Bogotá.`,
     `Cuenta ${report.accountName}.`,
     axiDescription,
+    propFirmDescription,
     `Resultado neto ${netResult}, ${report.statusLabel.toLowerCase()}.`,
     `${summary.totalTrades} operaciones: ${summary.wins} ganadas, ${summary.losses} perdidas y ${summary.breakEven} break even.`,
     `Win rate ${summary.winRateLabel} (${summary.proportionLabel}).`,

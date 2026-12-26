@@ -16,7 +16,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  PROP_FIRM_RISK_OPTIONS,
   summarizePropFirmPayoutsByYear,
   type PropFirmConfig,
   type PropFirmOutcome,
@@ -24,6 +23,7 @@ import {
   type PropFirmRiskRow,
   type PropFirmSimulation,
 } from "@/lib/propFirmSimulator";
+import { useState } from "react";
 import { PropFirmBalanceChart } from "@/components/funding/PropFirmBalanceChart";
 import {
   cn,
@@ -979,6 +979,19 @@ function riskResultCopy(simulation: PropFirmSimulation): { label: string; tone: 
   }
 }
 
+type RiskOptimizerMode = "grid" | "evaluation" | "funded";
+
+function compactRiskPct(value: number): string {
+  const decimals = Number.isInteger(value)
+    ? 0
+    : Number.isInteger(value * 10)
+      ? 1
+      : Number.isInteger(value * 100)
+        ? 2
+        : 3;
+  return `${formatNumber(value, decimals)}%`;
+}
+
 function RiskOptimizer({
   config,
   rows,
@@ -986,10 +999,58 @@ function RiskOptimizer({
   config: PropFirmConfig;
   rows: PropFirmRiskRow[];
 }) {
+  const [mode, setMode] = useState<RiskOptimizerMode>("grid");
   if (rows.length === 0) return null;
-  const noFastest = rows.every((row) => !row.fastest);
-  const noHighest = rows.every((row) => !row.highestPayout);
+
+  const sameRisk = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+  // En Directo a Fondeada no existe el riesgo de evaluación: si el usuario
+  // venía del modo «Varía evaluación», se vuelve a la matriz completa.
+  const activeMode: RiskOptimizerMode =
+    config.phases === 0 && mode === "evaluation" ? "grid" : mode;
+  const visibleRows =
+    activeMode === "grid"
+      ? rows
+      : activeMode === "evaluation"
+        ? rows.filter((row) => sameRisk(row.fundedRiskPct, config.fundedRiskPct))
+        : rows.filter((row) => sameRisk(row.evaluationRiskPct, config.evaluationRiskPct));
+  const noFastest = visibleRows.every((row) => !row.fastest);
+  const noHighest = visibleRows.every((row) => !row.highestPayout);
   const th = "whitespace-nowrap px-3 py-2.5 font-mono text-[8px] font-medium uppercase tracking-[0.08em] text-dim";
+  const modeOptions: Array<{ id: RiskOptimizerMode; label: string; title: string }> = [
+    {
+      id: "grid",
+      label: "Matriz completa",
+      title: "Combina todos los riesgos de evaluación con todos los de fondeada",
+    },
+    ...(config.phases === 0
+      ? []
+      : [
+          {
+            id: "evaluation" as const,
+            label: "Varía evaluación",
+            title: `Fija el riesgo de fondeada en ${compactRiskPct(
+              config.fundedRiskPct,
+            )} y varía el de evaluación`,
+          },
+        ]),
+    {
+      id: "funded",
+      label: "Varía fondeada",
+      title: `Fija el riesgo de evaluación en ${compactRiskPct(
+        config.evaluationRiskPct,
+      )} y varía el de fondeada`,
+    },
+  ];
+  const modeDescription =
+    activeMode === "grid"
+      ? "Cada fila combina un riesgo de evaluación (Fase 1 y Fase 2) con uno de cuenta fondeada (desde su primer trade)."
+      : activeMode === "evaluation"
+        ? `Con el riesgo de fondeada fijo en ${compactRiskPct(
+            config.fundedRiskPct,
+          )}, cambia solo el riesgo de evaluación.`
+        : `Con el riesgo de evaluación fijo en ${compactRiskPct(
+            config.evaluationRiskPct,
+          )}, cambia solo el riesgo de fondeada.`;
 
   return (
     <section className="surface-card p-5 sm:p-6" aria-labelledby="fondeo-risk-title">
@@ -1006,25 +1067,51 @@ function RiskOptimizer({
             Buscador de riesgo óptimo
           </h2>
           <p className="mt-1 text-[11px] leading-relaxed text-dim">
-            Misma selección de activos, reglas, capital y split. Solo cambia el riesgo por trade:{" "}
-            {PROP_FIRM_RISK_OPTIONS.map((risk) =>
-              formatNumber(risk, Number.isInteger(risk) ? 0 : 1),
-            ).join(" % · ")}
-            {" %."}
+            Misma selección de activos, reglas, capital y split. {modeDescription}
           </p>
         </div>
       </div>
 
-      <div className="mt-4 overflow-x-auto rounded-[18px] border border-line bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint" tabIndex={0} role="region" aria-label="Comparativa de riesgo por trade">
-        <table className="w-full min-w-[520px] border-collapse text-left text-[11px]">
+      <div
+        role="group"
+        aria-label="Modos del buscador de riesgo"
+        className="mt-3 flex flex-wrap gap-1.5"
+      >
+        {modeOptions.map((option) => {
+          const active = activeMode === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={active}
+              title={option.title}
+              onClick={() => setMode(option.id)}
+              className={cn(
+                "min-h-9 rounded-full border px-3 font-mono text-[9.5px] font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                active
+                  ? "border-mint/40 bg-mint/[0.1] text-mint"
+                  : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+              )}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-3 overflow-x-auto rounded-[18px] border border-line bg-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint" tabIndex={0} role="region" aria-label="Comparativa de doble riesgo: evaluación y cuenta fondeada">
+        <table className="w-full min-w-[600px] border-collapse text-left text-[11px]">
           <caption className="sr-only">
-            Comparativa del mismo challenge con riesgos de 0,5 %, 1 %, 1,5 %, 2 % y 2,5 % por
-            operación: resultado, días hasta fondeo y total neto retirado.
+            Comparativa del mismo challenge combinando riesgos de evaluación y de cuenta
+            fondeada: resultado, días hasta fondeo y total neto retirado.
           </caption>
           <thead>
             <tr className="border-b border-line">
               <th scope="col" className={th}>
-                Riesgo / trade
+                Riesgo evaluación
+              </th>
+              <th scope="col" className={th}>
+                Riesgo fondeada
               </th>
               <th scope="col" className={th}>
                 Resultado
@@ -1038,13 +1125,15 @@ function RiskOptimizer({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
+            {visibleRows.map((row) => {
               const result = riskResultCopy(row.simulation);
               const tone = TONE[result.tone];
-              const isCurrent = Math.abs(row.riskPct - config.riskPct) < 1e-9;
+              const isCurrent =
+                sameRisk(row.evaluationRiskPct, config.evaluationRiskPct) &&
+                sameRisk(row.fundedRiskPct, config.fundedRiskPct);
               return (
                 <tr
-                  key={row.riskPct}
+                  key={`${row.evaluationRiskPct}-${row.fundedRiskPct}`}
                   className={cn(
                     "border-b border-line/70 align-top last:border-b-0",
                     row.fastest ? "bg-mint/[0.035]" : isCurrent ? "bg-veil" : "",
@@ -1058,11 +1147,11 @@ function RiskOptimizer({
                           isCurrent ? "text-mint" : "text-ink",
                         )}
                       >
-                        {formatNumber(row.riskPct, Number.isInteger(row.riskPct) ? 0 : 1)}%
+                        {compactRiskPct(row.evaluationRiskPct)}
                       </span>
                       {isCurrent ? (
                         <span className="rounded-full border border-mint/30 bg-mint/[0.08] px-1.5 py-0.5 font-mono text-[7.5px] font-medium uppercase tracking-[0.08em] text-mint">
-                          Tu riesgo
+                          Tu combinación
                         </span>
                       ) : null}
                     </span>
@@ -1081,6 +1170,9 @@ function RiskOptimizer({
                       </span>
                     ) : null}
                   </th>
+                  <td className="px-3 py-3 align-top font-mono text-[13px] font-semibold tabular-nums text-ink">
+                    {compactRiskPct(row.fundedRiskPct)}
+                  </td>
                   <td className="px-3 py-3 align-top">
                     <span
                       className={cn(
@@ -1119,16 +1211,22 @@ function RiskOptimizer({
           </tbody>
         </table>
       </div>
+      {visibleRows.length === 0 ? (
+        <p className="mt-3 text-[10.5px] leading-relaxed text-dim">
+          No hay combinaciones para este modo con los riesgos actuales. Prueba «Matriz
+          completa».
+        </p>
+      ) : null}
 
       <p className="mt-3 text-[10px] leading-relaxed text-dim">
         <span className="font-semibold text-mint">Más rápida</span> = menor tiempo hasta fondeo
-        entre los riesgos que siguen fondeados al final del histórico.{" "}
+        entre las combinaciones que siguen fondeadas al final del histórico.{" "}
         <span className="font-semibold text-gold">Mayor retiro</span> = mayor total neto retirado
-        (incluye el reembolso del fee). Los riesgos que se queman no optan a «más rápida».
+        (incluye el reembolso del fee). Las combinaciones que se queman no optan a «más rápida».
         {noFastest
-          ? " Ningún riesgo de la lista termina fondeado y vivo con este histórico."
+          ? " Ninguna combinación de la lista termina fondeada y viva con este histórico."
           : ""}
-        {noHighest ? " Ningún riesgo genera retiros con este histórico." : ""}
+        {noHighest ? " Ninguna combinación genera retiros con este histórico." : ""}
       </p>
     </section>
   );

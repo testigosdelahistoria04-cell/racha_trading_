@@ -194,11 +194,18 @@ function FundedBlock({ progress }: { progress: PropFirmLiveProgress }) {
 export function PropFirmSummaryCard({
   portfolio,
   analytics,
+  riskPct,
 }: {
   portfolio: Portfolio;
   analytics: TradingAnalytics;
+  /** Riesgo vigente de la etapa (puntos porcentuales), incluido el simulado en vivo. */
+  riskPct?: number;
 }) {
-  const progress = buildPropFirmLiveProgress(portfolio, analytics);
+  const progress = buildPropFirmLiveProgress(
+    portfolio,
+    analytics,
+    riskPct !== undefined ? { riskPct } : undefined,
+  );
   if (!progress) return null;
 
   const { currency, settings, dailyDd, totalDd } = progress;

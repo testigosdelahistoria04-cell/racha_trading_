@@ -94,6 +94,8 @@ function ActiveStartDateBadge({
         prop_profit_split: portfolio.prop_profit_split,
         prop_frecuencia_pago: portfolio.prop_frecuencia_pago,
         prop_fee_monto: portfolio.prop_fee_monto,
+        prop_riesgo_evaluacion_pct: portfolio.prop_riesgo_evaluacion_pct,
+        prop_riesgo_fondeada_pct: portfolio.prop_riesgo_fondeada_pct,
       },
       pairs,
     );

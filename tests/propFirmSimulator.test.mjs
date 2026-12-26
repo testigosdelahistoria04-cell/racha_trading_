@@ -5,6 +5,8 @@ import {
   DEFAULT_PROP_FIRM_CONFIG,
   PAYOUT_INTERVAL_DAYS,
   PROP_FIRM_PRESETS,
+  PROP_FIRM_EVALUATION_RISK_OPTIONS,
+  PROP_FIRM_FUNDED_RISK_OPTIONS,
   PROP_FIRM_RISK_OPTIONS,
   addPropFirmDays,
   addPropFirmMonths,
@@ -55,12 +57,16 @@ function makeTrade(overrides = {}) {
 
 /** Configuración base sin drawdown efectivo (límites al 100%) y sin mínimo de días. */
 function makeConfig(overrides = {}) {
+  // `riskPct` es el nombre anterior al doble riesgo: si una prueba antigua lo
+  // usa, se aplica el mismo riesgo en ambas etapas.
+  const { riskPct, ...rest } = overrides;
   return {
     presetId: "personalizada",
     capital: 10_000,
     systemId: "sys-05",
     systemAssetIds: [101],
-    riskPct: 1,
+    evaluationRiskPct: riskPct ?? 1,
+    fundedRiskPct: riskPct ?? 1,
     compounding: false,
     phases: 1,
     phase1TargetPct: 8,
@@ -75,7 +81,7 @@ function makeConfig(overrides = {}) {
     onDemandTargetPct: 5,
     feeRefund: 0,
     startDate: null,
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -107,6 +113,8 @@ test("presets: valores orientativos y edición total sin perder los datos de la 
     ],
   );
   assert.deepEqual([...PROP_FIRM_RISK_OPTIONS], [0.5, 1, 1.5, 2, 2.5]);
+  assert.deepEqual([...PROP_FIRM_EVALUATION_RISK_OPTIONS], [0.5, 1, 1.5, 2, 2.5]);
+  assert.deepEqual([...PROP_FIRM_FUNDED_RISK_OPTIONS], [0.25, 0.5, 0.75, 1, 1.5]);
   assert.deepEqual({ ...PAYOUT_INTERVAL_DAYS }, { quincenal: 14, mensual: 30 });
   assert.equal(findPropFirmPreset("personalizada"), null);
   assert.equal(findPropFirmPreset("clasico-10-5").targetLabel, "10% / 5%");
@@ -115,7 +123,8 @@ test("presets: valores orientativos y edición total sin perder los datos de la 
     assert.equal(DEFAULT_PROP_FIRM_CONFIG[field], value, `default.${field}`);
   }
   assert.equal(DEFAULT_PROP_FIRM_CONFIG.capital, 10_000);
-  assert.equal(DEFAULT_PROP_FIRM_CONFIG.riskPct, 1);
+  assert.equal(DEFAULT_PROP_FIRM_CONFIG.evaluationRiskPct, 1.5);
+  assert.equal(DEFAULT_PROP_FIRM_CONFIG.fundedRiskPct, 0.75);
   assert.equal(DEFAULT_PROP_FIRM_CONFIG.compounding, true);
 
   const base = {
@@ -123,7 +132,8 @@ test("presets: valores orientativos y edición total sin perder los datos de la 
     capital: 25_000,
     systemId: "sys-075",
     systemAssetIds: [7, 8],
-    riskPct: 1.5,
+    evaluationRiskPct: 1.8,
+    fundedRiskPct: 0.9,
     compounding: false,
     feeRefund: 500,
     startDate: "2025-02-03",
@@ -140,7 +150,8 @@ test("presets: valores orientativos y edición total sin perder los datos de la 
   assert.equal(applied.capital, 25_000);
   assert.equal(applied.systemId, "sys-075");
   assert.deepEqual(applied.systemAssetIds, [7, 8]);
-  assert.equal(applied.riskPct, 1.5);
+  assert.equal(applied.evaluationRiskPct, 1.8);
+  assert.equal(applied.fundedRiskPct, 0.9);
   assert.equal(applied.compounding, false);
   assert.equal(applied.feeRefund, 500);
   assert.equal(applied.startDate, "2025-02-03");
@@ -168,9 +179,12 @@ test("validación: cada campo editable informa de su error y los campos inactivo
 
   assert.ok(fieldsFor({ capital: 0 }).includes("capital"));
   assert.ok(fieldsFor({ capital: Number.NaN }).includes("capital"));
-  assert.ok(fieldsFor({ riskPct: 0 }).includes("riskPct"));
-  assert.ok(fieldsFor({ riskPct: 100.1 }).includes("riskPct"));
-  assert.ok(fieldsFor({ riskPct: Number.NaN }).includes("riskPct"));
+  assert.ok(fieldsFor({ evaluationRiskPct: 0 }).includes("evaluationRiskPct"));
+  assert.ok(fieldsFor({ evaluationRiskPct: 100.1 }).includes("evaluationRiskPct"));
+  assert.ok(fieldsFor({ evaluationRiskPct: Number.NaN }).includes("evaluationRiskPct"));
+  assert.ok(fieldsFor({ fundedRiskPct: 0 }).includes("fundedRiskPct"));
+  assert.ok(fieldsFor({ fundedRiskPct: 100.1 }).includes("fundedRiskPct"));
+  assert.ok(fieldsFor({ fundedRiskPct: Number.NaN }).includes("fundedRiskPct"));
   assert.ok(fieldsFor({ phases: 2, phase1TargetPct: 0 }).includes("phase1TargetPct"));
   assert.ok(fieldsFor({ phases: 2, phase2TargetPct: Number.NaN }).includes("phase2TargetPct"));
   assert.ok(fieldsFor({ phases: 2, phase1MinDays: -1 }).includes("phase1MinDays"));
@@ -209,7 +223,9 @@ test("validación: cada campo editable informa de su error y los campos inactivo
     fieldsFor({ payoutFrequency: "quincenal", onDemandTargetPct: Number.NaN }),
     [],
   );
-  for (const issue of validatePropFirmConfig(makeConfig({ capital: 0, riskPct: -1 }))) {
+  for (const issue of validatePropFirmConfig(
+    makeConfig({ capital: 0, evaluationRiskPct: -1, fundedRiskPct: 0 }),
+  )) {
     assert.ok(issue.message.length > 10, "mensaje legible");
   }
 });
@@ -1087,69 +1103,210 @@ function riskConfig(overrides = {}) {
   });
 }
 
-test("buscador de riesgo: prueba 0,5 / 1 / 1,5 / 2 / 2,5 %, marca la más rápida viva y la de mayor retiro", () => {
+test("doble riesgo: la evaluación aplica en Fase 1 y Fase 2; la fondeada, desde su primer trade", () => {
+  const wins = (count) =>
+    Array.from({ length: count }, (_, index) =>
+      makeTrade({
+        id: `dual-risk-${index}`,
+        fecha_operativa: addPropFirmDays("2026-01-01", index),
+        resultado_r: 1,
+      }),
+    );
+  const base = {
+    compounding: false,
+    phase1TargetPct: 5,
+    phase2TargetPct: 5,
+    phase1MinDays: 0,
+    phase2MinDays: 0,
+    maxDailyLossPct: 100,
+    maxTotalLossPct: 100,
+    evaluationRiskPct: 10,
+    fundedRiskPct: 1,
+  };
+
+  // Una fase: el +10 % de evaluación aprueba el día 1 y reinicia el balance.
+  // El día 2 ya es Fondeada: +1 % (100 $) y el día 3 otro +1 % (100 $).
+  const onePhase = simulate(wins(3), { ...base, phases: 1 });
+  assert.equal(onePhase.phases[0].status, "aprobada");
+  assert.equal(onePhase.phases[0].endBalance, 11_000);
+  assert.equal(onePhase.approvalDate, "2026-01-01");
+  assert.equal(onePhase.fundedStartDate, "2026-01-02");
+  assert.equal(onePhase.funded?.firstTradeDate, "2026-01-02");
+  assert.equal(onePhase.finalBalance, 10_200);
+  assert.equal(onePhase.totalWithdrawn, 0);
+
+  // Dos fases: la Fase 2 sigue usando el 10 % de evaluación (1 % no llegaría
+  // al 5 %); sólo el día 3, ya fondeada, pasa al 1 %.
+  const twoPhases = simulate(wins(4), { ...base, phases: 2 });
+  assert.deepEqual(
+    twoPhases.phases.map((phase) => phase.status),
+    ["aprobada", "aprobada"],
+  );
+  assert.equal(twoPhases.phases[0].endBalance, 11_000);
+  assert.equal(twoPhases.phases[1].endBalance, 11_000);
+  assert.equal(twoPhases.phases[1].endDate, "2026-01-02");
+  assert.equal(twoPhases.fundedStartDate, "2026-01-03");
+  assert.equal(twoPhases.funded?.firstTradeDate, "2026-01-03");
+  assert.equal(twoPhases.finalBalance, 10_200);
+  assert.equal(twoPhases.tradesSimulated, 4);
+
+  // Directo a Fondeada: el primer trade ya usa el riesgo de fondeada.
+  const direct = simulate(wins(2), { ...base, phases: 0 });
+  assert.equal(direct.funded?.firstTradeDate, "2026-01-01");
+  assert.equal(direct.finalBalance, 10_200);
+
+  // Con interés compuesto el riesgo de fondeada se recalcula sobre el equity.
+  const compounded = simulate(wins(3), { ...base, phases: 1, compounding: true });
+  assert.equal(compounded.finalBalance, 10_201);
+});
+
+test("buscador de doble riesgo: matriz 5×5, días según evaluación, retiros según fondeada y cada combinación simulada", () => {
   const trades = buildRiskScenario();
   const config = riskConfig();
   const rows = comparePropFirmRisk({ trades, config });
 
-  assert.deepEqual(rows.map((row) => row.riskPct), [0.5, 1, 1.5, 2, 2.5]);
-  assert.deepEqual(rows.map((row) => row.outcome), [
+  assert.equal(rows.length, 25);
+  assert.deepEqual(
+    [...new Set(rows.map((row) => row.evaluationRiskPct))],
+    [0.5, 1, 1.5, 2, 2.5],
+  );
+  assert.deepEqual(
+    [...new Set(rows.map((row) => row.fundedRiskPct))],
+    [0.25, 0.5, 0.75, 1, 1.5],
+  );
+
+  // Con el mismo riesgo de fondeada, los días hasta fondeada dependen sólo
+  // del riesgo de evaluación; el 2,5 % se quema durante la evaluación.
+  const sameFunded = rows
+    .filter((row) => row.fundedRiskPct === 0.5)
+    .sort((a, b) => a.evaluationRiskPct - b.evaluationRiskPct);
+  assert.deepEqual(
+    sameFunded.map((row) => row.totalDaysToFunded),
+    [34, 21, 18, 15, null],
+  );
+  assert.deepEqual(sameFunded.map((row) => row.outcome), [
     "fondeada",
     "fondeada",
     "fondeada",
     "fondeada",
     "quemada",
   ]);
-  assert.deepEqual(rows.map((row) => row.totalDaysToFunded), [34, 21, 18, 15, null]);
-  assert.deepEqual(rows.map((row) => row.totalPayouts), [2, 3, 3, 3, 0]);
-
-  const expectedWithdrawn = [1160, 3440, 5160, 6880, 0];
-  rows.forEach((row, index) => {
-    approx(row.totalWithdrawn, expectedWithdrawn[index], 1e-6, `riesgo ${row.riskPct}`);
-    assert.equal(row.totalWithdrawn, row.simulation.totalWithdrawn);
-    assert.equal(row.totalDaysToFunded, row.simulation.totalDaysToFunded);
-    if (index < 4) assert.equal(row.reachedFunded, true);
-  });
-
-  // El de 2,5 % se quema el 4.º día por DD total (−10 %), sin retiros.
-  const burned = rows[4].simulation;
-  assert.equal(burned.burned, true);
+  const burned = sameFunded[4].simulation;
+  assert.equal(burned.breach?.stage, "evaluacion");
   assert.equal(burned.breach?.date, addPropFirmDays("2026-01-01", 3));
-  assert.equal(burned.breach?.tradingDayInStage, 4);
-  assert.deepEqual(burned.breach?.limitTypes, ["total"]);
-  approx(burned.breach?.dailyDrawdownPct ?? 0, (250 / 9_250) * 100);
-  approx(burned.breach?.totalDrawdownPct ?? 0, 10);
-  assert.equal(rows[4].totalWithdrawn, 0);
+  assert.equal(sameFunded[4].totalWithdrawn, 0);
 
-  assert.deepEqual(rows.filter((row) => row.fastest).map((row) => row.riskPct), [2]);
-  assert.deepEqual(rows.filter((row) => row.highestPayout).map((row) => row.riskPct), [2]);
-  assert.equal(rows[3].fastest, true);
-  assert.equal(rows[3].highestPayout, true);
-  assert.equal(rows[0].fastest, false);
-  assert.equal(rows[1].highestPayout, false);
+  // Con la misma evaluación, el riesgo de fondeada cambia la supervivencia y
+  // los retiros de la etapa fondeada.
+  const sameEvaluation = rows
+    .filter((row) => row.evaluationRiskPct === 1)
+    .sort((a, b) => a.fundedRiskPct - b.fundedRiskPct);
+  assert.ok(new Set(sameEvaluation.map((row) => row.totalWithdrawn)).size > 1);
+  assert.ok(sameEvaluation.every((row) => row.totalDaysToFunded === 21));
 
-  // Solo cambia el riesgo: la configuración original no se muta.
-  assert.equal(config.riskPct, 1);
-  const manual = simulatePropFirm({ trades, config: { ...config, riskPct: 2 } });
-  assert.equal(manual.totalWithdrawn, rows[3].totalWithdrawn);
-  assert.equal(manual.totalDaysToFunded, rows[3].totalDaysToFunded);
+  // Cada fila es exactamente la simulación de su par de riesgos.
+  for (const row of rows) {
+    const manual = simulatePropFirm({
+      trades,
+      config: {
+        ...config,
+        evaluationRiskPct: row.evaluationRiskPct,
+        fundedRiskPct: row.fundedRiskPct,
+      },
+    });
+    assert.equal(row.totalWithdrawn, manual.totalWithdrawn);
+    assert.equal(row.totalDaysToFunded, manual.totalDaysToFunded);
+    assert.equal(row.totalPayouts, manual.totalPayouts);
+    assert.equal(row.outcome, manual.outcome);
+  }
+
+  // Las marcas se calculan sobre toda la matriz: la más rápida tiene 15 días
+  // (evaluación 2 %) y la de mayor retiro es el máximo retirado de la matriz.
+  const alive = rows.filter(
+    (row) => row.outcome === "fondeada" && row.totalDaysToFunded !== null,
+  );
+  const fastestDays = Math.min(...alive.map((row) => row.totalDaysToFunded));
+  assert.equal(fastestDays, 15);
+  assert.ok(rows.some((row) => row.fastest));
+  assert.ok(
+    rows
+      .filter((row) => row.fastest)
+      .every(
+        (row) =>
+          row.outcome === "fondeada" &&
+          row.totalDaysToFunded === fastestDays &&
+          row.evaluationRiskPct === 2,
+      ),
+  );
+  const maxWithdrawal = Math.max(...rows.map((row) => row.totalWithdrawn));
+  assert.ok(maxWithdrawal > 0);
+  assert.ok(
+    rows
+      .filter((row) => row.highestPayout)
+      .every((row) => Math.abs(row.totalWithdrawn - maxWithdrawal) <= 1e-6),
+  );
+
+  // La configuración original no se muta.
+  assert.equal(config.evaluationRiskPct, 1);
+  assert.equal(config.fundedRiskPct, 1);
+  assert.equal(config.risks, undefined);
 });
 
-test("buscador de riesgo: sin aprobadas vivas no marca «más rápida» y acepta una lista de riesgos propia", () => {
+test("buscador de doble riesgo: listas propias, inclusión de la combinación actual y sin aprobadas vivas", () => {
   const trades = buildRiskScenario();
   const config = riskConfig();
-  const rows = comparePropFirmRisk({ trades, config, risks: [2.5] });
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].outcome, "quemada");
-  assert.equal(rows[0].fastest, false);
-  assert.equal(rows[0].highestPayout, false);
 
-  // El retiro mayor puede venir de una cuenta que luego se quema en fondeada;
-  // la marca de «más rápida» exige seguir viva al final del histórico.
-  const rows2 = comparePropFirmRisk({ trades, config, risks: [2, 2.5] });
-  assert.equal(rows2[1].totalWithdrawn, 0);
-  assert.equal(rows2[0].fastest, true);
-  assert.equal(rows2[0].highestPayout, true);
+  const burned = comparePropFirmRisk({
+    trades,
+    config: riskConfig({ evaluationRiskPct: 2.5, fundedRiskPct: 1 }),
+    evaluationRisks: [2.5],
+    fundedRisks: [1],
+  });
+  assert.equal(burned.length, 1);
+  assert.equal(burned[0].outcome, "quemada");
+  assert.equal(burned[0].totalWithdrawn, 0);
+  assert.equal(burned[0].fastest, false);
+  assert.equal(burned[0].highestPayout, false);
+
+  const paired = comparePropFirmRisk({
+    trades,
+    config,
+    evaluationRisks: [1],
+    fundedRisks: [1.5, 0.5],
+  });
+  assert.deepEqual(
+    paired.map((row) => [row.evaluationRiskPct, row.fundedRiskPct]),
+    [
+      [1, 0.5],
+      [1, 1],
+      [1, 1.5],
+    ],
+  );
+  assert.ok(paired.every((row) => row.totalDaysToFunded === 21));
+
+  // La combinación configurada entra en la matriz aunque no esté en los presets.
+  const custom = riskConfig({ evaluationRiskPct: 1.25, fundedRiskPct: 0.6 });
+  const rows = comparePropFirmRisk({
+    trades,
+    config: custom,
+    evaluationRisks: [1],
+    fundedRisks: [0.5],
+  });
+  assert.deepEqual(
+    rows.map((row) => [row.evaluationRiskPct, row.fundedRiskPct]),
+    [
+      [1, 0.5],
+      [1, 0.6],
+      [1.25, 0.5],
+      [1.25, 0.6],
+    ],
+  );
+  const current = rows.find(
+    (row) => row.evaluationRiskPct === 1.25 && row.fundedRiskPct === 0.6,
+  );
+  assert.ok(current);
+  const manual = simulatePropFirm({ trades, config: custom });
+  assert.equal(current.totalWithdrawn, manual.totalWithdrawn);
 });
 
 /* -------------------------------------------------------------------------- */

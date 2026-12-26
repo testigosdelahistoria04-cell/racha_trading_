@@ -7,8 +7,10 @@
  * mismo resultado.
  *
  * Reglas implementadas (todas configurables):
- *   · Riesgo por trade: % del capital inicial (sin compuesto) o del equity
- *     previo a cada operación (con compuesto). El resultado en $ es
+ *   · Riesgo por trade diferenciado: en Fase 1 y Fase 2 se aplica el riesgo de
+ *     evaluación; desde el primer trade de la etapa Fondeada se aplica el
+ *     riesgo de fondeada. Cada uno es % del capital inicial (sin compuesto) o
+ *     del equity previo a cada operación (con compuesto). El resultado en $ es
  *     `resultado_r × riesgo_en_dólares`.
  *   · Pérdida máxima diaria: sobre el equity al inicio del día operativo
  *     (después de un posible retiro liquidado el día anterior). Se comprueba
@@ -53,8 +55,10 @@ export type PropFirmConfig = {
   systemId: string;
   /** Sesiones configuradas (system_assets.id) que entran en la cuenta. */
   systemAssetIds: number[];
-  /** Porcentaje en puntos: 1 = 1 %. */
-  riskPct: number;
+  /** Riesgo por trade en Fase 1 y Fase 2. Porcentaje en puntos: 1.5 = 1,5 %. */
+  evaluationRiskPct: number;
+  /** Riesgo por trade desde el primer trade de la etapa Fondeada. 0.75 = 0,75 %. */
+  fundedRiskPct: number;
   compounding: boolean;
   phases: PropFirmPhaseCount;
   phase1TargetPct: number;
@@ -101,8 +105,12 @@ export type PropFirmPreset = {
 /** Días naturales entre cortes de pago para las frecuencias programadas. */
 export const PAYOUT_INTERVAL_DAYS = { quincenal: 14, mensual: 30 } as const;
 
-/** Riesgos que prueba automáticamente el «Buscador de riesgo óptimo». */
-export const PROP_FIRM_RISK_OPTIONS = [0.5, 1, 1.5, 2, 2.5] as const;
+/** Riesgos de evaluación que prueba el «Buscador de riesgo óptimo». */
+export const PROP_FIRM_EVALUATION_RISK_OPTIONS = [0.5, 1, 1.5, 2, 2.5] as const;
+/** Alias de los presets de evaluación (nombre anterior al doble riesgo). */
+export const PROP_FIRM_RISK_OPTIONS = PROP_FIRM_EVALUATION_RISK_OPTIONS;
+/** Riesgos de la cuenta fondeada que prueba el «Buscador de riesgo óptimo». */
+export const PROP_FIRM_FUNDED_RISK_OPTIONS = [0.25, 0.5, 0.75, 1, 1.5] as const;
 
 /** Presets orientativos: las condiciones reales varían por empresa y promoción. */
 export const PROP_FIRM_PRESETS: readonly PropFirmPreset[] = [
@@ -171,7 +179,8 @@ export const DEFAULT_PROP_FIRM_CONFIG: PropFirmConfig = {
   capital: 10_000,
   systemId: "",
   systemAssetIds: [],
-  riskPct: 1,
+  evaluationRiskPct: 1.5,
+  fundedRiskPct: 0.75,
   compounding: true,
   ...PROP_FIRM_PRESETS[0].rules,
   feeRefund: 0,
@@ -392,8 +401,25 @@ export function validatePropFirmConfig(config: PropFirmConfig): PropFirmConfigIs
     add("capital", "Usa un capital de hasta $100.000.000.");
   }
 
-  if (!isNumber(config.riskPct) || config.riskPct <= 0 || config.riskPct > 100) {
-    add("riskPct", "El riesgo por trade debe ser mayor que 0 % y hasta 100 %.");
+  if (
+    !isNumber(config.evaluationRiskPct) ||
+    config.evaluationRiskPct <= 0 ||
+    config.evaluationRiskPct > 100
+  ) {
+    add(
+      "evaluationRiskPct",
+      "El riesgo en Evaluación debe ser mayor que 0 % y hasta 100 %.",
+    );
+  }
+  if (
+    !isNumber(config.fundedRiskPct) ||
+    config.fundedRiskPct <= 0 ||
+    config.fundedRiskPct > 100
+  ) {
+    add(
+      "fundedRiskPct",
+      "El riesgo en Cuenta Fondeada debe ser mayor que 0 % y hasta 100 %.",
+    );
   }
 
   if (config.phases !== 0 && config.phases !== 1 && config.phases !== 2) {
@@ -664,7 +690,10 @@ export type PropFirmAnnualSummary = {
 };
 
 export type PropFirmRiskRow = {
-  riskPct: number;
+  /** Riesgo por trade aplicado en Fase 1 y Fase 2 (puntos porcentuales). */
+  evaluationRiskPct: number;
+  /** Riesgo por trade aplicado desde el primer trade fondeado (puntos porcentuales). */
+  fundedRiskPct: number;
   simulation: PropFirmSimulation;
   outcome: PropFirmOutcome;
   reachedFunded: boolean;
@@ -752,11 +781,17 @@ function emptySimulation(config: PropFirmConfig): PropFirmSimulation {
 export function simulatePropFirm({
   trades,
   config,
+  selectedTrades,
 }: {
   trades: readonly PropFirmTrade[];
   config: PropFirmConfig;
+  /**
+   * Selección ya filtrada y ordenada. Uso interno de `comparePropFirmRisk`
+   * para no repetir filtro y ordenación en cada combinación de la matriz.
+   */
+  selectedTrades?: readonly PropFirmTrade[];
 }): PropFirmSimulation {
-  const selected = sortPropFirmTrades(filterPropFirmTrades(trades, config));
+  const selected = selectedTrades ?? sortPropFirmTrades(filterPropFirmTrades(trades, config));
   if (selected.length === 0) return emptySimulation(config);
 
   const days = groupTradesByDay(selected);
@@ -764,7 +799,8 @@ export function simulatePropFirm({
   const lastTradeDate = days[days.length - 1].date;
 
   const capital = config.capital;
-  const riskFraction = config.riskPct / 100;
+  const evaluationRiskFraction = config.evaluationRiskPct / 100;
+  const fundedRiskFraction = config.fundedRiskPct / 100;
   const splitFraction = config.profitSplitPct / 100;
   const trailing = config.totalDdType === "trailing";
   const scheduled = config.payoutFrequency !== "a-demanda";
@@ -879,6 +915,11 @@ export function simulatePropFirm({
     let dayTradesCount = 0;
 
     for (const trade of day.trades) {
+      // La etapa se decide antes de operar: la aprobación de la última fase
+      // ocurre al cierre del día y la fondeada empieza en el siguiente día
+      // operativo, así que su primer trade ya usa el riesgo de fondeada.
+      const riskFraction =
+        stage === "fondeada" ? fundedRiskFraction : evaluationRiskFraction;
       const riskBase = config.compounding ? equity : capital;
       const riskAmount = riskBase * riskFraction;
       const resultR = Number(trade.resultado_r) || 0;
@@ -1135,38 +1176,66 @@ export function simulatePropFirm({
 /*  Comparativa de riesgos y resumen anual                                    */
 /* ========================================================================== */
 
+function sortedUniqueRisks(values: readonly number[], current: number): number[] {
+  const unique = new Set<number>();
+  for (const value of values) {
+    if (Number.isFinite(value) && value > 0) unique.add(value);
+  }
+  if (Number.isFinite(current) && current > 0) unique.add(current);
+  return [...unique].sort((a, b) => a - b);
+}
+
 /**
- * Simula la misma configuración con varios riesgos por trade (por defecto
- * 0,5 / 1 / 1,5 / 2 / 2,5 %) y marca la más rápida en fondearse sin quemarse
- * y la de mayor retiro total. Solo cambia `riskPct`; todo lo demás es igual.
+ * Simula la matriz de riesgos de evaluación × riesgo de fondeada (por defecto
+ * 0,5 / 1 / 1,5 / 2 / 2,5 % de evaluación y 0,25 / 0,5 / 0,75 / 1 / 1,5 % ya
+ * fondeada) y marca la combinación más rápida en fondearse sin quemarse y la
+ * de mayor retiro total. La combinación actual siempre entra en la matriz
+ * aunque su valor no esté en los presets. Solo cambian los dos riesgos; todo
+ * lo demás es igual y la configuración original no se muta.
  */
 export function comparePropFirmRisk({
   trades,
   config,
-  risks = PROP_FIRM_RISK_OPTIONS,
+  evaluationRisks,
+  fundedRisks,
 }: {
   trades: readonly PropFirmTrade[];
   config: PropFirmConfig;
-  risks?: readonly number[];
+  evaluationRisks?: readonly number[];
+  fundedRisks?: readonly number[];
 }): PropFirmRiskRow[] {
-  const rows: PropFirmRiskRow[] = risks.map((riskPct) => {
-    const simulation = simulatePropFirm({
-      trades,
-      config: { ...config, riskPct },
-    });
-    return {
-      riskPct,
-      simulation,
-      outcome: simulation.outcome,
-      reachedFunded: simulation.reachedFunded,
-      burned: simulation.burned,
-      totalDaysToFunded: simulation.totalDaysToFunded,
-      totalWithdrawn: simulation.totalWithdrawn,
-      totalPayouts: simulation.totalPayouts,
-      fastest: false,
-      highestPayout: false,
-    };
-  });
+  const evaluationOptions = sortedUniqueRisks(
+    evaluationRisks ?? PROP_FIRM_EVALUATION_RISK_OPTIONS,
+    config.evaluationRiskPct,
+  );
+  const fundedOptions = sortedUniqueRisks(
+    fundedRisks ?? PROP_FIRM_FUNDED_RISK_OPTIONS,
+    config.fundedRiskPct,
+  );
+  const rows: PropFirmRiskRow[] = [];
+  const selected = sortPropFirmTrades(filterPropFirmTrades(trades, config));
+  for (const evaluationRiskPct of evaluationOptions) {
+    for (const fundedRiskPct of fundedOptions) {
+      const simulation = simulatePropFirm({
+        trades,
+        config: { ...config, evaluationRiskPct, fundedRiskPct },
+        selectedTrades: selected,
+      });
+      rows.push({
+        evaluationRiskPct,
+        fundedRiskPct,
+        simulation,
+        outcome: simulation.outcome,
+        reachedFunded: simulation.reachedFunded,
+        burned: simulation.burned,
+        totalDaysToFunded: simulation.totalDaysToFunded,
+        totalWithdrawn: simulation.totalWithdrawn,
+        totalPayouts: simulation.totalPayouts,
+        fastest: false,
+        highestPayout: false,
+      });
+    }
+  }
 
   const aliveFunded = rows.filter(
     (row) => row.outcome === "fondeada" && row.totalDaysToFunded !== null,

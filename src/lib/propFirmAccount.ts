@@ -37,6 +37,10 @@ export type PropFirmAccountFields = {
   prop_profit_split: number;
   prop_frecuencia_pago: PropFirmAccountPayoutFrequency;
   prop_fee_monto: number;
+  /** Riesgo por operación en Fase 1 y Fase 2, en puntos porcentuales; null = riesgo general. */
+  prop_riesgo_evaluacion_pct: number | null;
+  /** Riesgo por operación desde el primer trade fondeado, en puntos porcentuales; null = riesgo general. */
+  prop_riesgo_fondeada_pct: number | null;
 };
 
 export type PropFirmAccountSettings = {
@@ -52,6 +56,12 @@ export type PropFirmAccountSettings = {
   profitSplit: number;
   frecuenciaPago: PropFirmAccountPayoutFrequency;
   feeMonto: number;
+  /** Riesgo específico de la evaluación (puntos porcentuales); null = usar riesgoBasePct. */
+  riesgoEvaluacionPct: number | null;
+  /** Riesgo específico de la cuenta fondeada (puntos porcentuales); null = usar riesgoBasePct. */
+  riesgoFondeadaPct: number | null;
+  /** `riesgo_por_operacion` de la cuenta convertido a puntos porcentuales (fallback). */
+  riesgoBasePct: number;
 };
 
 export const PROP_FIRM_ACCOUNT_COLUMNS = [
@@ -67,6 +77,8 @@ export const PROP_FIRM_ACCOUNT_COLUMNS = [
   "prop_profit_split",
   "prop_frecuencia_pago",
   "prop_fee_monto",
+  "prop_riesgo_evaluacion_pct",
+  "prop_riesgo_fondeada_pct",
 ] as const satisfies readonly (keyof PropFirmAccountFields)[];
 
 /** Valores por defecto acordados con el esquema SQL. */
@@ -83,6 +95,8 @@ export const PROP_FIRM_ACCOUNT_DEFAULTS: PropFirmAccountFields = {
   prop_profit_split: 0.8,
   prop_frecuencia_pago: "biweekly",
   prop_fee_monto: 0,
+  prop_riesgo_evaluacion_pct: null,
+  prop_riesgo_fondeada_pct: null,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -138,6 +152,13 @@ export function normalizePropFirmAccountFields(source: unknown): PropFirmAccount
     const value = numberValue(row[key], fallback);
     return value > 0 ? value : fallback;
   };
+  const optionalRiskPct = (key: keyof PropFirmAccountFields): number | null => {
+    const raw = row[key];
+    if (raw === null || raw === undefined || raw === "") return null;
+    const value = typeof raw === "number" ? raw : Number(raw);
+    if (!Number.isFinite(value) || value <= 0 || value > 100) return null;
+    return Math.round(value * 1000) / 1000;
+  };
   return {
     es_prop_firm: booleanValue(row.es_prop_firm),
     prop_fases: fases as PropFirmAccountPhaseCount,
@@ -166,11 +187,19 @@ export function normalizePropFirmAccountFields(source: unknown): PropFirmAccount
       defaults.prop_frecuencia_pago,
     ),
     prop_fee_monto: Math.max(0, numberValue(row.prop_fee_monto, defaults.prop_fee_monto)),
+    prop_riesgo_evaluacion_pct: optionalRiskPct("prop_riesgo_evaluacion_pct"),
+    prop_riesgo_fondeada_pct: optionalRiskPct("prop_riesgo_fondeada_pct"),
   };
 }
 
 export function resolvePropFirmAccountSettings(source: unknown): PropFirmAccountSettings {
   const fields = normalizePropFirmAccountFields(source);
+  const row = asRecord(source);
+  const baseFraction = numberValue(row.riesgo_por_operacion, 0.01);
+  const riesgoBasePct =
+    Number.isFinite(baseFraction) && baseFraction > 0
+      ? Math.min(100, baseFraction * 100)
+      : 1;
   return {
     activa: fields.es_prop_firm,
     fases: fields.prop_fases,
@@ -184,12 +213,23 @@ export function resolvePropFirmAccountSettings(source: unknown): PropFirmAccount
     profitSplit: fields.prop_profit_split,
     frecuenciaPago: fields.prop_frecuencia_pago,
     feeMonto: fields.prop_fee_monto,
+    riesgoEvaluacionPct: fields.prop_riesgo_evaluacion_pct,
+    riesgoFondeadaPct: fields.prop_riesgo_fondeada_pct,
+    riesgoBasePct,
   };
 }
 
+/** Porcentaje compacto: 8 → «8%», 1,5 → «1,5%», 0,75 → «0,75%». */
 function percentLabel(value: number): string {
   if (!Number.isFinite(value)) return "—";
-  return formatPercent(value, { decimals: Number.isInteger(value) ? 0 : 2 });
+  const decimals = Number.isInteger(value)
+    ? 0
+    : Number.isInteger(value * 10)
+      ? 1
+      : Number.isInteger(value * 100)
+        ? 2
+        : 3;
+  return formatPercent(value, { decimals });
 }
 
 export function propFirmStageLabel(stage: number): string {
@@ -205,14 +245,59 @@ export function propFirmObjectivePct(settings: PropFirmAccountSettings): number 
   return settings.faseActual === 1 ? settings.objetivoF1Pct : settings.objetivoF2Pct;
 }
 
-/** «Prop Firm · Fase 1 (8% objetivo)» · «Prop Firm · Fondeada (80% Split)». */
-export function propFirmBadgeLabel(settings: PropFirmAccountSettings): string {
+/**
+ * Riesgo (%) aplicado a una etapa: el específico de la etapa o, si es null,
+ * el `riesgo_por_operacion` general de la cuenta.
+ */
+export function propFirmRiskPctForStage(
+  settings: PropFirmAccountSettings,
+  stage: PropFirmAccountStage = settings.faseActual,
+): number {
+  const specific = stage === 3 ? settings.riesgoFondeadaPct : settings.riesgoEvaluacionPct;
+  const fallback =
+    Number.isFinite(settings.riesgoBasePct) && settings.riesgoBasePct > 0
+      ? settings.riesgoBasePct
+      : 1;
+  const value = specific ?? fallback;
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/** Riesgo (%) de la etapa actual de la cuenta. */
+export function propFirmEffectiveRiskPct(settings: PropFirmAccountSettings): number {
+  return propFirmRiskPctForStage(settings, settings.faseActual);
+}
+
+/**
+ * Fracción de riesgo (0–1) que el motor de análisis debe aplicar a la cuenta
+ * activa: riesgo de evaluación en Fase 1/2 y de fondeada en etapa 3. Devuelve
+ * null si la cuenta no es Prop Firm (el llamador conserva su riesgo general).
+ */
+export function propFirmEffectiveRiskFraction(portfolio: unknown): number | null {
+  const settings = resolvePropFirmAccountSettings(portfolio);
+  if (!settings.activa) return null;
+  return propFirmEffectiveRiskPct(settings) / 100;
+}
+
+/**
+ * «Prop Firm · Fase 1 (8% obj · Riesgo 1,5%)» ·
+ * «Prop Firm · Fondeada · 80% Split · Riesgo 0,75%».
+ * `riskPct` permite mostrar el riesgo simulado en vivo, aunque aún no se haya
+ * guardado en la cuenta.
+ */
+export function propFirmBadgeLabel(
+  settings: PropFirmAccountSettings,
+  riskPct?: number,
+): string {
   if (!settings.activa) return "";
+  const risk =
+    riskPct !== undefined && Number.isFinite(riskPct) && riskPct > 0
+      ? riskPct
+      : propFirmEffectiveRiskPct(settings);
   if (settings.faseActual === 3) {
-    return `Prop Firm · Fondeada (${percentLabel(settings.profitSplit * 100)} Split)`;
+    return `Prop Firm · Fondeada · ${percentLabel(settings.profitSplit * 100)} Split · Riesgo ${percentLabel(risk)}`;
   }
   const target = settings.faseActual === 1 ? settings.objetivoF1Pct : settings.objetivoF2Pct;
-  return `Prop Firm · Fase ${settings.faseActual} (${percentLabel(target)} objetivo)`;
+  return `Prop Firm · Fase ${settings.faseActual} (${percentLabel(target)} obj · Riesgo ${percentLabel(risk)})`;
 }
 
 export function propFirmPayoutFrequencyLabel(frequency: PropFirmAccountPayoutFrequency): string {
@@ -237,6 +322,8 @@ export type PropFirmAccountPresetValues = Pick<
   | "prop_dd_tipo"
   | "prop_profit_split"
   | "prop_frecuencia_pago"
+  | "prop_riesgo_evaluacion_pct"
+  | "prop_riesgo_fondeada_pct"
 >;
 
 export type PropFirmAccountPreset = {
@@ -265,6 +352,8 @@ export const PROP_FIRM_ACCOUNT_PRESETS: readonly PropFirmAccountPreset[] = [
       prop_dd_tipo: "static",
       prop_profit_split: 0.8,
       prop_frecuencia_pago: "biweekly",
+      prop_riesgo_evaluacion_pct: 1.5,
+      prop_riesgo_fondeada_pct: 0.75,
     },
   },
   {
@@ -283,6 +372,8 @@ export const PROP_FIRM_ACCOUNT_PRESETS: readonly PropFirmAccountPreset[] = [
       prop_dd_tipo: "static",
       prop_profit_split: 0.8,
       prop_frecuencia_pago: "monthly",
+      prop_riesgo_evaluacion_pct: 1.5,
+      prop_riesgo_fondeada_pct: 0.75,
     },
   },
   {
@@ -301,6 +392,8 @@ export const PROP_FIRM_ACCOUNT_PRESETS: readonly PropFirmAccountPreset[] = [
       prop_dd_tipo: "trailing",
       prop_profit_split: 0.8,
       prop_frecuencia_pago: "biweekly",
+      prop_riesgo_evaluacion_pct: 1.5,
+      prop_riesgo_fondeada_pct: 0.75,
     },
   },
   {
@@ -319,6 +412,8 @@ export const PROP_FIRM_ACCOUNT_PRESETS: readonly PropFirmAccountPreset[] = [
       prop_dd_tipo: "static",
       prop_profit_split: 0.8,
       prop_frecuencia_pago: "biweekly",
+      prop_riesgo_evaluacion_pct: 1.5,
+      prop_riesgo_fondeada_pct: 0.75,
     },
   },
 ];
@@ -380,6 +475,10 @@ function round4(value: number): number {
   return Math.round(value * 10_000) / 10_000;
 }
 
+function round3(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
 /**
  * Proyecta la configuración del simulador /fondeo sobre el esquema de
  * `portfolios`. La cuenta nueva arranca en Fase 1 (o Fondeada si la
@@ -396,8 +495,21 @@ export function buildPropFirmAccountDraft(
     config.phases === 0 ? 0 : config.phases === 1 ? 1 : 2;
   const stage: PropFirmAccountStage = phases === 0 ? 3 : 1;
   const capital = round2(Math.max(0.01, Number.isFinite(config.capital) ? config.capital : 10_000));
-  const riskPct = clamp(Number.isFinite(config.riskPct) ? config.riskPct : 1, 0.001, 100);
-  const riskFraction = clamp(Math.round((riskPct / 100) * 100_000) / 100_000, 0.00001, 1);
+  const evaluationRiskPct = clamp(
+    Number.isFinite(config.evaluationRiskPct) ? config.evaluationRiskPct : 1,
+    0.001,
+    100,
+  );
+  const fundedRiskPct = clamp(
+    Number.isFinite(config.fundedRiskPct) ? config.fundedRiskPct : evaluationRiskPct,
+    0.001,
+    100,
+  );
+  const riskFraction = clamp(
+    Math.round((evaluationRiskPct / 100) * 100_000) / 100_000,
+    0.00001,
+    1,
+  );
   const target1 = round2(Math.max(0.01, Number.isFinite(config.phase1TargetPct) ? config.phase1TargetPct : 8));
   const target2 = round2(Math.max(0.01, Number.isFinite(config.phase2TargetPct) ? config.phase2TargetPct : 5));
   const minDays =
@@ -449,6 +561,8 @@ export function buildPropFirmAccountDraft(
     prop_profit_split: profitSplit,
     prop_frecuencia_pago: frecuencia,
     prop_fee_monto: fee,
+    prop_riesgo_evaluacion_pct: round3(evaluationRiskPct),
+    prop_riesgo_fondeada_pct: round3(fundedRiskPct),
   };
 }
 
@@ -504,6 +618,8 @@ export type PropFirmLiveProgress = {
   progressPct: number | null;
   /** Progreso sin acotar (puede superar 100 o ser negativo). */
   progressRawPct: number | null;
+  /** Riesgo por operación vigente en la etapa (puntos porcentuales). */
+  riskPct: number;
   /** Días operativos con trades hasta la fecha de salud. */
   tradingDays: number;
   minTradingDays: number;
@@ -553,9 +669,16 @@ function buildDdMeter(
 export function buildPropFirmLiveProgress(
   portfolio: unknown,
   snapshot: Pick<PropFirmLiveSnapshot, "meta" | "daily" | "accountHealth">,
+  options?: { riskPct?: number },
 ): PropFirmLiveProgress | null {
   const settings = resolvePropFirmAccountSettings(portfolio);
   if (!settings.activa) return null;
+  const riskPct =
+    options?.riskPct !== undefined &&
+    Number.isFinite(options.riskPct) &&
+    options.riskPct > 0
+      ? options.riskPct
+      : propFirmEffectiveRiskPct(settings);
 
   const capitalBase = Math.max(0, snapshot.meta.capitalBase || 0);
   const currency = snapshot.meta.currency || "USD";
@@ -607,7 +730,7 @@ export function buildPropFirmLiveProgress(
     settings,
     stage,
     isFunded,
-    badgeLabel: propFirmBadgeLabel(settings),
+    badgeLabel: propFirmBadgeLabel(settings, riskPct),
     currency,
     capitalBase,
     currentEquityUsd: currentEquity,
@@ -617,6 +740,7 @@ export function buildPropFirmLiveProgress(
     targetUsd,
     progressPct,
     progressRawPct,
+    riskPct,
     tradingDays,
     minTradingDays: settings.diasMinimos,
     daysMet,

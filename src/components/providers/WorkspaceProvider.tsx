@@ -36,7 +36,11 @@ import {
   sortSystems,
 } from "@/lib/portfolio/selection";
 import { normalizeSessionLabel, sessionLabelError } from "@/lib/portfolio/session";
-import { normalizePropFirmAccountFields } from "@/lib/propFirmAccount";
+import {
+  normalizePropFirmAccountFields,
+  propFirmEffectiveRiskFraction,
+  resolvePropFirmAccountSettings,
+} from "@/lib/propFirmAccount";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { fetchAllRows } from "@/lib/supabase/pagination";
 import { fetchAllTrades } from "@/lib/supabase/trades";
@@ -104,6 +108,8 @@ export type PortfolioWriteInput = Pick<
   | "prop_profit_split"
   | "prop_frecuencia_pago"
   | "prop_fee_monto"
+  | "prop_riesgo_evaluacion_pct"
+  | "prop_riesgo_fondeada_pct"
 >;
 
 export type PortfolioRuleInput = {
@@ -167,6 +173,11 @@ type WorkspaceContextValue = WorkspaceState & {
    */
   simulationPortfolio: Portfolio | null;
   simulationRiskFraction: number;
+  /**
+   * Riesgo por defecto de la cuenta activa antes de la simulación en vivo:
+   * el de la etapa actual si es Prop Firm o `riesgo_por_operacion` si no lo es.
+   */
+  defaultSimulationRiskFraction: number;
   simulationCompounding: boolean;
   /** True cuando la simulación difiere del riesgo/interés guardados en la cuenta. */
   isSimulationDirty: boolean;
@@ -231,7 +242,7 @@ type WorkspaceContextValue = WorkspaceState & {
 /* ========================================================================== */
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, es_axi_select, axi_fase, axi_multiplicador, axi_profit_share, es_prop_firm, prop_fases, prop_fase_actual, prop_objetivo_f1_pct, prop_objetivo_f2_pct, prop_dias_minimos, prop_dd_diario_pct, prop_dd_total_pct, prop_dd_tipo, prop_profit_split, prop_frecuencia_pago, prop_fee_monto, created_at";
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, es_axi_select, axi_fase, axi_multiplicador, axi_profit_share, es_prop_firm, prop_fases, prop_fase_actual, prop_objetivo_f1_pct, prop_objetivo_f2_pct, prop_dias_minimos, prop_dd_diario_pct, prop_dd_total_pct, prop_dd_tipo, prop_profit_split, prop_frecuencia_pago, prop_fee_monto, prop_riesgo_evaluacion_pct, prop_riesgo_fondeada_pct, created_at";
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
@@ -265,6 +276,21 @@ function clampRiskFraction(value: number): number {
   if (!Number.isFinite(value)) return 0;
   const clamped = Math.min(1, Math.max(0, value));
   return Math.round(clamped * 100_000) / 100_000;
+}
+
+/**
+ * Riesgo guardado con el que arranca la simulación de una cuenta: para Prop
+ * Firm, el de la etapa actual (prop_riesgo_evaluacion_pct en Fase 1/2 o
+ * prop_riesgo_fondeada_pct en Fondeada) con fallback a riesgo_por_operacion.
+ */
+function savedSimulationRiskFraction(portfolio: Portfolio): number {
+  const propRisk = propFirmEffectiveRiskFraction(portfolio);
+  return clampRiskFraction(propRisk ?? portfolio.riesgo_por_operacion);
+}
+
+/** Porcentaje de riesgo Prop Firm con la precisión de numeric(6, 3). */
+function propRiskPercentFromFraction(fraction: number): number {
+  return Math.round(clampRiskFraction(fraction) * 100 * 1000) / 1000;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -1004,7 +1030,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (live && live.portfolioId === portfolio.id) return live;
     return {
       portfolioId: portfolio.id,
-      riskFraction: clampRiskFraction(portfolio.riesgo_por_operacion),
+      riskFraction: savedSimulationRiskFraction(portfolio),
       compounding: Boolean(portfolio.interes_compuesto),
     };
   }, []);
@@ -1056,9 +1082,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       liveSimulationRef.current?.portfolioId === original.id
         ? liveSimulationRef.current
         : null;
-    const nextRisk = clampRiskFraction(
-      live ? live.riskFraction : original.riesgo_por_operacion,
-    );
+    const propSettings = resolvePropFirmAccountSettings(original);
+    const isPropFirm = propSettings.activa;
+    const savedRisk = savedSimulationRiskFraction(original);
+    const nextRisk = clampRiskFraction(live ? live.riskFraction : savedRisk);
     const nextCompounding = live ? live.compounding : original.interes_compuesto;
 
     if (nextRisk <= 0 || nextRisk > 1) {
@@ -1070,7 +1097,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
 
     if (
-      Math.abs(nextRisk - original.riesgo_por_operacion) < 1e-9 &&
+      Math.abs(nextRisk - savedRisk) < 1e-9 &&
       nextCompounding === original.interes_compuesto
     ) {
       liveSimulationRef.current = null;
@@ -1078,9 +1105,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       return { error: null };
     }
 
+    // En una cuenta Prop Firm el riesgo editado en vivo pertenece a la etapa
+    // actual: se guarda en su columna prop_riesgo_* sin pisar el riesgo de la
+    // otra etapa. En una cuenta normal se guarda riesgo_por_operacion.
+    const nextRiskPct = propRiskPercentFromFraction(nextRisk);
+    const riskPatch = isPropFirm
+      ? propSettings.faseActual === 3
+        ? { prop_riesgo_fondeada_pct: nextRiskPct }
+        : { prop_riesgo_evaluacion_pct: nextRiskPct }
+      : { riesgo_por_operacion: nextRisk };
+
     const optimistic: Portfolio = {
       ...original,
-      riesgo_por_operacion: nextRisk,
+      ...riskPatch,
       interes_compuesto: nextCompounding,
     };
 
@@ -1107,7 +1144,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase
         .from("portfolios")
         .update({
-          riesgo_por_operacion: nextRisk,
+          ...riskPatch,
           interes_compuesto: nextCompounding,
         })
         .eq("id", original.id)
@@ -2544,28 +2581,52 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setLiveSimulation(null);
   }, [activePortfolio?.id]);
 
+  const defaultSimulationRiskFraction = useMemo(
+    () => (activePortfolio ? savedSimulationRiskFraction(activePortfolio) : 0),
+    [activePortfolio],
+  );
+
   const simulationPortfolio = useMemo<Portfolio | null>(() => {
     if (!activePortfolio) return null;
     const live =
       liveSimulation && liveSimulation.portfolioId === activePortfolio.id
         ? liveSimulation
         : null;
-    if (!live) return activePortfolio;
+
+    if (!resolvePropFirmAccountSettings(activePortfolio).activa) {
+      if (!live) return activePortfolio;
+      return {
+        ...activePortfolio,
+        riesgo_por_operacion: live.riskFraction,
+        interes_compuesto: live.compounding,
+      };
+    }
+
+    // Cuenta Prop Firm: el motor aplica el riesgo de la etapa actual (Fase 1/2
+    // → prop_riesgo_evaluacion_pct; Fondeada → prop_riesgo_fondeada_pct), con
+    // fallback al riesgo general. La copia de simulación refleja ese riesgo en
+    // la columna prop_* vigente para que insignia, Panel, Informes y PNG
+    // muestren exactamente el riesgo aplicado (también el editado en vivo).
+    const riskFraction = live
+      ? live.riskFraction
+      : defaultSimulationRiskFraction;
+    const riskPct = propRiskPercentFromFraction(riskFraction);
     return {
       ...activePortfolio,
-      riesgo_por_operacion: live.riskFraction,
-      interes_compuesto: live.compounding,
+      riesgo_por_operacion: riskFraction,
+      interes_compuesto: live ? live.compounding : activePortfolio.interes_compuesto,
+      ...(activePortfolio.prop_fase_actual === 3
+        ? { prop_riesgo_fondeada_pct: riskPct }
+        : { prop_riesgo_evaluacion_pct: riskPct }),
     };
-  }, [activePortfolio, liveSimulation]);
+  }, [activePortfolio, liveSimulation, defaultSimulationRiskFraction]);
 
   const simulationRiskFraction = simulationPortfolio?.riesgo_por_operacion ?? 0;
   const simulationCompounding = simulationPortfolio?.interes_compuesto ?? false;
   const isSimulationDirty = Boolean(
     activePortfolio &&
       simulationPortfolio &&
-      (Math.abs(
-        simulationPortfolio.riesgo_por_operacion - activePortfolio.riesgo_por_operacion,
-      ) > 1e-9 ||
+      (Math.abs(simulationRiskFraction - defaultSimulationRiskFraction) > 1e-9 ||
         simulationPortfolio.interes_compuesto !== activePortfolio.interes_compuesto),
   );
 
@@ -2640,6 +2701,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activePortfolio,
       simulationPortfolio,
       simulationRiskFraction,
+      defaultSimulationRiskFraction,
       simulationCompounding,
       isSimulationDirty,
       activePortfolioRules,
@@ -2674,6 +2736,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       activePortfolio,
       simulationPortfolio,
       simulationRiskFraction,
+      defaultSimulationRiskFraction,
       simulationCompounding,
       isSimulationDirty,
       activePortfolioRules,

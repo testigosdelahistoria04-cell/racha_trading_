@@ -52,6 +52,10 @@ export type Portfolio = {
   prop_profit_split: number;
   prop_frecuencia_pago: "biweekly" | "monthly" | "ondemand";
   prop_fee_monto: number;
+  /** Riesgo por operación en Fase 1 y Fase 2 (puntos porcentuales). null = riesgo general. */
+  prop_riesgo_evaluacion_pct: number | null;
+  /** Riesgo por operación desde el primer trade fondeado (puntos porcentuales). null = riesgo general. */
+  prop_riesgo_fondeada_pct: number | null;
   created_at: string;
 };
 

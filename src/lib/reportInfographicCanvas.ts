@@ -148,6 +148,8 @@ export type ReportInfographicLayout = {
   footerBrandTop: number;
   /** Proyección Axi Select dentro de la tarjeta principal (hero). */
   axiHero: AxiHeroLayout | null;
+  /** Resumen Prop Firm en etapa Fondeada dentro del hero; null si no aplica. */
+  propFirmHero: AxiHeroLayout | null;
   /** Bloque Axi Select del pie; null si la cuenta no es del programa. */
   axiFooter: AxiFooterLayout | null;
 };
@@ -463,6 +465,38 @@ export function computeReportInfographicLayout(
         },
       ]
     : [];
+  const propFirm = report.propFirm;
+  const propFirmPayoutLabel = propFirm
+    ? propFirm.payoutFrequency === "monthly"
+      ? "Mensual"
+      : propFirm.payoutFrequency === "ondemand"
+        ? "A demanda"
+        : "Quincenal"
+    : "";
+  const propFirmHeroRows: AxiSceneRow[] = propFirm
+    ? [
+        {
+          label: "GANANCIA NETA RETIRABLE (PROFIT SPLIT)",
+          value: formatReportMoney(propFirm.netWithdrawableUsd, report.currency),
+          tone: propFirm.netWithdrawableUsd > 0 ? "mint" : "ink",
+        },
+        {
+          label: "GANANCIA DEL PERÍODO",
+          value: formatReportMoney(propFirm.pnlUsd, report.currency),
+          tone: axiToneForValue(propFirm.pnlUsd),
+        },
+        {
+          label: "PROFIT SPLIT",
+          value: formatReportPercent(propFirm.profitSplit * 100),
+          tone: "ink",
+        },
+        {
+          label: "FRECUENCIA DE PAGO",
+          value: propFirmPayoutLabel,
+          tone: "mist",
+        },
+      ]
+    : [];
   let cursor = 22;
 
   /* Cabecera --------------------------------------------------------------- */
@@ -556,6 +590,7 @@ export function computeReportInfographicLayout(
   const heroAssetsY = heroY;
   const heroAssetsBottom = heroY + heroAssetLines.length * heroAssetLineHeight;
   let axiHero: AxiHeroLayout | null = null;
+  let propFirmHero: AxiHeroLayout | null = null;
   if (axi) {
     const dividerY = heroAssetsBottom + 5;
     const badgeY = dividerY + 11;
@@ -592,6 +627,32 @@ export function computeReportInfographicLayout(
       rows: axiHeroRows,
       noteY,
       noteLines,
+    };
+  } else if (propFirm) {
+    const dividerY = heroAssetsBottom + 5;
+    const badgeY = dividerY + 11;
+    const badgeSize = fitTextSize(
+      ctx,
+      propFirm.badgeLabel,
+      heroInnerWidth,
+      8,
+      6.4,
+      600,
+      "mono",
+      0.45,
+    );
+    const rowsTop = badgeY + 10 + 7;
+    const bottom = rowsTop + propFirmHeroRows.length * AXI_HERO_ROW_HEIGHT;
+    heroY = bottom + 15;
+    propFirmHero = {
+      dividerY,
+      badgeY,
+      badgeSize,
+      rowsTop,
+      rowHeight: AXI_HERO_ROW_HEIGHT,
+      rows: propFirmHeroRows,
+      noteY: null,
+      noteLines: [],
     };
   } else {
     heroY = heroAssetsBottom + 15;
@@ -733,6 +794,7 @@ export function computeReportInfographicLayout(
       emptyTop,
       emptyHeight: EMPTY_ROW_HEIGHT,
       axiHero,
+      propFirmHero,
       axiFooter: axiFooterDraft,
       contentBottom: cursor,
     });
@@ -768,6 +830,7 @@ export function computeReportInfographicLayout(
     emptyTop: cursor,
     emptyHeight: 0,
     axiHero,
+    propFirmHero,
     axiFooter: axiFooterDraft,
     contentBottom: cursor,
   });
@@ -836,6 +899,78 @@ export function measurePerformanceReportInfographic(
 /* ========================================================================== */
 /*  Pintura                                                                   */
 /* ========================================================================== */
+
+/** Bloque de programa (Axi Select o Prop Firm) dentro del hero. */
+function drawProgramHero(
+  ctx: CanvasRenderingContext2D,
+  scene: AxiHeroLayout,
+  badgeLabel: string,
+  innerX: number,
+  innerWidth: number,
+): void {
+  ctx.save();
+  ctx.strokeStyle = palette.cardBorderStrong;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(innerX, scene.dividerY + 0.5);
+  ctx.lineTo(innerX + innerWidth, scene.dividerY + 0.5);
+  ctx.stroke();
+  ctx.restore();
+
+  drawTrackedText(ctx, badgeLabel, innerX, scene.badgeY, {
+    size: scene.badgeSize,
+    weight: 600,
+    family: "mono",
+    color: palette.mint,
+    tracking: 0.45,
+  });
+
+  scene.rows.forEach((row, index) => {
+    const y = scene.rowsTop + index * scene.rowHeight;
+    drawTrackedText(ctx, row.label, innerX, y + 2.4, {
+      size: 6.85,
+      weight: 600,
+      family: "mono",
+      color: palette.dim,
+      tracking: 0.4,
+    });
+    const valueSize = fitTextSize(
+      ctx,
+      row.value,
+      innerWidth * 0.46,
+      10.7,
+      7.4,
+      700,
+      "sans",
+      -0.25,
+    );
+    drawTrackedText(
+      ctx,
+      row.value,
+      innerX + innerWidth,
+      y,
+      {
+        size: valueSize,
+        weight: 700,
+        color: axiToneColor(row.tone),
+        tracking: -0.25,
+      },
+      "right",
+    );
+  });
+
+  if (scene.noteY !== null) {
+    scene.noteLines.forEach((line, index) => {
+      drawTrackedText(
+        ctx,
+        line,
+        innerX,
+        scene.noteY! + index * AXI_NOTE_LINE_HEIGHT,
+        { size: 8.2, weight: 550, color: palette.mist },
+      );
+    });
+  }
+}
 
 /** Pinta la infografía completa. El canvas debe medir width×ratio por height×ratio. */
 export function drawPerformanceReportInfographic(
@@ -1020,69 +1155,22 @@ export function drawPerformanceReportInfographic(
   });
 
   if (layout.axiHero && report.axiSelect) {
-    const scene = layout.axiHero;
-    ctx.save();
-    ctx.strokeStyle = palette.cardBorderStrong;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(heroInnerX, scene.dividerY + 0.5);
-    ctx.lineTo(heroInnerX + heroInnerWidth, scene.dividerY + 0.5);
-    ctx.stroke();
-    ctx.restore();
-
-    drawTrackedText(ctx, report.axiSelect.badgeLabel, heroInnerX, scene.badgeY, {
-      size: scene.badgeSize,
-      weight: 600,
-      family: "mono",
-      color: palette.mint,
-      tracking: 0.45,
-    });
-
-    scene.rows.forEach((row, index) => {
-      const y = scene.rowsTop + index * scene.rowHeight;
-      drawTrackedText(ctx, row.label, heroInnerX, y + 2.4, {
-        size: 6.85,
-        weight: 600,
-        family: "mono",
-        color: palette.dim,
-        tracking: 0.4,
-      });
-      const valueSize = fitTextSize(
-        ctx,
-        row.value,
-        heroInnerWidth * 0.46,
-        10.7,
-        7.4,
-        700,
-        "sans",
-        -0.25,
-      );
-      drawTrackedText(
-        ctx,
-        row.value,
-        heroInnerX + heroInnerWidth,
-        y,
-        {
-          size: valueSize,
-          weight: 700,
-          color: axiToneColor(row.tone),
-          tracking: -0.25,
-        },
-        "right",
-      );
-    });
-
-    if (scene.noteY !== null) {
-      scene.noteLines.forEach((line, index) => {
-        drawTrackedText(
-          ctx,
-          line,
-          heroInnerX,
-          scene.noteY! + index * AXI_NOTE_LINE_HEIGHT,
-          { size: 8.2, weight: 550, color: palette.mist },
-        );
-      });
-    }
+    drawProgramHero(
+      ctx,
+      layout.axiHero,
+      report.axiSelect.badgeLabel,
+      heroInnerX,
+      heroInnerWidth,
+    );
+  }
+  if (layout.propFirmHero && report.propFirm) {
+    drawProgramHero(
+      ctx,
+      layout.propFirmHero,
+      report.propFirm.badgeLabel,
+      heroInnerX,
+      heroInnerWidth,
+    );
   }
 
   /* KPI ------------------------------------------------------------------- */

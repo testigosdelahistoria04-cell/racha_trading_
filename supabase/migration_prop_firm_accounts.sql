@@ -5,9 +5,10 @@
 --  QUÉ HACE
 --    Añade a `public.portfolios` la configuración de una Cuenta de Fondeo CFD:
 --    es_prop_firm, fases, etapa actual, objetivos, días mínimos, drawdown
---    diario/total, profit split, frecuencia de pago y fee. Las cuentas
---    existentes quedan como no-Prop-Firm (es_prop_firm = false) con los
---    valores por defecto, sin que la UI ni los informes cambien para ellas.
+--    diario/total, profit split, frecuencia de pago, fee y riesgo propio de
+--    cada etapa (evaluación vs. cuenta fondeada). Las cuentas existentes
+--    quedan como no-Prop-Firm (es_prop_firm = false) con los valores por
+--    defecto, sin que la UI ni los informes cambien para ellas.
 --
 --  QUÉ NO HACE
 --    · No borra ni modifica operaciones, cuentas, reglas ni políticas RLS.
@@ -70,6 +71,22 @@ ALTER TABLE public.portfolios
   ADD COLUMN IF NOT EXISTS prop_fee_monto numeric(12, 2) NOT NULL DEFAULT 0
     CHECK (prop_fee_monto >= 0);
 
+-- Riesgo por operación propio de cada etapa, en puntos porcentuales.
+-- NULL = usar el riesgo_por_operacion general de la cuenta.
+ALTER TABLE public.portfolios
+  ADD COLUMN IF NOT EXISTS prop_riesgo_evaluacion_pct numeric(6, 3)
+    CHECK (
+      prop_riesgo_evaluacion_pct IS NULL
+      OR (prop_riesgo_evaluacion_pct > 0 AND prop_riesgo_evaluacion_pct <= 100)
+    );
+
+ALTER TABLE public.portfolios
+  ADD COLUMN IF NOT EXISTS prop_riesgo_fondeada_pct numeric(6, 3)
+    CHECK (
+      prop_riesgo_fondeada_pct IS NULL
+      OR (prop_riesgo_fondeada_pct > 0 AND prop_riesgo_fondeada_pct <= 100)
+    );
+
 comment on column public.portfolios.es_prop_firm is
   'true = la cuenta es una Cuenta de Fondeo CFD (Prop Firm) con reglas propias de fases, drawdown, profit split y fee.';
 comment on column public.portfolios.prop_fases is
@@ -94,6 +111,10 @@ comment on column public.portfolios.prop_frecuencia_pago is
   'Frecuencia de payout: biweekly (cada 14 días), monthly (cada 30 días) u ondemand (a demanda).';
 comment on column public.portfolios.prop_fee_monto is
   'Costo/matrícula pagada del challenge Prop Firm; 0 si no hay fee.';
+comment on column public.portfolios.prop_riesgo_evaluacion_pct is
+  'Riesgo por operación en Fase 1 y Fase 2 (p. ej. 1.500 = 1,5 %). NULL = usar riesgo_por_operacion.';
+comment on column public.portfolios.prop_riesgo_fondeada_pct is
+  'Riesgo por operación desde el primer trade de la cuenta fondeada (p. ej. 0.750 = 0,75 %). NULL = usar riesgo_por_operacion.';
 
 notify pgrst, 'reload schema';
 

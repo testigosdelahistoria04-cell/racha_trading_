@@ -144,6 +144,14 @@ function propFormFromFields(fields: PropFirmAccountFields): PropFirmAccountFormV
     prop_profit_split_pct: percentInputFromFraction(fields.prop_profit_split),
     prop_frecuencia_pago: fields.prop_frecuencia_pago,
     prop_fee_monto: String(fields.prop_fee_monto),
+    prop_riesgo_evaluacion_pct:
+      fields.prop_riesgo_evaluacion_pct === null
+        ? ""
+        : String(fields.prop_riesgo_evaluacion_pct),
+    prop_riesgo_fondeada_pct:
+      fields.prop_riesgo_fondeada_pct === null
+        ? ""
+        : String(fields.prop_riesgo_fondeada_pct),
   };
 }
 
@@ -656,6 +664,36 @@ export function PortfoliosManager() {
             9_999_999_999.99,
           )
         : 0;
+      // Vacío = null → el motor usa el riesgo general de la cuenta
+      // (riesgo_por_operacion). Un valor debe ser un porcentaje válido.
+      let evaluationRiskPct: number | null = null;
+      if (form.prop_riesgo_evaluacion_pct.trim()) {
+        const parsedRisk = parseDecimal(form.prop_riesgo_evaluacion_pct);
+        if (!Number.isFinite(parsedRisk) || parsedRisk <= 0 || parsedRisk > 100) {
+          nextErrors.prop_riesgo_evaluacion_pct =
+            "Riesgo Evaluación: número mayor que 0 y hasta 100, o déjalo vacío para usar el riesgo general.";
+        } else {
+          evaluationRiskPct = Math.round(parsedRisk * 1000) / 1000;
+          if (evaluationRiskPct <= 0) {
+            nextErrors.prop_riesgo_evaluacion_pct =
+              "El riesgo de evaluación es demasiado pequeño. Usa al menos 0,001 %.";
+          }
+        }
+      }
+      let fundedRiskPct: number | null = null;
+      if (form.prop_riesgo_fondeada_pct.trim()) {
+        const parsedRisk = parseDecimal(form.prop_riesgo_fondeada_pct);
+        if (!Number.isFinite(parsedRisk) || parsedRisk <= 0 || parsedRisk > 100) {
+          nextErrors.prop_riesgo_fondeada_pct =
+            "Riesgo Fondeada: número mayor que 0 y hasta 100, o déjalo vacío para usar el riesgo general.";
+        } else {
+          fundedRiskPct = Math.round(parsedRisk * 1000) / 1000;
+          if (fundedRiskPct <= 0) {
+            nextErrors.prop_riesgo_fondeada_pct =
+              "El riesgo de fondeada es demasiado pequeño. Usa al menos 0,001 %.";
+          }
+        }
+      }
 
       if (form.prop_dd_tipo !== "static" && form.prop_dd_tipo !== "trailing") {
         nextErrors.prop_dd_tipo = "Elige drawdown total estático o trailing.";
@@ -688,6 +726,8 @@ export function PortfoliosManager() {
             ? form.prop_frecuencia_pago
             : "biweekly",
         prop_fee_monto: fee ?? propFields.prop_fee_monto,
+        prop_riesgo_evaluacion_pct: evaluationRiskPct,
+        prop_riesgo_fondeada_pct: fundedRiskPct,
       };
     }
 

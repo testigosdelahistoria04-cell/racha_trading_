@@ -66,6 +66,7 @@ export type PerformanceReportPortfolio = Pick<
       | "prop_objetivo_f1_pct" | "prop_objetivo_f2_pct" | "prop_dias_minimos"
       | "prop_dd_diario_pct" | "prop_dd_total_pct" | "prop_dd_tipo"
       | "prop_profit_split" | "prop_frecuencia_pago" | "prop_fee_monto"
+      | "prop_riesgo_evaluacion_pct" | "prop_riesgo_fondeada_pct"
     >
   >;
 

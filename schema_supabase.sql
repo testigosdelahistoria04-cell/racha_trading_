@@ -95,6 +95,18 @@ create table if not exists public.portfolios (
                           check (prop_frecuencia_pago in ('biweekly', 'monthly', 'ondemand')),
   prop_fee_monto        numeric(12, 2) not null default 0
                           check (prop_fee_monto >= 0),
+  -- Riesgo por operación propio de cada etapa, en puntos porcentuales.
+  -- NULL = usar el riesgo_por_operacion general de la cuenta.
+  prop_riesgo_evaluacion_pct numeric(6, 3)
+                          check (
+                            prop_riesgo_evaluacion_pct is null
+                            or (prop_riesgo_evaluacion_pct > 0 and prop_riesgo_evaluacion_pct <= 100)
+                          ),
+  prop_riesgo_fondeada_pct numeric(6, 3)
+                          check (
+                            prop_riesgo_fondeada_pct is null
+                            or (prop_riesgo_fondeada_pct > 0 and prop_riesgo_fondeada_pct <= 100)
+                          ),
   created_at            timestamptz not null default now(),
   constraint portfolios_user_nombre_key unique (user_id, nombre)
 );
@@ -119,6 +131,8 @@ comment on column public.portfolios.prop_dd_tipo is 'Tipo de drawdown total de l
 comment on column public.portfolios.prop_profit_split is 'Profit Split de la cuenta Prop Firm como fracción 0–1 (0.80 = 80 % para el trader).';
 comment on column public.portfolios.prop_frecuencia_pago is 'Frecuencia de payout: biweekly (cada 14 días), monthly (cada 30 días) u ondemand (a demanda).';
 comment on column public.portfolios.prop_fee_monto is 'Costo/matrícula pagada del challenge Prop Firm; 0 si no hay fee.';
+comment on column public.portfolios.prop_riesgo_evaluacion_pct is 'Riesgo por operación en Fase 1 y Fase 2 (p. ej. 1.500 = 1,5 %). NULL = usar riesgo_por_operacion.';
+comment on column public.portfolios.prop_riesgo_fondeada_pct is 'Riesgo por operación desde el primer trade de la cuenta fondeada (p. ej. 0.750 = 0,75 %). NULL = usar riesgo_por_operacion.';
 
 -- 1.2 Catálogo global de símbolos. El R:R ya no vive aquí: vive en systems.
 create table if not exists public.assets (

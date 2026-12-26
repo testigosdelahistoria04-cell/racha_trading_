@@ -31,6 +31,7 @@ export function DashboardView() {
     systemAssets,
     activePortfolio: selected,
     simulationPortfolio,
+    simulationRiskFraction,
     isSimulationDirty,
   } = useWorkspace();
 
@@ -112,6 +113,7 @@ export function DashboardView() {
           <PropFirmSummaryCard
             portfolio={simulationPortfolio ?? selected}
             analytics={analytics}
+            riskPct={simulationRiskFraction * 100}
           />
 
           <AxiSelectSummaryCard

@@ -33,7 +33,8 @@ import {
   formatRR,
 } from "@/lib/format";
 import {
-  PROP_FIRM_RISK_OPTIONS,
+  PROP_FIRM_EVALUATION_RISK_OPTIONS,
+  PROP_FIRM_FUNDED_RISK_OPTIONS,
   addPropFirmMonths,
   isIsoDateString,
   quarterStartDatesInRange,
@@ -86,6 +87,23 @@ function capitalChipLabel(value: number): string {
 function percentPoints(value: number): string | null {
   if (!Number.isFinite(value)) return null;
   return formatPercent(value, { decimals: Number.isInteger(value) ? 0 : 2 });
+}
+
+function riskChipLabel(value: number): string {
+  const decimals = Number.isInteger(value)
+    ? 0
+    : Number.isInteger(value * 10)
+      ? 1
+      : Number.isInteger(value * 100)
+        ? 2
+        : 3;
+  return `${formatNumber(value, decimals)}%`;
+}
+
+function riskPresetOptions(base: readonly number[], current: number): number[] {
+  const values = new Set<number>(base);
+  if (Number.isFinite(current) && current > 0) values.add(current);
+  return [...values].sort((a, b) => a - b);
 }
 
 function ConfigSection({
@@ -446,9 +464,26 @@ export function PropFirmConfigurator({
   const errorFor = (field: PropFirmConfigField): string | undefined => issueByField.get(field);
 
   const capitalIsValid = Number.isFinite(config.capital) && config.capital > 0;
-  const riskIsValid = Number.isFinite(config.riskPct) && config.riskPct > 0;
-  const oneR =
-    capitalIsValid && riskIsValid ? (config.capital * config.riskPct) / 100 : null;
+  const evaluationRiskIsValid =
+    Number.isFinite(config.evaluationRiskPct) && config.evaluationRiskPct > 0;
+  const fundedRiskIsValid =
+    Number.isFinite(config.fundedRiskPct) && config.fundedRiskPct > 0;
+  const oneRAtEvaluation =
+    capitalIsValid && evaluationRiskIsValid
+      ? (config.capital * config.evaluationRiskPct) / 100
+      : null;
+  const oneRAtFunded =
+    capitalIsValid && fundedRiskIsValid
+      ? (config.capital * config.fundedRiskPct) / 100
+      : null;
+  const evaluationRiskPresets = riskPresetOptions(
+    PROP_FIRM_EVALUATION_RISK_OPTIONS,
+    config.evaluationRiskPct,
+  );
+  const fundedRiskPresets = riskPresetOptions(
+    PROP_FIRM_FUNDED_RISK_OPTIONS,
+    config.fundedRiskPct,
+  );
 
   const targetMoney = (targetPct: number): string | undefined =>
     capitalIsValid && Number.isFinite(targetPct) && targetPct > 0
@@ -703,49 +738,113 @@ export function PropFirmConfigurator({
       <ConfigSection
         step="03 · Riesgo"
         icon={Gauge}
-        title="Riesgo por trade e interés compuesto"
-        description="Cada operación arriesga el porcentaje elegido; su resultado en $ es R × riesgo en dólares."
+        title="Doble riesgo: evaluación y cuenta fondeada"
+        description="Las Fases 1 y 2 usan el riesgo de evaluación; desde el primer trade de la etapa Fondeada se aplica automáticamente el riesgo de fondeada."
       >
-        <PropFirmNumberField
-          id="fondeo-risk"
-          label="Riesgo por trade"
-          value={config.riskPct}
-          onChange={(value) => onPatch({ riskPct: value })}
-          suffix="%"
-          error={errorFor("riskPct")}
-          hint={
-            oneR !== null
-              ? `1 R ≈ ${formatCurrency(oneR, "USD")} al abrir la cuenta${
-                  config.compounding ? " (con compuesto se recalcula en cada trade)" : " (riesgo fijo)"
-                }.`
-              : undefined
-          }
-        />
-        <div
-          role="group"
-          aria-label="Riesgos rápidos por trade"
-          className="mt-2 flex flex-wrap gap-1.5"
-        >
-          {PROP_FIRM_RISK_OPTIONS.map((risk) => {
-            const active = Math.abs(config.riskPct - risk) < 1e-9;
-            return (
-              <button
-                key={risk}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onPatch({ riskPct: risk })}
-                className={cn(
-                  "min-h-9 rounded-full border px-3 font-mono text-[10.5px] font-semibold tabular-nums",
-                  "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
-                  active
-                    ? "border-mint/40 bg-mint/[0.1] text-mint"
-                    : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
-                )}
-              >
-                {formatNumber(risk, Number.isInteger(risk) ? 0 : 1)}%
-              </button>
-            );
-          })}
+        <div className="grid gap-4">
+          <div>
+            <PropFirmNumberField
+              id="fondeo-evaluation-risk"
+              label="Riesgo en Evaluación (%)"
+              value={config.evaluationRiskPct}
+              onChange={(value) => onPatch({ evaluationRiskPct: value })}
+              suffix="%"
+              error={errorFor("evaluationRiskPct")}
+              hint={
+                oneRAtEvaluation !== null
+                  ? `Se aplica en Fase 1 y Fase 2. 1 R ≈ ${formatCurrency(
+                      oneRAtEvaluation,
+                      "USD",
+                    )} al abrir la cuenta${
+                      config.compounding
+                        ? " (con compuesto se recalcula en cada trade)"
+                        : " (riesgo fijo)"
+                    }.`
+                  : "Se aplica durante Fase 1 y Fase 2."
+              }
+            />
+            <div
+              role="group"
+              aria-label="Presets rápidos de riesgo en Evaluación"
+              className="mt-2 flex flex-wrap items-center gap-1.5"
+            >
+              <span className="font-mono text-[8.5px] font-medium uppercase tracking-[0.08em] text-dim">
+                Evaluación
+              </span>
+              {evaluationRiskPresets.map((risk) => {
+                const active = Math.abs(config.evaluationRiskPct - risk) < 1e-9;
+                return (
+                  <button
+                    key={risk}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onPatch({ evaluationRiskPct: risk })}
+                    className={cn(
+                      "min-h-9 rounded-full border px-3 font-mono text-[10.5px] font-semibold tabular-nums",
+                      "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                      active
+                        ? "border-mint/40 bg-mint/[0.1] text-mint"
+                        : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+                    )}
+                  >
+                    {riskChipLabel(risk)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <PropFirmNumberField
+              id="fondeo-funded-risk"
+              label="Riesgo en Cuenta Fondeada (%)"
+              value={config.fundedRiskPct}
+              onChange={(value) => onPatch({ fundedRiskPct: value })}
+              suffix="%"
+              error={errorFor("fundedRiskPct")}
+              hint={
+                oneRAtFunded !== null
+                  ? `Desde el primer trade de la etapa Fondeada. 1 R ≈ ${formatCurrency(
+                      oneRAtFunded,
+                      "USD",
+                    )} al abrir la fondeada${
+                      config.compounding
+                        ? " (con compuesto se recalcula en cada trade)"
+                        : " (riesgo fijo)"
+                    }.`
+                  : "Desde el primer trade de la etapa Fondeada."
+              }
+            />
+            <div
+              role="group"
+              aria-label="Presets rápidos de riesgo en Cuenta Fondeada"
+              className="mt-2 flex flex-wrap items-center gap-1.5"
+            >
+              <span className="font-mono text-[8.5px] font-medium uppercase tracking-[0.08em] text-dim">
+                Fondeada
+              </span>
+              {fundedRiskPresets.map((risk) => {
+                const active = Math.abs(config.fundedRiskPct - risk) < 1e-9;
+                return (
+                  <button
+                    key={risk}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onPatch({ fundedRiskPct: risk })}
+                    className={cn(
+                      "min-h-9 rounded-full border px-3 font-mono text-[10.5px] font-semibold tabular-nums",
+                      "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                      active
+                        ? "border-gold/40 bg-gold/[0.1] text-gold"
+                        : "border-line bg-veil text-mist hover:border-line-strong hover:text-ink",
+                    )}
+                  >
+                    {riskChipLabel(risk)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
         <div className="mt-3">
           <PropFirmSwitch
@@ -754,11 +853,17 @@ export function PropFirmConfigurator({
             label="Interés compuesto"
             description={
               config.compounding
-                ? "El riesgo en $ se recalcula sobre el equity previo a cada trade."
-                : "Riesgo fijo en $: % sobre el capital inicial de la etapa."
+                ? "El riesgo en $ de cada etapa se recalcula sobre el equity previo a cada trade."
+                : "Riesgo fijo en $: el % de la etapa sobre el capital inicial."
             }
           />
         </div>
+        <p className="mt-2.5 text-[10px] leading-relaxed text-faint">
+          La aprobación de la última fase se comprueba al cierre del día; la cuenta fondeada
+          empieza el siguiente día operativo con su balance reiniciado y ya usa el riesgo de
+          Fondeada en su primer trade. En Directo a Fondeada se aplica ese riesgo desde el
+          principio.
+        </p>
       </ConfigSection>
 
       <ConfigSection
@@ -779,7 +884,8 @@ export function PropFirmConfigurator({
             <Rocket className="mt-0.5 size-4 shrink-0 text-mint" strokeWidth={1.8} aria-hidden="true" />
             <p className="text-[11px] leading-relaxed text-mist">
               Modo directo: el primer día operativo ya es cuenta fondeada. No hay objetivos
-              de evaluación ni días mínimos; solo aplican el riesgo y los drawdowns.
+              de evaluación ni días mínimos; solo aplican el riesgo de Fondeada y los
+              drawdowns.
             </p>
           </div>
         ) : (

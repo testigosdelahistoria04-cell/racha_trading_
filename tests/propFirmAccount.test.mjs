@@ -11,7 +11,10 @@ import {
   findPropFirmAccountPreset,
   normalizePropFirmAccountFields,
   propFirmBadgeLabel,
+  propFirmEffectiveRiskFraction,
+  propFirmEffectiveRiskPct,
   propFirmObjectivePct,
+  propFirmRiskPctForStage,
   propFirmStageOptions,
   reconcilePropFirmStage,
   resolvePropFirmAccountSettings,
@@ -24,6 +27,7 @@ import { buildPerformanceReport } from "../src/lib/performanceReport.ts";
 /* -------------------------------------------------------------------------- */
 
 const BASE_PORTFOLIO = {
+  riesgo_por_operacion: 0.01,
   es_prop_firm: true,
   prop_fases: 2,
   prop_fase_actual: 1,
@@ -36,6 +40,8 @@ const BASE_PORTFOLIO = {
   prop_profit_split: 0.8,
   prop_frecuencia_pago: "biweekly",
   prop_fee_monto: 500,
+  prop_riesgo_evaluacion_pct: null,
+  prop_riesgo_fondeada_pct: null,
 };
 
 function portfolio(overrides = {}) {
@@ -94,7 +100,11 @@ test("Prop Firm cuentas: defaults alineados con el esquema SQL", () => {
   assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_profit_split, 0.8);
   assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_frecuencia_pago, "biweekly");
   assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_fee_monto, 0);
-  assert.equal(PROP_FIRM_ACCOUNT_COLUMNS.length, 12);
+  assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_riesgo_evaluacion_pct, null);
+  assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_riesgo_fondeada_pct, null);
+  assert.equal(PROP_FIRM_ACCOUNT_COLUMNS.length, 14);
+  assert.ok(PROP_FIRM_ACCOUNT_COLUMNS.includes("prop_riesgo_evaluacion_pct"));
+  assert.ok(PROP_FIRM_ACCOUNT_COLUMNS.includes("prop_riesgo_fondeada_pct"));
 });
 
 test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de PostgREST", () => {
@@ -111,6 +121,8 @@ test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de Po
     prop_profit_split: "0.85",
     prop_frecuencia_pago: "monthly",
     prop_fee_monto: "499.99",
+    prop_riesgo_evaluacion_pct: "1.500",
+    prop_riesgo_fondeada_pct: "0.75",
   });
   assert.deepEqual(parsed, {
     es_prop_firm: true,
@@ -125,6 +137,8 @@ test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de Po
     prop_profit_split: 0.85,
     prop_frecuencia_pago: "monthly",
     prop_fee_monto: 499.99,
+    prop_riesgo_evaluacion_pct: 1.5,
+    prop_riesgo_fondeada_pct: 0.75,
   });
 
   const coerced = normalizePropFirmAccountFields({
@@ -140,6 +154,8 @@ test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de Po
     prop_profit_split: 2,
     prop_frecuencia_pago: "weekly",
     prop_fee_monto: -10,
+    prop_riesgo_evaluacion_pct: 0,
+    prop_riesgo_fondeada_pct: 101,
   });
   assert.equal(coerced.prop_fases, 2);
   assert.equal(coerced.prop_fase_actual, 1);
@@ -152,6 +168,19 @@ test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de Po
   assert.equal(coerced.prop_profit_split, 1);
   assert.equal(coerced.prop_frecuencia_pago, "biweekly");
   assert.equal(coerced.prop_fee_monto, 0);
+  assert.equal(coerced.prop_riesgo_evaluacion_pct, null);
+  assert.equal(coerced.prop_riesgo_fondeada_pct, null);
+  // null, vacío o texto no numérico = usar el riesgo general de la cuenta.
+  assert.equal(
+    normalizePropFirmAccountFields({ prop_riesgo_evaluacion_pct: "" })
+      .prop_riesgo_evaluacion_pct,
+    null,
+  );
+  assert.equal(
+    normalizePropFirmAccountFields({ prop_riesgo_fondeada_pct: "abc" })
+      .prop_riesgo_fondeada_pct,
+    null,
+  );
 
   // Coherencia de etapa: directo a fondeada → Fondeada; una fase no admite Fase 2.
   assert.equal(
@@ -180,6 +209,9 @@ test("Prop Firm cuentas: settings con nombres de dominio", () => {
     prop_profit_split: 0.85,
     prop_frecuencia_pago: "ondemand",
     prop_fee_monto: 600,
+    riesgo_por_operacion: 0.0125,
+    prop_riesgo_evaluacion_pct: 1.5,
+    prop_riesgo_fondeada_pct: 0.75,
   });
   assert.deepEqual(settings, {
     activa: true,
@@ -194,6 +226,9 @@ test("Prop Firm cuentas: settings con nombres de dominio", () => {
     profitSplit: 0.85,
     frecuenciaPago: "ondemand",
     feeMonto: 600,
+    riesgoEvaluacionPct: 1.5,
+    riesgoFondeadaPct: 0.75,
+    riesgoBasePct: 1.25,
   });
   assert.equal(resolvePropFirmAccountSettings({}).activa, false);
 });
@@ -223,6 +258,8 @@ test("Prop Firm cuentas: presets rápidos y etapas válidas", () => {
   assert.equal(standard.values.prop_dd_total_pct, 8);
   assert.equal(standard.values.prop_dd_tipo, "static");
   assert.equal(standard.values.prop_profit_split, 0.8);
+  assert.equal(standard.values.prop_riesgo_evaluacion_pct, 1.5);
+  assert.equal(standard.values.prop_riesgo_fondeada_pct, 0.75);
 
   const classic = findPropFirmAccountPreset("clasico-10-5");
   assert.equal(classic.values.prop_objetivo_f1_pct, 10);
@@ -252,17 +289,83 @@ test("Prop Firm cuentas: presets rápidos y etapas válidas", () => {
   assert.equal(reconcilePropFirmStage(2, 3), 3);
 });
 
-test("Prop Firm cuentas: insignia y objetivo de la etapa actual", () => {
-  assert.equal(propFirmBadgeLabel(resolvePropFirmAccountSettings(portfolio())), "Prop Firm · Fase 1 (8% objetivo)");
+test("Prop Firm cuentas: insignia con riesgo por etapa, objetivo actual y fallback al riesgo general", () => {
+  assert.equal(
+    propFirmBadgeLabel(resolvePropFirmAccountSettings(portfolio())),
+    "Prop Firm · Fase 1 (8% obj · Riesgo 1%)",
+  );
   assert.equal(
     propFirmBadgeLabel(resolvePropFirmAccountSettings(portfolio({ prop_fase_actual: 2 }))),
-    "Prop Firm · Fase 2 (5% objetivo)",
+    "Prop Firm · Fase 2 (5% obj · Riesgo 1%)",
   );
   assert.equal(
     propFirmBadgeLabel(resolvePropFirmAccountSettings(portfolio({ prop_fase_actual: 3 }))),
-    "Prop Firm · Fondeada (80% Split)",
+    "Prop Firm · Fondeada · 80% Split · Riesgo 1%",
   );
   assert.equal(propFirmBadgeLabel(resolvePropFirmAccountSettings({ es_prop_firm: false })), "");
+
+  // Riesgo específico de cada etapa: 1,5 % en evaluación y 0,75 % ya fondeada.
+  const specific = resolvePropFirmAccountSettings(
+    portfolio({
+      prop_riesgo_evaluacion_pct: 1.5,
+      prop_riesgo_fondeada_pct: 0.75,
+    }),
+  );
+  assert.equal(propFirmRiskPctForStage(specific, 1), 1.5);
+  assert.equal(propFirmRiskPctForStage(specific, 2), 1.5);
+  assert.equal(propFirmRiskPctForStage(specific, 3), 0.75);
+  assert.equal(propFirmEffectiveRiskPct(specific), 1.5);
+  assert.equal(
+    propFirmBadgeLabel(specific),
+    "Prop Firm · Fase 1 (8% obj · Riesgo 1,5%)",
+  );
+  assert.equal(
+    propFirmBadgeLabel(specific, 2),
+    "Prop Firm · Fase 1 (8% obj · Riesgo 2%)",
+  );
+  const fundedSpecific = resolvePropFirmAccountSettings(
+    portfolio({
+      prop_fase_actual: 3,
+      prop_riesgo_evaluacion_pct: 1.5,
+      prop_riesgo_fondeada_pct: 0.75,
+    }),
+  );
+  assert.equal(
+    propFirmBadgeLabel(fundedSpecific),
+    "Prop Firm · Fondeada · 80% Split · Riesgo 0,75%",
+  );
+  assert.equal(propFirmEffectiveRiskPct(fundedSpecific), 0.75);
+  assert.equal(propFirmEffectiveRiskFraction(portfolio({ prop_fase_actual: 3 })), 0.01);
+  assert.equal(
+    propFirmEffectiveRiskFraction(
+      portfolio({
+        prop_fase_actual: 3,
+        prop_riesgo_fondeada_pct: 0.75,
+      }),
+    ),
+    0.0075,
+  );
+  assert.equal(propFirmEffectiveRiskFraction({ es_prop_firm: false }), null);
+
+  // Sin riesgo específico (null) se usa riesgo_por_operacion convertido a %.
+  const fallback = resolvePropFirmAccountSettings(
+    portfolio({ riesgo_por_operacion: 0.0125, prop_fase_actual: 3 }),
+  );
+  assert.equal(propFirmEffectiveRiskPct(fallback), 1.25);
+  assert.equal(
+    propFirmBadgeLabel(fallback),
+    "Prop Firm · Fondeada · 80% Split · Riesgo 1,25%",
+  );
+  assert.equal(
+    propFirmRiskPctForStage(
+      resolvePropFirmAccountSettings(
+        portfolio({ prop_riesgo_evaluacion_pct: 2, prop_riesgo_fondeada_pct: null }),
+      ),
+      3,
+    ),
+    1,
+  );
+
   assert.equal(propFirmObjectivePct(resolvePropFirmAccountSettings(portfolio())), 8);
   assert.equal(
     propFirmObjectivePct(resolvePropFirmAccountSettings(portfolio({ prop_fase_actual: 2 }))),
@@ -286,7 +389,8 @@ test("Prop Firm en vivo: Fase 1 → 40% del objetivo, días mínimos y DD restan
   assert.ok(progress);
   assert.equal(progress.stage, 1);
   assert.equal(progress.isFunded, false);
-  assert.equal(progress.badgeLabel, "Prop Firm · Fase 1 (8% objetivo)");
+  assert.equal(progress.badgeLabel, "Prop Firm · Fase 1 (8% obj · Riesgo 1%)");
+  assert.equal(progress.riskPct, 1);
   assert.equal(progress.capitalBase, 100000);
   assert.equal(progress.currentEquityUsd, 103200);
   assert.equal(progress.profitUsd, 3200);
@@ -322,13 +426,39 @@ test("Prop Firm en vivo: Fase 1 → 40% del objetivo, días mínimos y DD restan
   assert.equal(buildPropFirmLiveProgress({ ...portfolio(), es_prop_firm: false }, snapshot()), null);
 });
 
+test("Prop Firm en vivo: riesgo propio de la etapa y override del simulador en vivo en la insignia", () => {
+  const withRisk = portfolio({
+    prop_riesgo_evaluacion_pct: 1.5,
+    prop_riesgo_fondeada_pct: 0.75,
+  });
+  const evaluation = buildPropFirmLiveProgress(withRisk, snapshot());
+  assert.ok(evaluation);
+  assert.equal(evaluation.riskPct, 1.5);
+  assert.equal(evaluation.badgeLabel, "Prop Firm · Fase 1 (8% obj · Riesgo 1,5%)");
+
+  const live = buildPropFirmLiveProgress(withRisk, snapshot(), { riskPct: 2.25 });
+  assert.ok(live);
+  assert.equal(live.riskPct, 2.25);
+  assert.equal(live.badgeLabel, "Prop Firm · Fase 1 (8% obj · Riesgo 2,25%)");
+
+  const fundedPortfolio = { ...withRisk, prop_fase_actual: 3 };
+  const funded = buildPropFirmLiveProgress(fundedPortfolio, snapshot());
+  assert.ok(funded);
+  assert.equal(funded.riskPct, 0.75);
+  assert.equal(funded.badgeLabel, "Prop Firm · Fondeada · 80% Split · Riesgo 0,75%");
+
+  const fundedLive = buildPropFirmLiveProgress(fundedPortfolio, snapshot(), { riskPct: 1 });
+  assert.ok(fundedLive);
+  assert.equal(fundedLive.badgeLabel, "Prop Firm · Fondeada · 80% Split · Riesgo 1%");
+});
+
 test("Prop Firm en vivo: Fase 2 usa su objetivo y una etapa en pérdida no progresa", () => {
   const phase2 = buildPropFirmLiveProgress(
     portfolio({ prop_fase_actual: 2 }),
     snapshot({ dates: ["2026-12-23", "2026-12-24", "2026-12-26"] }),
   );
   assert.ok(phase2);
-  assert.equal(phase2.badgeLabel, "Prop Firm · Fase 2 (5% objetivo)");
+  assert.equal(phase2.badgeLabel, "Prop Firm · Fase 2 (5% obj · Riesgo 1%)");
   assert.equal(phase2.targetPct, 5);
   assert.equal(phase2.targetUsd, 5000);
   approx(phase2.progressRawPct, 64);
@@ -414,7 +544,7 @@ test("Prop Firm en vivo: Fondeada muestra Ganancia Neta Retirable según Profit 
   assert.ok(funded);
   assert.equal(funded.stage, 3);
   assert.equal(funded.isFunded, true);
-  assert.equal(funded.badgeLabel, "Prop Firm · Fondeada (80% Split)");
+  assert.equal(funded.badgeLabel, "Prop Firm · Fondeada · 80% Split · Riesgo 1%");
   assert.equal(funded.targetPct, null);
   assert.equal(funded.targetUsd, null);
   assert.equal(funded.progressPct, null);
@@ -429,7 +559,7 @@ test("Prop Firm en vivo: Fondeada muestra Ganancia Neta Retirable según Profit 
   );
   assert.ok(halfSplit);
   approx(halfSplit.netWithdrawableUsd, 6000);
-  assert.equal(halfSplit.badgeLabel, "Prop Firm · Fondeada (50% Split)");
+  assert.equal(halfSplit.badgeLabel, "Prop Firm · Fondeada · 50% Split · Riesgo 1%");
 
   const negative = buildPropFirmLiveProgress(
     portfolio({ prop_fase_actual: 3 }),
@@ -449,7 +579,8 @@ test("Prop Firm: la configuración del simulador se proyecta a la cuenta real", 
     {
       ...DEFAULT_PROP_FIRM_CONFIG,
       capital: 50000,
-      riskPct: 1.25,
+      evaluationRiskPct: 1.25,
+      fundedRiskPct: 0.6,
       compounding: false,
       phases: 2,
       phase1TargetPct: 8.25,
@@ -469,6 +600,8 @@ test("Prop Firm: la configuración del simulador se proyecta a la cuenta real", 
   assert.equal(draft.nombre, "Mi Challenge");
   assert.equal(draft.capital_base, 50000);
   assert.equal(draft.riesgo_por_operacion, 0.0125);
+  assert.equal(draft.prop_riesgo_evaluacion_pct, 1.25);
+  assert.equal(draft.prop_riesgo_fondeada_pct, 0.6);
   assert.equal(draft.interes_compuesto, false);
   assert.equal(draft.moneda, "USD");
   assert.equal(draft.max_daily_dd_pct, 4.5);
@@ -513,6 +646,8 @@ test("Prop Firm: directo a fondeada, una fase, frecuencia a demanda y nombre san
   assert.equal(direct.prop_frecuencia_pago, "ondemand");
   assert.equal(direct.fecha_inicio, null);
   assert.equal(direct.prop_fee_monto, 0);
+  assert.equal(direct.prop_riesgo_evaluacion_pct, 1.5);
+  assert.equal(direct.prop_riesgo_fondeada_pct, 0.75);
 
   const onePhase = buildPropFirmAccountDraft(
     { ...DEFAULT_PROP_FIRM_CONFIG, phases: 1, phase1MinDays: 3, phase2MinDays: 9 },
@@ -542,13 +677,23 @@ test("Prop Firm informes: Ganancia Neta Retirable del período solo en etapa Fon
   assert.equal(fundedSummary.profitSplit, 0.8);
   assert.equal(fundedSummary.pnlUsd, 2500);
   assert.equal(fundedSummary.netWithdrawableUsd, 2000);
-  assert.equal(fundedSummary.badgeLabel, "Prop Firm · Fondeada (80% Split)");
+  assert.equal(fundedSummary.badgeLabel, "Prop Firm · Fondeada · 80% Split · Riesgo 1%");
   assert.equal(fundedSummary.payoutFrequency, "biweekly");
   assert.equal(fundedSummary.feeMonto, 500);
 
   const lossSummary = buildPropFirmReportSummary(portfolio({ prop_fase_actual: 3 }), -500);
   assert.ok(lossSummary);
   assert.equal(lossSummary.netWithdrawableUsd, 0);
+  const withFundedRisk = buildPropFirmReportSummary(
+    portfolio({ prop_fase_actual: 3, prop_riesgo_fondeada_pct: 0.75 }),
+    2500,
+  );
+  assert.ok(withFundedRisk);
+  assert.equal(withFundedRisk.netWithdrawableUsd, 2000);
+  assert.equal(
+    withFundedRisk.badgeLabel,
+    "Prop Firm · Fondeada · 80% Split · Riesgo 0,75%",
+  );
   assert.equal(buildPropFirmReportSummary(portfolio({ prop_fase_actual: 2 }), 2500), null);
   assert.equal(
     buildPropFirmReportSummary({ ...portfolio({ prop_fase_actual: 3 }), es_prop_firm: false }, 2500),
@@ -584,7 +729,7 @@ test("Prop Firm informes: el informe de rendimiento incluye propFirm cuando est�
   assert.ok(report.propFirm);
   assert.equal(report.propFirm.netWithdrawableUsd, 800);
   assert.equal(report.propFirm.profitSplit, 0.8);
-  assert.equal(report.propFirm.badgeLabel, "Prop Firm · Fondeada (80% Split)");
+  assert.equal(report.propFirm.badgeLabel, "Prop Firm · Fondeada · 80% Split · Riesgo 1%");
 
   const evaluation = buildPerformanceReport({
     trades: [trade],
@@ -600,7 +745,7 @@ test("Prop Firm informes: el informe de rendimiento incluye propFirm cuando est�
 /*  SQL, columnas y UI                                                        */
 /* -------------------------------------------------------------------------- */
 
-test("SQL: schema y migración Prop Firm incluyen las 12 columnas con defaults y checks", () => {
+test("SQL: schema y migración Prop Firm incluyen las 14 columnas (12 con default y 2 riesgos nullable)", () => {
   const schema = readFileSync(new URL("../schema_supabase.sql", import.meta.url), "utf8")
     .replace(/\s+/g, " ")
     .toLowerCase();
@@ -623,12 +768,27 @@ test("SQL: schema y migración Prop Firm incluyen las 12 columnas con defaults y
     ["prop_profit_split", "numeric(5, 4) not null default 0.80"],
     ["prop_frecuencia_pago", "text not null default 'biweekly'"],
     ["prop_fee_monto", "numeric(12, 2) not null default 0"],
+    ["prop_riesgo_evaluacion_pct", "numeric(6, 3)"],
+    ["prop_riesgo_fondeada_pct", "numeric(6, 3)"],
   ];
   for (const [name, definition] of columns) {
     assert.ok(schema.includes(`${name} ${definition}`), `schema: ${name}`);
     assert.match(migration, new RegExp(`add column if not exists ${name}\\b`, "i"));
   }
-  assert.equal((migration.match(/add column if not exists/g) ?? []).length, 12);
+  assert.equal((migration.match(/add column if not exists/g) ?? []).length, 14);
+
+  // Los dos riesgos son nullable: null = usar riesgo_por_operacion.
+  for (const name of ["prop_riesgo_evaluacion_pct", "prop_riesgo_fondeada_pct"]) {
+    assert.doesNotMatch(schema, new RegExp(`${name} numeric\\(6, 3\\) not null`));
+    assert.doesNotMatch(migration, new RegExp(`${name} numeric\\(6, 3\\) not null`));
+    assert.match(migration, new RegExp(`add column if not exists ${name} numeric\\(6, 3\\)`));
+    assert.ok(
+      schema.includes(
+        `check ( ${name} is null or (${name} > 0 and ${name} <= 100) )`,
+      ),
+      `schema: check de rango para ${name}`,
+    );
+  }
 
   assert.ok(schema.includes("check (prop_fases in (0, 1, 2))"));
   assert.ok(schema.includes("check (prop_fase_actual in (1, 2, 3))"));
@@ -662,6 +822,14 @@ test("Prop Firm: proveedor y carga seleccionan las columnas nuevas y las normali
     assert.ok(serverColumns.split(", ").includes(column), `servidor: ${column}`);
   }
   assert.match(provider, /normalizePropFirmAccountFields\(row\)/);
+  assert.match(provider, /propFirmEffectiveRiskFraction/);
+  assert.match(provider, /savedSimulationRiskFraction/);
+  assert.match(provider, /defaultSimulationRiskFraction/);
+  assert.match(provider, /prop_riesgo_evaluacion_pct/);
+  assert.match(provider, /prop_riesgo_fondeada_pct/);
+  // El riesgo en vivo de una cuenta Prop Firm se guarda en la columna de su etapa.
+  assert.match(provider, /prop_riesgo_fondeada_pct: nextRiskPct/);
+  assert.match(provider, /prop_riesgo_evaluacion_pct: nextRiskPct/);
   assert.match(serverData, /normalizePropFirmAccountFields\(row\)/);
   assert.match(provider, /migration_prop_firm_accounts\.sql/);
   const badgeSource = readFileSync(
@@ -692,6 +860,8 @@ test("Prop Firm UI: tipos de cuenta, formulario editable y acción desde /fondeo
     "PropFirmAccountFieldsSection",
     "applyPropFirmAccountPreset",
     "es_prop_firm: isProp",
+    "prop_riesgo_evaluacion_pct",
+    "prop_riesgo_fondeada_pct",
   ]) {
     assert.ok(manager.includes(marker), `manager: ${marker}`);
   }
@@ -709,6 +879,10 @@ test("Prop Firm UI: tipos de cuenta, formulario editable y acción desde /fondeo
     "Frecuencia de pago",
     "Fee pagado ($)",
     "onApplyPreset",
+    "Riesgo por etapa",
+    "Riesgo Evaluación (%)",
+    "Riesgo Fondeada (%)",
+    "Vacío = usar el riesgo general",
   ]) {
     assert.ok(fields.includes(marker), `campos: ${marker}`);
   }
@@ -718,8 +892,40 @@ test("Prop Firm UI: tipos de cuenta, formulario editable y acción desde /fondeo
     "buildPropFirmAccountDraft",
     "createPortfolio(draft, pairs)",
     "setSavedAccountName",
+    "riesgo de evaluación, riesgo de fondeada",
   ]) {
     assert.ok(page.includes(marker), `fondeo: ${marker}`);
+  }
+
+  const configurator = readFileSync(
+    new URL("../src/components/funding/PropFirmConfigurator.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const marker of [
+    "Doble riesgo: evaluación y cuenta fondeada",
+    "Riesgo en Evaluación (%)",
+    "Riesgo en Cuenta Fondeada (%)",
+    "Presets rápidos de riesgo en Evaluación",
+    "Presets rápidos de riesgo en Cuenta Fondeada",
+    "evaluationRiskPct",
+    "fundedRiskPct",
+  ]) {
+    assert.ok(configurator.includes(marker), `configurador: ${marker}`);
+  }
+  const results = readFileSync(
+    new URL("../src/components/funding/PropFirmResults.tsx", import.meta.url),
+    "utf8",
+  );
+  for (const marker of [
+    "Riesgo evaluación",
+    "Riesgo fondeada",
+    "Matriz completa",
+    "Varía evaluación",
+    "Varía fondeada",
+    "evaluationRiskPct",
+    "fundedRiskPct",
+  ]) {
+    assert.ok(results.includes(marker), `buscador: ${marker}`);
   }
 });
 
@@ -744,8 +950,17 @@ test("Prop Firm UI: Panel, selector e Informes muestran el seguimiento y retiro"
     new URL("../src/lib/performanceReport.ts", import.meta.url),
     "utf8",
   );
+  const infographic = readFileSync(
+    new URL("../src/lib/reportInfographicCanvas.ts", import.meta.url),
+    "utf8",
+  );
+  const infographicView = readFileSync(
+    new URL("../src/components/reports/ReportInfographicCanvas.tsx", import.meta.url),
+    "utf8",
+  );
 
   assert.ok(dashboard.includes("PropFirmSummaryCard"));
+  assert.ok(dashboard.includes("riskPct={simulationRiskFraction * 100}"));
   assert.ok(switcher.includes("PropFirmBadge"));
   for (const marker of [
     "DD diario restante",
@@ -762,4 +977,17 @@ test("Prop Firm UI: Panel, selector e Informes muestran el seguimiento y retiro"
   assert.ok(reports.includes("Ganancia Neta Retirable"));
   assert.ok(reports.includes("PropFirmBadge"));
   assert.ok(performance.includes("propFirm: buildPropFirmReportSummary"));
+  // El PNG (canvas 2D) también pinta la Ganancia Neta Retirable y el split.
+  for (const marker of [
+    "propFirmHero",
+    "propFirmHeroRows",
+    "GANANCIA NETA RETIRABLE (PROFIT SPLIT)",
+    "PROFIT SPLIT",
+    "FRECUENCIA DE PAGO",
+    "report.propFirm.badgeLabel",
+  ]) {
+    assert.ok(infographic.includes(marker), `infografía PNG: ${marker}`);
+  }
+  assert.ok(infographicView.includes("Ganancia neta retirable"));
+  assert.ok(infographicView.includes("Profit Split"));
 });

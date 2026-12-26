@@ -12,6 +12,10 @@ import { useEffect, useState, type CSSProperties, type KeyboardEvent } from "rea
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { cn, formatPercent } from "@/lib/format";
 import {
+  propFirmStageLabel,
+  resolvePropFirmAccountSettings,
+} from "@/lib/propFirmAccount";
+import {
   MAX_RISK_PERCENT,
   MIN_RISK_PERCENT,
   RISK_PRESETS_PERCENT,
@@ -43,6 +47,7 @@ export function LiveRiskControl({ className }: { className?: string }) {
   const {
     activePortfolio,
     simulationRiskFraction,
+    defaultSimulationRiskFraction,
     simulationCompounding,
     isSimulationDirty,
     setSimulationRiskFraction,
@@ -52,9 +57,17 @@ export function LiveRiskControl({ className }: { className?: string }) {
   } = useWorkspace();
 
   const effectivePercent = riskFractionToPercent(simulationRiskFraction);
-  const savedPercent = activePortfolio
-    ? riskFractionToPercent(activePortfolio.riesgo_por_operacion)
-    : 0;
+  const savedPercent = riskFractionToPercent(defaultSimulationRiskFraction);
+  const propFirmSettings = activePortfolio
+    ? resolvePropFirmAccountSettings(activePortfolio)
+    : null;
+  const isPropFirm = Boolean(propFirmSettings?.activa);
+  const propFirmStage = isPropFirm && propFirmSettings ? propFirmSettings.faseActual : null;
+  const riskFieldLabel = isPropFirm
+    ? propFirmStage === 3
+      ? "Riesgo por operación · Fondeada"
+      : `Riesgo por operación · Evaluación (Fase ${propFirmStage ?? 1})`
+    : "Riesgo por operación";
 
   const [draft, setDraft] = useState(() => riskPercentInputValue(effectivePercent));
   const [inputError, setInputError] = useState<string | null>(null);
@@ -227,6 +240,13 @@ export function LiveRiskControl({ className }: { className?: string }) {
                 Escribe o desliza el porcentaje y alterna el interés compuesto: todo el análisis en
                 dinero se recalcula al instante.
               </p>
+              {isPropFirm && propFirmStage ? (
+                <p className="mt-1.5 max-w-2xl text-[10.5px] leading-snug text-gold">
+                  Prop Firm · {propFirmStageLabel(propFirmStage)}: el riesgo guardado de{" "}
+                  {propFirmStage === 3 ? "fondeada" : "evaluación"} se aplica automáticamente.
+                  Puedes simular otro valor aquí; «Guardar en cuenta» lo guarda para esta etapa.
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -257,7 +277,7 @@ export function LiveRiskControl({ className }: { className?: string }) {
               htmlFor="live-risk-percent"
               className="block text-[10px] font-medium uppercase tracking-[0.09em] text-dim"
             >
-              Riesgo por operación
+              {riskFieldLabel}
             </label>
             <div className="relative mt-2 w-full max-w-[190px]">
               <input
@@ -387,7 +407,11 @@ export function LiveRiskControl({ className }: { className?: string }) {
                 type="button"
                 onClick={handleRestore}
                 disabled={!isSimulationDirty || saving}
-                title={`Volver al riesgo guardado de la cuenta (${savedLabel})`}
+                title={
+                  isPropFirm
+                    ? `Volver al riesgo de la etapa (${savedLabel})`
+                    : `Volver al riesgo guardado de la cuenta (${savedLabel})`
+                }
                 className="btn-ghost min-h-10 rounded-[11px] px-3 py-2 text-[11px] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <RotateCcw className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
@@ -408,7 +432,8 @@ export function LiveRiskControl({ className }: { className?: string }) {
               </button>
             </div>
             <p className="mt-1.5 text-[10px] leading-snug text-faint">
-              Cuenta guardada: {savedLabel} · {savedCompoundingLabel}
+              {isPropFirm ? "Riesgo de la etapa" : "Cuenta guardada"}: {savedLabel} ·{" "}
+              {savedCompoundingLabel}
             </p>
           </div>
         </div>

@@ -24,6 +24,9 @@ export type PropFirmAccountFormValues = {
   prop_profit_split_pct: string;
   prop_frecuencia_pago: string;
   prop_fee_monto: string;
+  /** Vacío = usar el riesgo general (riesgo_por_operacion) de la cuenta. */
+  prop_riesgo_evaluacion_pct: string;
+  prop_riesgo_fondeada_pct: string;
 };
 
 export type PropFirmAccountFormErrors = Partial<
@@ -76,6 +79,7 @@ function NumericField({
   min = "0",
   max,
   step = "0.01",
+  placeholder,
 }: {
   id: string;
   label: string;
@@ -89,6 +93,7 @@ function NumericField({
   min?: string;
   max?: string;
   step?: string;
+  placeholder?: string;
 }) {
   const messageId = `${id}-${error ? "error" : "hint"}`;
   return (
@@ -107,6 +112,7 @@ function NumericField({
           value={value}
           onChange={(event) => onChange(event.target.value)}
           disabled={disabled}
+          placeholder={placeholder}
           aria-invalid={error ? true : undefined}
           aria-describedby={error || hint ? messageId : undefined}
           className={cn(
@@ -317,6 +323,47 @@ export function PropFirmAccountFieldsSection({
         {errors.prop_fase_actual ? (
           <FieldMessage id="pf-prop-stage-error" error={errors.prop_fase_actual} />
         ) : null}
+      </div>
+
+      <div className="mt-4 rounded-[16px] border border-line bg-inset/60 p-3">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-dim">
+          Riesgo por etapa
+        </p>
+        <p className="mt-1 text-[10px] leading-snug text-dim">
+          Las Fases 1 y 2 usan el Riesgo Evaluación; desde el primer trade de la cuenta
+          fondeada se aplica el Riesgo Fondeada. Si dejas un campo vacío se usa el riesgo
+          general de la cuenta.
+        </p>
+        <div className="mt-2.5 grid grid-cols-2 gap-3">
+          <NumericField
+            id="pf-prop-risk-evaluation"
+            label="Riesgo Evaluación (%)"
+            value={values.prop_riesgo_evaluacion_pct}
+            onChange={(value) => onChange("prop_riesgo_evaluacion_pct", value)}
+            disabled={disabled}
+            error={errors.prop_riesgo_evaluacion_pct}
+            suffix="%"
+            min="0.001"
+            max="100"
+            step="0.001"
+            placeholder="Riesgo general"
+            hint="Fase 1 y Fase 2."
+          />
+          <NumericField
+            id="pf-prop-risk-funded"
+            label="Riesgo Fondeada (%)"
+            value={values.prop_riesgo_fondeada_pct}
+            onChange={(value) => onChange("prop_riesgo_fondeada_pct", value)}
+            disabled={disabled}
+            error={errors.prop_riesgo_fondeada_pct}
+            suffix="%"
+            min="0.001"
+            max="100"
+            step="0.001"
+            placeholder="Riesgo general"
+            hint="Desde el primer trade fondeado."
+          />
+        </div>
       </div>
 
       <div className="mt-4 rounded-[16px] border border-line bg-inset/60 p-3">

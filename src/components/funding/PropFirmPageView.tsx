@@ -196,7 +196,15 @@ function PropFirmWorkbench({
   const riskRows = useMemo(
     () =>
       simulation && simulation.outcome !== "sin-datos"
-        ? comparePropFirmRisk({ trades: filteredTrades, config })
+        ? comparePropFirmRisk({
+            trades: filteredTrades,
+            config,
+            // En Directo a Fondeada no existe evaluación: el riesgo de
+            // evaluación no cambia el resultado y no hace falta repetirlo.
+            ...(config.phases === 0
+              ? { evaluationRisks: [config.evaluationRiskPct] }
+              : {}),
+          })
         : [],
     [filteredTrades, config, simulation],
   );
@@ -409,8 +417,9 @@ function SaveAccountPanel({
             </h2>
             <p className="mt-1 max-w-2xl text-[11px] leading-relaxed text-mist">
               Guarda esta configuración como una Cuenta de Fondeo CFD en Cuentas: capital,
-              activos, riesgo, interés compuesto, DD, objetivos, días mínimos, Profit Split,
-              frecuencia, fee y fecha de inicio. Arranca en <strong className="font-semibold text-ink">{startStageLabel}</strong>{" "}
+              activos, riesgo de evaluación, riesgo de fondeada, interés compuesto, DD,
+              objetivos, días mínimos, Profit Split, frecuencia, fee y fecha de inicio.
+              Arranca en <strong className="font-semibold text-ink">{startStageLabel}</strong>{" "}
               y podrás editar la etapa cuando avances.
             </p>
           </div>
@@ -648,10 +657,13 @@ function FundingMethod() {
             sesiones Activo + Sesión marcadas, con fecha operativa igual o posterior al inicio.
             Se rejuegan en orden: fecha, orden intradía del par, creación e id.
           </MethodItem>
-          <MethodItem title="Dinero y riesgo">
-            Cada trade gana o pierde R × riesgo en dólares. Sin interés compuesto el riesgo es
-            un porcentaje del capital inicial de la etapa; con compuesto, del equity
-            inmediatamente anterior a la operación. Un 0R no mueve el balance.
+          <MethodItem title="Dinero y doble riesgo">
+            Cada trade gana o pierde R × riesgo en dólares. En Fase 1 y Fase 2 se aplica el
+            riesgo de evaluación; desde el primer trade de la etapa Fondeada se aplica el
+            riesgo de fondeada (también desde el inicio en Directo a Fondeada). Sin interés
+            compuesto el riesgo es un porcentaje del capital inicial de la etapa; con
+            compuesto, del equity inmediatamente anterior a la operación. Un 0R no mueve el
+            balance.
           </MethodItem>
           <MethodItem title="Drawdown">
             La pérdida diaria se mide contra el equity al inicio del día operativo. La total es
