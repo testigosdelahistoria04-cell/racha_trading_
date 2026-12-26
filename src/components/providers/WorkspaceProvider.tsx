@@ -39,12 +39,14 @@ import { normalizeSessionLabel, sessionLabelError } from "@/lib/portfolio/sessio
 import {
   normalizePropFirmAccountFields,
   propFirmEffectiveRiskFraction,
+  resolveEffectivePortfolioStartDate,
   resolvePropFirmAccountSettings,
 } from "@/lib/propFirmAccount";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { fetchAllRows } from "@/lib/supabase/pagination";
 import { fetchAllTrades } from "@/lib/supabase/trades";
 import {
+  getBogotaDateTime,
   isTradeIncludedByPortfolioStartDate,
   normalizePortfolioStartDate,
   type SimulationAsset,
@@ -110,6 +112,7 @@ export type PortfolioWriteInput = Pick<
   | "prop_fee_monto"
   | "prop_riesgo_evaluacion_pct"
   | "prop_riesgo_fondeada_pct"
+  | "prop_fecha_inicio_etapa"
 >;
 
 export type PortfolioRuleInput = {
@@ -242,7 +245,7 @@ type WorkspaceContextValue = WorkspaceState & {
 /* ========================================================================== */
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, es_axi_select, axi_fase, axi_multiplicador, axi_profit_share, es_prop_firm, prop_fases, prop_fase_actual, prop_objetivo_f1_pct, prop_objetivo_f2_pct, prop_dias_minimos, prop_dd_diario_pct, prop_dd_total_pct, prop_dd_tipo, prop_profit_split, prop_frecuencia_pago, prop_fee_monto, prop_riesgo_evaluacion_pct, prop_riesgo_fondeada_pct, created_at";
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, es_axi_select, axi_fase, axi_multiplicador, axi_profit_share, es_prop_firm, prop_fases, prop_fase_actual, prop_objetivo_f1_pct, prop_objetivo_f2_pct, prop_dias_minimos, prop_dd_diario_pct, prop_dd_total_pct, prop_dd_tipo, prop_profit_split, prop_frecuencia_pago, prop_fee_monto, prop_riesgo_evaluacion_pct, prop_riesgo_fondeada_pct, prop_fecha_inicio_etapa, created_at";
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
@@ -518,7 +521,7 @@ function mapDatabaseError(error: DbErrorLike, context: string): WorkspaceError {
     return {
       kind: "schema_missing",
       message:
-        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql, supabase/migration_axi_select.sql y supabase/migration_prop_firm_accounts.sql en el SQL Editor de Supabase y recarga esta página.",
+        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql, supabase/migration_axi_select.sql, supabase/migration_prop_firm_accounts.sql y supabase/migration_prop_firm_etapa.sql en el SQL Editor de Supabase y recarga esta página.",
     };
   }
 
@@ -1997,9 +2000,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const id = crypto.randomUUID();
       const previousActive = stateRef.current.activePortfolioId;
       const wantedPairs = validPairs(pairs);
+      const normalizedInput: PortfolioWriteInput = {
+        ...input,
+        prop_fecha_inicio_etapa: input.es_prop_firm
+          ? normalizePortfolioStartDate(input.prop_fecha_inicio_etapa)
+          : null,
+      };
       const optimisticPortfolio: Portfolio = {
         id,
-        ...input,
+        ...normalizedInput,
         es_demo: false,
         created_at: new Date().toISOString(),
       };
@@ -2027,7 +2036,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         const { data: created, error: createError } = await supabase
           .from("portfolios")
-          .insert({ id, ...input, es_demo: false })
+          .insert({ id, ...normalizedInput, es_demo: false })
           .select(PORTFOLIO_COLUMNS)
           .single();
 
@@ -2111,7 +2120,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         (pair) => !existingKeys.has(rulePairKey(pair)),
       );
       const optimisticRules = addPairs.map((pair) => makeOptimisticRule(portfolioId, pair));
-      const optimistic = { ...originalPortfolio, ...input };
+      // Al cambiar Fase 1 → Fase 2 → Fondeada la nueva etapa arranca hoy. El
+      // formulario ya lo propone; aquí se garantiza también para cualquier
+      // llamada directa que olvide enviar `prop_fecha_inicio_etapa`.
+      const stageChanged =
+        originalPortfolio.es_prop_firm &&
+        input.es_prop_firm &&
+        resolvePropFirmAccountSettings(originalPortfolio).faseActual !==
+          resolvePropFirmAccountSettings(input).faseActual;
+      const requestedStageStart = normalizePortfolioStartDate(input.prop_fecha_inicio_etapa);
+      const normalizedInput: PortfolioWriteInput = {
+        ...input,
+        prop_fecha_inicio_etapa: input.es_prop_firm
+          ? stageChanged && !requestedStageStart
+            ? getBogotaDateTime(new Date()).date
+            : requestedStageStart
+          : null,
+      };
+      const optimistic = { ...originalPortfolio, ...normalizedInput };
 
       pendingMutationsRef.current += 1;
       mutationRevision.current += 1;
@@ -2147,7 +2173,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       try {
         const { data, error: updateError } = await supabase
           .from("portfolios")
-          .update(input)
+          .update(normalizedInput)
           .eq("id", portfolioId)
           .select("id");
         if (updateError || !data || data.length === 0) {
@@ -2613,6 +2639,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const riskPct = propRiskPercentFromFraction(riskFraction);
     return {
       ...activePortfolio,
+      // El motor de análisis filtra por `fecha_inicio`: para una cuenta Prop
+      // Firm es el inicio de la etapa/ciclo vigente (COALESCE con la fecha
+      // general), así no arrastra trades de fases ni retiros anteriores.
+      fecha_inicio: resolveEffectivePortfolioStartDate(activePortfolio),
       riesgo_por_operacion: riskFraction,
       interes_compuesto: live ? live.compounding : activePortfolio.interes_compuesto,
       ...(activePortfolio.prop_fase_actual === 3
@@ -2680,7 +2710,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const excludedHistoricalTrades = useMemo(() => {
     if (!activePortfolio) return 0;
-    if (!normalizePortfolioStartDate(activePortfolio.fecha_inicio)) return 0;
+    const effectiveStart = resolveEffectivePortfolioStartDate(activePortfolio);
+    if (!effectiveStart) return 0;
     const allAccountTrades = selectPortfolioTrades({
       trades: state.trades,
       rules: state.rules,
@@ -2690,8 +2721,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       includeBeforeStart: true,
     });
     return allAccountTrades.filter(
-      (trade) =>
-        !isTradeIncludedByPortfolioStartDate(trade, activePortfolio.fecha_inicio),
+      (trade) => !isTradeIncludedByPortfolioStartDate(trade, effectiveStart),
     ).length;
   }, [state.trades, state.rules, state.systems, activePortfolio]);
 

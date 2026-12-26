@@ -6,6 +6,9 @@ import {
 import { MONTH_NAMES_ES, WEEKDAY_NAMES_ES } from "./calendar";
 import {
   buildPropFirmReportSummary,
+  propFirmEffectiveRiskFraction,
+  resolveEffectivePortfolioStartDate,
+  resolvePropFirmAccountSettings,
   type PropFirmReportSummary,
 } from "./propFirmAccount";
 import { getBogotaDateTime, isValidIsoDate } from "./tradingAnalytics";
@@ -67,6 +70,7 @@ export type PerformanceReportPortfolio = Pick<
       | "prop_dd_diario_pct" | "prop_dd_total_pct" | "prop_dd_tipo"
       | "prop_profit_split" | "prop_frecuencia_pago" | "prop_fee_monto"
       | "prop_riesgo_evaluacion_pct" | "prop_riesgo_fondeada_pct"
+      | "prop_fecha_inicio_etapa" | "fecha_inicio"
     >
   >;
 
@@ -501,11 +505,18 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
   const todayBogota = generatedAtBogota.date;
 
   const capitalBase = Math.max(0, finiteValue(Number(input.portfolio.capital_base)));
-  const riskPerOperation = Math.min(
+  const inputRiskPerOperation = Math.min(
     1,
     Math.max(0, finiteValue(Number(input.portfolio.riesgo_por_operacion))),
   );
+  const propSettings = resolvePropFirmAccountSettings(input.portfolio);
+  const propRiskFraction = propFirmEffectiveRiskFraction(input.portfolio);
+  const riskPerOperation =
+    propRiskFraction !== null && propRiskFraction > 0
+      ? Math.min(1, Math.max(0, propRiskFraction))
+      : inputRiskPerOperation;
   const compounding = Boolean(input.portfolio.interes_compuesto);
+  const effectiveStart = resolveEffectivePortfolioStartDate(input.portfolio);
   const currency =
     String(input.portfolio.moneda || "USD").trim().toUpperCase() || "USD";
   const accountName = String(input.portfolio.nombre || "").trim() || "Cuenta";
@@ -516,6 +527,9 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
     const date = String(rawTrade.fecha_operativa ?? "");
     const resultR = Number(rawTrade.resultado_r);
     if (!isValidIsoDate(date) || !Number.isFinite(resultR)) return;
+    // Prop Firm (y cualquier cuenta con corte): la etapa/ciclo vigente solo
+    // lee operaciones desde COALESCE(prop_fecha_inicio_etapa, fecha_inicio).
+    if (effectiveStart !== null && date < effectiveStart) return;
 
     const rawOrder = Number(rawTrade.asset?.orden_intradia);
     const symbol = String(rawTrade.asset?.simbolo ?? "").trim() || "Activo";
@@ -544,10 +558,45 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
   // 2) Reproducir el equity de la cuenta completa y retener solo el período.
   let equity = capitalBase;
   const periodTrades: PeriodTrade[] = [];
+  let cyclePeakEquity = capitalBase;
+  let cyclePnlThroughPeriod = 0;
+  let cycleBreached = false;
+  let dayStartEquity = capitalBase;
+  let previousTradeDate: string | null = null;
   for (const trade of prepared) {
+    if (trade.date !== previousTradeDate) {
+      dayStartEquity = equity;
+      previousTradeDate = trade.date;
+    }
     const riskBase = compounding ? Math.max(0, equity) : capitalBase;
     const resultUsd = trade.resultR * riskBase * riskPerOperation;
     equity += resultUsd;
+    if (equity > cyclePeakEquity) cyclePeakEquity = equity;
+
+    const upToPeriodEnd = trade.date <= range.endDate;
+    if (upToPeriodEnd) {
+      // El informe debe llevar el acumulado del CICLO, no solo el período.
+      cyclePnlThroughPeriod = equity - capitalBase;
+
+      // Quiebre latched: si algún trade del ciclo, hasta el cierre del
+      // período, tocó el Daily DD o el Max DD, queda marcado aunque luego
+      // el equity se recupere. Se replica el mismo recorrido que el simulador
+      // (riesgo por etapa, interés compuesto y DD total estático/trailing).
+      if (propSettings.activa) {
+        const dailyDrawdownPct =
+          dayStartEquity > 0 ? ((dayStartEquity - equity) / dayStartEquity) * 100 : 100;
+        const totalReference =
+          propSettings.ddTipo === "trailing" ? cyclePeakEquity : capitalBase;
+        const totalDrawdownPct =
+          totalReference > 0 ? ((totalReference - equity) / totalReference) * 100 : 100;
+        if (
+          dailyDrawdownPct >= propSettings.ddDiarioPct - RESULT_EPSILON ||
+          totalDrawdownPct >= propSettings.ddTotalPct - RESULT_EPSILON
+        ) {
+          cycleBreached = true;
+        }
+      }
+    }
     if (trade.date >= range.startDate && trade.date <= range.endDate) {
       periodTrades.push({ ...trade, resultUsd });
     }
@@ -720,6 +769,9 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
       capitalBase,
       basePnlUsd: totalUsd,
     }),
-    propFirm: buildPropFirmReportSummary(input.portfolio, totalUsd),
+    propFirm: buildPropFirmReportSummary(input.portfolio, totalUsd, {
+      cyclePnlUsd: cyclePnlThroughPeriod,
+      breached: cycleBreached,
+    }),
   };
 }

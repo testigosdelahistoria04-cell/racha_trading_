@@ -9,6 +9,7 @@ import {
   buildPropFirmLiveProgress,
   buildPropFirmReportSummary,
   findPropFirmAccountPreset,
+  resolveEffectivePortfolioStartDate,
   normalizePropFirmAccountFields,
   propFirmBadgeLabel,
   propFirmEffectiveRiskFraction,
@@ -21,6 +22,7 @@ import {
 } from "../src/lib/propFirmAccount.ts";
 import { DEFAULT_PROP_FIRM_CONFIG } from "../src/lib/propFirmSimulator.ts";
 import { buildPerformanceReport } from "../src/lib/performanceReport.ts";
+import { calculateTradingAnalytics } from "../src/lib/tradingAnalytics.ts";
 
 /* -------------------------------------------------------------------------- */
 /*  Fixtures                                                                  */
@@ -102,9 +104,11 @@ test("Prop Firm cuentas: defaults alineados con el esquema SQL", () => {
   assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_fee_monto, 0);
   assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_riesgo_evaluacion_pct, null);
   assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_riesgo_fondeada_pct, null);
-  assert.equal(PROP_FIRM_ACCOUNT_COLUMNS.length, 14);
+  assert.equal(PROP_FIRM_ACCOUNT_DEFAULTS.prop_fecha_inicio_etapa, null);
+  assert.equal(PROP_FIRM_ACCOUNT_COLUMNS.length, 15);
   assert.ok(PROP_FIRM_ACCOUNT_COLUMNS.includes("prop_riesgo_evaluacion_pct"));
   assert.ok(PROP_FIRM_ACCOUNT_COLUMNS.includes("prop_riesgo_fondeada_pct"));
+  assert.ok(PROP_FIRM_ACCOUNT_COLUMNS.includes("prop_fecha_inicio_etapa"));
 });
 
 test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de PostgREST", () => {
@@ -123,6 +127,7 @@ test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de Po
     prop_fee_monto: "499.99",
     prop_riesgo_evaluacion_pct: "1.500",
     prop_riesgo_fondeada_pct: "0.75",
+    prop_fecha_inicio_etapa: "2026-12-10",
   });
   assert.deepEqual(parsed, {
     es_prop_firm: true,
@@ -139,6 +144,7 @@ test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de Po
     prop_fee_monto: 499.99,
     prop_riesgo_evaluacion_pct: 1.5,
     prop_riesgo_fondeada_pct: 0.75,
+    prop_fecha_inicio_etapa: "2026-12-10",
   });
 
   const coerced = normalizePropFirmAccountFields({
@@ -170,6 +176,17 @@ test("Prop Firm cuentas: normaliza strings numéricos y valores inválidos de Po
   assert.equal(coerced.prop_fee_monto, 0);
   assert.equal(coerced.prop_riesgo_evaluacion_pct, null);
   assert.equal(coerced.prop_riesgo_fondeada_pct, null);
+  assert.equal(coerced.prop_fecha_inicio_etapa, null);
+  assert.equal(
+    normalizePropFirmAccountFields({ prop_fecha_inicio_etapa: "2026-02-30" })
+      .prop_fecha_inicio_etapa,
+    null,
+  );
+  assert.equal(
+    normalizePropFirmAccountFields({ prop_fecha_inicio_etapa: " 2026-12-10 " })
+      .prop_fecha_inicio_etapa,
+    "2026-12-10",
+  );
   // null, vacío o texto no numérico = usar el riesgo general de la cuenta.
   assert.equal(
     normalizePropFirmAccountFields({ prop_riesgo_evaluacion_pct: "" })
@@ -742,6 +759,285 @@ test("Prop Firm informes: el informe de rendimiento incluye propFirm cuando est�
 });
 
 /* -------------------------------------------------------------------------- */
+/*  Etapa/ciclo vigente, drawdown latched y arrastre de pérdidas              */
+/* -------------------------------------------------------------------------- */
+
+const PROP_ASSET = {
+  id: 1,
+  simbolo: "XAUUSD",
+  rr_objetivo: 1,
+  desplazamiento_dia: 0,
+  orden_intradia: 1,
+  sesion: "Única",
+};
+
+function propTrade(id, date, resultR) {
+  return {
+    id,
+    asset_id: PROP_ASSET.id,
+    fecha_operativa: date,
+    resultado_r: resultR,
+    rr_planificado: 1,
+    created_at: `${date}T12:00:00.000Z`,
+    sesion: "Única",
+    asset: { id: PROP_ASSET.id, simbolo: PROP_ASSET.simbolo, orden_intradia: 1 },
+  };
+}
+
+const PROP_CYCLE_BASE = {
+  nombre: "Challenge Prop",
+  capital_base: 100000,
+  interes_compuesto: false,
+  moneda: "USD",
+};
+
+test("Prop Firm etapa: COALESCE(prop_fecha_inicio_etapa, fecha_inicio) manda en el ciclo", () => {
+  assert.equal(
+    resolveEffectivePortfolioStartDate({
+      fecha_inicio: "2026-11-01",
+      prop_fecha_inicio_etapa: "2026-12-20",
+    }),
+    "2026-12-20",
+  );
+  assert.equal(
+    resolveEffectivePortfolioStartDate({
+      fecha_inicio: "2026-11-01",
+      prop_fecha_inicio_etapa: null,
+    }),
+    "2026-11-01",
+  );
+  assert.equal(
+    resolveEffectivePortfolioStartDate({
+      fecha_inicio: "2026-11-01",
+      prop_fecha_inicio_etapa: "2026-02-30",
+    }),
+    "2026-11-01",
+  );
+
+  const progress = buildPropFirmLiveProgress(
+    portfolio({
+      fecha_inicio: "2026-11-01",
+      prop_fecha_inicio_etapa: "2026-12-20",
+    }),
+    snapshot({
+      dates: [
+        "2026-12-01",
+        "2026-12-19",
+        "2026-12-20",
+        "2026-12-24",
+        "2026-12-26",
+        "2026-12-28",
+      ],
+    }),
+  );
+  assert.ok(progress);
+  assert.equal(progress.cycleStartDate, "2026-12-20");
+  // Solo 20, 24 y 26 son de la etapa y no futuras respecto a asOfDate.
+  assert.equal(progress.tradingDays, 3);
+  assert.equal(progress.daysMet, true);
+});
+
+test("Prop Firm etapa: sin arrastrar trades de fases anteriores al calcular equity y retirable", () => {
+  const livePortfolio = portfolio({
+    ...PROP_CYCLE_BASE,
+    riesgo_por_operacion: 0.01,
+    prop_fase_actual: 3,
+    fecha_inicio: "2026-12-01",
+    prop_fecha_inicio_etapa: "2026-12-10",
+    prop_dd_diario_pct: 5,
+    prop_dd_total_pct: 10,
+    prop_dd_tipo: "static",
+    prop_profit_split: 0.8,
+  });
+  const analytics = calculateTradingAnalytics({
+    trades: [
+      propTrade("fase-1-gana", "2026-12-01", 50), // +50.000 $ de una fase anterior
+      propTrade("fondeada-pierde", "2026-12-10", -2), // −2.000 $ del ciclo vigente
+    ],
+    // El motor también aplica COALESCE(prop_fecha_inicio_etapa, fecha_inicio).
+    portfolio: livePortfolio,
+    assets: [PROP_ASSET],
+    now: "2026-12-11T15:00:00.000Z",
+  });
+  const progress = buildPropFirmLiveProgress(livePortfolio, analytics);
+  assert.ok(progress);
+  assert.equal(progress.currentEquityUsd, 98000);
+  assert.equal(progress.profitUsd, -2000);
+  assert.equal(progress.netWithdrawableUsd, 0);
+  assert.equal(analytics.meta.includedTrades, 1);
+  assert.equal(analytics.meta.excludedBeforeStartTrades, 1);
+});
+
+test("Prop Firm en vivo: breached queda latched aunque el equity se recupere después", () => {
+  const livePortfolio = portfolio({
+    ...PROP_CYCLE_BASE,
+    riesgo_por_operacion: 0.01,
+    prop_fase_actual: 3,
+    fecha_inicio: "2026-12-10",
+    prop_fecha_inicio_etapa: "2026-12-10",
+    prop_dd_diario_pct: 5,
+    prop_dd_total_pct: 10,
+    prop_dd_tipo: "static",
+    prop_profit_split: 0.8,
+  });
+  const analytics = calculateTradingAnalytics({
+    trades: [
+      propTrade("golpe-bajo-limite", "2026-12-10", -11), // 89.000 $: toca Daily y Max DD
+      propTrade("recuperacion", "2026-12-11", 15), // 104.000 $: recupera el capital
+    ],
+    portfolio: livePortfolio,
+    assets: [PROP_ASSET],
+    now: "2026-12-11T15:00:00.000Z",
+  });
+  assert.equal(analytics.accountHealth.total.breached, false);
+  assert.equal(analytics.accountHealth.daily.breached, false);
+  const progress = buildPropFirmLiveProgress(livePortfolio, analytics);
+  assert.ok(progress);
+  assert.equal(progress.currentEquityUsd, 104000);
+  assert.equal(progress.profitUsd, 4000);
+  assert.equal(progress.dailyDd.breached, true);
+  assert.equal(progress.totalDd.breached, true);
+  assert.equal(progress.breached, true);
+  // Cuenta quemada: no se estima retiro aunque el saldo supere el capital inicial.
+  assert.equal(progress.netWithdrawableUsd, 0);
+});
+
+test("Prop Firm en vivo: el pico trailing anterior a la etapa no contamina el ciclo nuevo", () => {
+  const staged = portfolio({
+    ...PROP_CYCLE_BASE,
+    riesgo_por_operacion: 0.01,
+    prop_fase_actual: 3,
+    fecha_inicio: "2026-12-01",
+    prop_fecha_inicio_etapa: "2026-12-10",
+    prop_dd_diario_pct: 5,
+    prop_dd_total_pct: 10,
+    prop_dd_tipo: "trailing",
+  });
+  const stagedSnapshot = snapshot({
+    equity: 105000,
+    dayStart: 105000,
+    peak: 105000,
+    dailyMaxDdPct: 0,
+    asOfDate: "2026-12-12",
+    dates: ["2026-12-12"],
+  });
+  stagedSnapshot.daily.series = [
+    {
+      date: "2026-12-05",
+      startEquityUsd: 100000,
+      endEquityUsd: 200000,
+      highEquityUsd: 200000,
+      lowEquityUsd: 100000,
+    },
+    {
+      date: "2026-12-10",
+      startEquityUsd: 100000,
+      endEquityUsd: 105000,
+      highEquityUsd: 105000,
+      lowEquityUsd: 100000,
+    },
+  ];
+  const progress = buildPropFirmLiveProgress(staged, stagedSnapshot);
+  assert.ok(progress);
+  assert.equal(progress.cycleStartDate, "2026-12-10");
+  assert.equal(progress.totalDd.breached, false);
+  assert.equal(progress.dailyDd.breached, false);
+});
+
+test("Prop Firm informes: el retirable arrastra pérdidas del ciclo y marca breached latched", () => {
+  const reportPortfolio = {
+    ...PROP_CYCLE_BASE,
+    ...portfolio({
+      prop_fase_actual: 3,
+      prop_dd_diario_pct: 5,
+      prop_dd_total_pct: 10,
+      prop_dd_tipo: "static",
+      prop_profit_split: 0.8,
+    }),
+    riesgo_por_operacion: 0.01,
+    fecha_inicio: "2026-12-01",
+    prop_fecha_inicio_etapa: "2026-12-10",
+  };
+
+  // Pérdida de una fase anterior (fuera de la etapa) + pérdida del ciclo + período ganador.
+  const losingCycle = buildPerformanceReport({
+    trades: [
+      propTrade("fase-1", "2026-12-01", 10),
+      propTrade("ciclo-pierde", "2026-12-10", -4),
+      propTrade("periodo-gana", "2026-12-15", 2),
+    ],
+    portfolio: reportPortfolio,
+    period: "daily",
+    anchorDate: "2026-12-15",
+    now: "2026-12-16T15:00:00.000Z",
+  });
+  assert.equal(losingCycle.summary.totalUsd, 2000);
+  assert.ok(losingCycle.propFirm);
+  assert.equal(losingCycle.propFirm.pnlUsd, 2000);
+  assert.equal(losingCycle.propFirm.cyclePnlUsd, -2000);
+  assert.equal(losingCycle.propFirm.cycleLossCarryUsd, 2000);
+  assert.equal(losingCycle.propFirm.netWithdrawableUsd, 0);
+  assert.equal(losingCycle.propFirm.breached, false);
+  assert.equal(losingCycle.propFirm.cycleStartDate, "2026-12-10");
+
+  // Recupera las pérdidas del ciclo: solo entonces hay ganancia retirable.
+  const recoveredCycle = buildPerformanceReport({
+    trades: [
+      propTrade("ciclo-pierde", "2026-12-10", -4),
+      propTrade("periodo-gana", "2026-12-15", 6),
+    ],
+    portfolio: reportPortfolio,
+    period: "daily",
+    anchorDate: "2026-12-15",
+    now: "2026-12-16T15:00:00.000Z",
+  });
+  assert.ok(recoveredCycle.propFirm);
+  assert.equal(recoveredCycle.propFirm.pnlUsd, 6000);
+  assert.equal(recoveredCycle.propFirm.cyclePnlUsd, 2000);
+  assert.equal(recoveredCycle.propFirm.cycleLossCarryUsd, 0);
+  approx(recoveredCycle.propFirm.netWithdrawableUsd, 1600);
+
+  // Toca el límite, recupera el capital y aun así queda quemada.
+  const breachedCycle = buildPerformanceReport({
+    trades: [
+      propTrade("toca-limite", "2026-12-10", -11),
+      propTrade("recupera", "2026-12-11", 15),
+    ],
+    portfolio: reportPortfolio,
+    period: "daily",
+    anchorDate: "2026-12-11",
+    now: "2026-12-12T15:00:00.000Z",
+  });
+  assert.ok(breachedCycle.propFirm);
+  assert.equal(breachedCycle.propFirm.pnlUsd, 15000);
+  assert.equal(breachedCycle.propFirm.cyclePnlUsd, 4000);
+  assert.equal(breachedCycle.propFirm.breached, true);
+  assert.equal(breachedCycle.propFirm.netWithdrawableUsd, 0);
+
+  // API directa: contexto previo o acumulado total del ciclo, y breached.
+  const carried = buildPropFirmReportSummary(portfolio({ prop_fase_actual: 3 }), 2000, {
+    priorCyclePnlUsd: -3000,
+  });
+  assert.ok(carried);
+  assert.equal(carried.cyclePnlUsd, -1000);
+  assert.equal(carried.netWithdrawableUsd, 0);
+  const directBreach = buildPropFirmReportSummary(portfolio({ prop_fase_actual: 3 }), 2500, {
+    cyclePnlUsd: 2500,
+    breached: true,
+  });
+  assert.ok(directBreach);
+  assert.equal(directBreach.breached, true);
+  assert.equal(directBreach.netWithdrawableUsd, 0);
+  const numericCarry = buildPropFirmReportSummary(
+    portfolio({ prop_fase_actual: 3 }),
+    2000,
+    -3000,
+  );
+  assert.ok(numericCarry);
+  assert.equal(numericCarry.cyclePnlUsd, -1000);
+});
+
+/* -------------------------------------------------------------------------- */
 /*  SQL, columnas y UI                                                        */
 /* -------------------------------------------------------------------------- */
 
@@ -990,4 +1286,102 @@ test("Prop Firm UI: Panel, selector e Informes muestran el seguimiento y retiro"
   }
   assert.ok(infographicView.includes("Ganancia neta retirable"));
   assert.ok(infographicView.includes("Profit Split"));
+});
+
+test("SQL etapa: columna nullable, migración idempotente e índice por system_asset_id sin colisión", () => {
+  const schemaRaw = readFileSync(new URL("../schema_supabase.sql", import.meta.url), "utf8");
+  const schema = schemaRaw.replace(/--[^\n]*/g, "").replace(/\s+/g, " ").toLowerCase();
+  const migrationRaw = readFileSync(
+    new URL("../supabase/migration_prop_firm_etapa.sql", import.meta.url),
+    "utf8",
+  );
+  const migration = migrationRaw
+    .replace(/--[^\n]*/g, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+
+  assert.match(schema, /prop_fecha_inicio_etapa date\b/);
+  assert.doesNotMatch(schema, /prop_fecha_inicio_etapa date[^,)]*not null/);
+  assert.match(
+    migration,
+    /alter table public\.portfolios add column if not exists prop_fecha_inicio_etapa date\b/,
+  );
+  assert.doesNotMatch(migration, /prop_fecha_inicio_etapa date[^,)]*not null/);
+  assert.match(migration, /create index if not exists trades_user_system_asset_id_fecha_idx on public\.trades \(user_id, system_asset_id, fecha_operativa\)/);
+  assert.match(
+    schema,
+    /create index if not exists trades_user_system_asset_id_fecha_idx on public\.trades \(user_id, system_asset_id, fecha_operativa\)/,
+  );
+  // El índice histórico por asset_id conserva otro nombre y otras columnas.
+  assert.match(
+    schema,
+    /create index if not exists trades_user_system_asset_fecha_idx on public\.trades \(user_id, system_id, asset_id, fecha_operativa desc\)/,
+  );
+  const indexNames = [...schema.matchAll(/create index if not exists (trades_[a-z0-9_]+)/g)].map(
+    (match) => match[1],
+  );
+  assert.equal(new Set(indexNames).size, indexNames.length);
+
+  assert.match(migration, /begin;/);
+  assert.match(migration, /notify pgrst, 'reload schema';/);
+  assert.match(migration, /commit;/);
+  assert.match(migrationRaw, /ADD COLUMN IF NOT EXISTS prop_fecha_inicio_etapa/);
+  assert.doesNotMatch(migration, /\b(drop|delete|truncate|update)\b/);
+
+  // Reejecutable: no hay ALTER/CREATE sin IF NOT EXISTS.
+  const alters = migration.match(/alter table[^;]+/g) ?? [];
+  assert.ok(alters.length >= 1);
+  assert.ok(alters.every((statement) => statement.includes("add column if not exists")));
+  const creates = migration.match(/create index[^;]+/g) ?? [];
+  assert.ok(creates.length >= 1);
+  assert.ok(creates.every((statement) => statement.includes("if not exists")));
+});
+
+test("Prop Firm etapa UI: fecha de etapa, botón rápido y reinicio al cambiar de fase", () => {
+  const manager = readFileSync(
+    new URL("../src/components/portfolios/PortfoliosManager.tsx", import.meta.url),
+    "utf8",
+  );
+  const fields = readFileSync(
+    new URL("../src/components/portfolios/PropFirmAccountFieldsSection.tsx", import.meta.url),
+    "utf8",
+  );
+  const provider = readFileSync(
+    new URL("../src/components/providers/WorkspaceProvider.tsx", import.meta.url),
+    "utf8",
+  );
+  const selection = readFileSync(
+    new URL("../src/lib/portfolio/selection.ts", import.meta.url),
+    "utf8",
+  );
+  for (const marker of [
+    "Inicio de la etapa actual",
+    "Reiniciar etapa / Registrar corte de retiro desde hoy",
+    "prop_fecha_inicio_etapa",
+    "getBogotaDateTime",
+    "onChange(\"prop_fecha_inicio_etapa\"",
+  ]) {
+    assert.ok(fields.includes(marker), `campos etapa: ${marker}`);
+  }
+  for (const marker of [
+    "prop_fecha_inicio_etapa",
+    "propStageStart",
+    "prop_fecha_inicio_etapa = today",
+    "prop_fecha_inicio_etapa = getBogotaDateTime(new Date()).date",
+    "prop_fecha_inicio_etapa: isProp ? propFields.prop_fecha_inicio_etapa : null",
+  ]) {
+    assert.ok(manager.includes(marker), `manager etapa: ${marker}`);
+  }
+  for (const marker of [
+    "resolveEffectivePortfolioStartDate",
+    "fecha_inicio: resolveEffectivePortfolioStartDate(activePortfolio)",
+    "prop_fecha_inicio_etapa",
+    "stageChanged",
+    "prop_fecha_inicio_etapa: input.es_prop_firm",
+    "migration_prop_firm_etapa.sql",
+  ]) {
+    assert.ok(provider.includes(marker), `provider etapa: ${marker}`);
+  }
+  assert.match(selection, /resolveEffectivePortfolioStartDate\(portfolio\)/);
+  assert.match(selection, /isTradeIncludedByPortfolioStartDate\(trade, effectiveStart\)/);
 });

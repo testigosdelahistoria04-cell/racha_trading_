@@ -2,6 +2,7 @@
 
 import { Landmark } from "lucide-react";
 import { cn } from "@/lib/format";
+import { getBogotaDateTime } from "@/lib/tradingAnalytics";
 import {
   PROP_FIRM_ACCOUNT_PRESETS,
   propFirmStageLabel,
@@ -27,6 +28,8 @@ export type PropFirmAccountFormValues = {
   /** Vacío = usar el riesgo general (riesgo_por_operacion) de la cuenta. */
   prop_riesgo_evaluacion_pct: string;
   prop_riesgo_fondeada_pct: string;
+  /** Vacío = usar `fecha_inicio` de la cuenta (COALESCE). */
+  prop_fecha_inicio_etapa: string;
 };
 
 export type PropFirmAccountFormErrors = Partial<
@@ -325,6 +328,67 @@ export function PropFirmAccountFieldsSection({
         ) : null}
       </div>
 
+      <div className="mt-3 rounded-[16px] border border-gold/20 bg-gold/[0.035] p-3">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-gold">
+          Inicio de la etapa actual
+        </p>
+        <p className="mt-1 text-[10px] leading-snug text-dim">
+          El progreso, los días mínimos y el drawdown se miden desde esta fecha. Al pasar de
+          Fase 1 → Fase 2 → Fondeada se propone hoy automáticamente. Si vas a registrar un
+          retiro, reiníciala hoy para abrir un ciclo nuevo: las pérdidas y ganancias anteriores
+          dejan de contar para el retirable. Vacío = usar la fecha de inicio general.
+        </p>
+        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <label htmlFor="pf-prop-stage-start" className="sr-only">
+            Inicio de la etapa actual o último retiro
+          </label>
+          <input
+            id="pf-prop-stage-start"
+            name="prop_fecha_inicio_etapa"
+            type="date"
+            value={values.prop_fecha_inicio_etapa}
+            onChange={(event) => onChange("prop_fecha_inicio_etapa", event.target.value)}
+            disabled={disabled}
+            aria-invalid={errors.prop_fecha_inicio_etapa ? true : undefined}
+            aria-describedby={
+              errors.prop_fecha_inicio_etapa
+                ? "pf-prop-stage-start-error"
+                : "pf-prop-stage-start-hint"
+            }
+            className="field h-11 min-h-11 w-full px-3.5 font-mono text-[13px] sm:w-[190px]"
+          />
+          <button
+            type="button"
+            onClick={() =>
+              onChange("prop_fecha_inicio_etapa", getBogotaDateTime(new Date()).date)
+            }
+            disabled={disabled}
+            className="btn-ghost min-h-11 cursor-pointer px-3.5 text-left text-[11.5px] leading-snug disabled:cursor-wait disabled:opacity-60"
+          >
+            Reiniciar etapa / Registrar corte de retiro desde hoy
+          </button>
+          {values.prop_fecha_inicio_etapa ? (
+            <button
+              type="button"
+              onClick={() => onChange("prop_fecha_inicio_etapa", "")}
+              disabled={disabled}
+              className="btn-ghost min-h-11 cursor-pointer px-3.5 text-[11.5px] disabled:cursor-wait disabled:opacity-60"
+            >
+              Usar fecha general
+            </button>
+          ) : null}
+        </div>
+        {errors.prop_fecha_inicio_etapa ? (
+          <FieldMessage id="pf-prop-stage-start-error" error={errors.prop_fecha_inicio_etapa} />
+        ) : (
+          <p id="pf-prop-stage-start-hint" className="mt-1.5 text-[10px] leading-snug text-dim">
+            {values.prop_fecha_inicio_etapa
+              ? "Solo las operaciones desde esta fecha alimentan la etapa y su drawdown."
+              : "Sin fecha propia de etapa: se usa la fecha de inicio general de la cuenta."}
+          </p>
+        )}
+      </div>
+
       <div className="mt-4 rounded-[16px] border border-line bg-inset/60 p-3">
         <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-dim">
           Riesgo por etapa
@@ -544,8 +608,9 @@ export function PropFirmAccountFieldsSection({
       </div>
 
       <p className="mt-3 text-[10px] leading-relaxed text-dim">
-        El Panel mide el progreso desde la fecha de inicio operativa de esta cuenta y muestra
-        los DD restantes con estas reglas. Cuando pases de fase, cambia aquí la etapa actual.
+        El Panel mide el progreso desde el inicio de la etapa actual (o desde la fecha de
+        inicio general si aquella está vacía) y muestra los DD restantes con estas reglas.
+        Cuando pases de fase o registres un retiro, reinicia la fecha de etapa.
       </p>
     </section>
   );

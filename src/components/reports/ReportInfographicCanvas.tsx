@@ -75,9 +75,15 @@ function describeReport(
           propFirm.netWithdrawableUsd,
           report.currency,
         )} con ${formatReportPercent(propFirm.profitSplit * 100)} Profit Split.`,
-        propFirm.pnlUsd > 0
-          ? `Ganancia del período ${formatReportMoney(propFirm.pnlUsd, report.currency)} antes del Profit Split.`
-          : `El período no tiene ganancia positiva: la ganancia neta retirable es ${formatReportMoneyAmount(0, report.currency)}.`,
+        propFirm.breached
+          ? "Se superó un límite de drawdown en el ciclo: quiebre latched, sin retiro estimable."
+          : propFirm.pnlUsd > 0
+            ? `Ganancia del período ${formatReportMoney(propFirm.pnlUsd, report.currency)}; acumulado del ciclo ${formatReportMoney(propFirm.cyclePnlUsd, report.currency)} antes del Profit Split.${
+                propFirm.cycleLossCarryUsd > 0
+                  ? ` Pérdida del ciclo aún sin recuperar: ${formatReportMoney(propFirm.cycleLossCarryUsd, report.currency)}.`
+                  : ""
+              }`
+            : `El período no tiene ganancia positiva: la ganancia neta retirable es ${formatReportMoneyAmount(0, report.currency)}.`,
       ].join(" ")
     : "";
   const breakdown = report.breakdown

@@ -12,6 +12,7 @@ import { useState, type FormEvent } from "react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { useModalDialog } from "@/components/ui/useModalDialog";
 import { formatDateWithYear, formatNumber } from "@/lib/format";
+import { resolveEffectivePortfolioStartDate } from "@/lib/propFirmAccount";
 import {
   getBogotaDateTime,
   isValidIsoDate,
@@ -26,7 +27,7 @@ import type { Portfolio } from "@/types/trading";
  */
 export function AccountStartDateBadge() {
   const { activePortfolio } = useWorkspace();
-  const startDate = normalizePortfolioStartDate(activePortfolio?.fecha_inicio);
+  const startDate = resolveEffectivePortfolioStartDate(activePortfolio);
 
   if (!activePortfolio || !startDate) return null;
 
@@ -66,6 +67,11 @@ function ActiveStartDateBadge({
       asset_id: rule.asset_id,
       system_asset_id: rule.system_asset_id,
     }));
+    const hasStageStart =
+      portfolio.es_prop_firm &&
+      normalizePortfolioStartDate(portfolio.prop_fecha_inicio_etapa) !== null;
+    const nextBaseStart =
+      nextDate === null ? null : hasStageStart ? portfolio.fecha_inicio : nextDate;
     const result = await updatePortfolio(
       portfolio.id,
       {
@@ -77,7 +83,9 @@ function ActiveStartDateBadge({
         max_daily_dd_pct: portfolio.max_daily_dd_pct,
         max_total_dd_pct: portfolio.max_total_dd_pct,
         tipo_dd_total: portfolio.tipo_dd_total,
-        fecha_inicio: nextDate,
+        // Si el corte efectivo es el de la etapa, «Ajustar» lo actualiza a él;
+        // «Quitar corte» limpia ambos para volver a todo el historial.
+        fecha_inicio: nextBaseStart,
         es_axi_select: portfolio.es_axi_select,
         axi_fase: portfolio.axi_fase,
         axi_multiplicador: portfolio.axi_multiplicador,
@@ -96,6 +104,8 @@ function ActiveStartDateBadge({
         prop_fee_monto: portfolio.prop_fee_monto,
         prop_riesgo_evaluacion_pct: portfolio.prop_riesgo_evaluacion_pct,
         prop_riesgo_fondeada_pct: portfolio.prop_riesgo_fondeada_pct,
+        prop_fecha_inicio_etapa:
+          nextDate === null || !hasStageStart ? null : nextDate,
       },
       pairs,
     );

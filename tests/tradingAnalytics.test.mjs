@@ -265,19 +265,23 @@ test("Edge: acierto, payoff, equilibrio, Kelly, expectativa, PF y rachas", () =>
   assert.equal(edge.losingOps, 2);
   assert.equal(edge.breakEvenOps, 1);
   assert.equal(edge.winRatePct, 40);
+  approx(edge.lossRate, 0.4);
+  approx(edge.lossRatePct, 40);
   approx(edge.averageWinR, 1.5);
   approx(edge.averageLossR, -0.75);
   approx(edge.payoffReal, 2);
   approx(edge.averageRRObjetivo, 1.25); // (0.5 + 2) / 2
   approx(edge.averagePlannedRR, 1.2); // (0.5 + 2 + 2 + 1 + 0.5) / 5
   approx(edge.payoffVsTargetRR, 0.75);
-  approx(edge.breakEvenWinRate, 1 / 3);
-  approx(edge.breakEvenWinRatePct, 100 / 3);
-  approx(edge.marginOverBreakEvenPct, 40 - 100 / 3);
+  // Con 1 BE de 5 (20 %), el equilibrio sobre el total es (1 − 0,2) / 3.
+  approx(edge.breakEvenWinRate, 0.8 / 3);
+  approx(edge.breakEvenWinRatePct, 80 / 3);
+  approx(edge.marginOverBreakEvenPct, 40 - 80 / 3);
   approx(edge.expectancyR, 0.3);
   approx(edge.profitFactor, 2);
-  approx(edge.kellyFraction, 0.1);
-  approx(edge.kellyPct, 10);
+  // Kelly = p − q / payoff = 0,4 − 0,4 / 2 = 0,2.
+  approx(edge.kellyFraction, 0.2);
+  approx(edge.kellyPct, 20);
   assert.equal(edge.maxWinningStreak, 1);
   assert.equal(edge.maxLosingStreak, 1);
   assert.equal(edge.totalR, 1.5);
@@ -285,6 +289,41 @@ test("Edge: acierto, payoff, equilibrio, Kelly, expectativa, PF y rachas", () =>
   assert.equal(edge.grossLossR, 1.5);
   assert.equal(edge.bestR, 2);
   assert.equal(edge.worstR, -1);
+});
+
+test("Edge: los Break-Even (0R) no penalizan equilibrio, margen ni Kelly", () => {
+  // 4 ganadoras de +1R, 4 perdedoras de −1R y 2 BE: expectativa 0.
+  const trades = [
+    ...Array.from({ length: 4 }, (_, index) =>
+      trade({ id: `win-${index}`, fecha_operativa: `2026-12-0${index + 1}`, resultado_r: 1 }),
+    ),
+    ...Array.from({ length: 4 }, (_, index) =>
+      trade({ id: `loss-${index}`, fecha_operativa: `2026-12-0${index + 1}`, resultado_r: -1 }),
+    ),
+    trade({ id: "be-1", fecha_operativa: "2026-12-05", resultado_r: 0 }),
+    trade({ id: "be-2", fecha_operativa: "2026-12-05", resultado_r: 0 }),
+  ];
+
+  const { edge } = calculateTradingAnalytics({
+    trades,
+    portfolio: portfolio(),
+    assets: [UK100],
+    now: "2026-12-24T15:00:00.000Z",
+  });
+
+  assert.equal(edge.totalOps, 10);
+  assert.equal(edge.winningOps, 4);
+  assert.equal(edge.losingOps, 4);
+  assert.equal(edge.breakEvenOps, 2);
+  assert.equal(edge.winRatePct, 40);
+  approx(edge.lossRate, 0.4);
+  approx(edge.lossRatePct, 40);
+  approx(edge.payoffReal, 1);
+  approx(edge.breakEvenWinRatePct, 40);
+  approx(edge.marginOverBreakEvenPct, 0);
+  approx(edge.expectancyR, 0);
+  approx(edge.kellyFraction, 0);
+  approx(edge.kellyPct, 0);
 });
 
 test("Edge: los 0R se contabilizan como Break Even aparte y no como pérdidas", () => {

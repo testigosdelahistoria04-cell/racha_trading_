@@ -152,6 +152,7 @@ function propFormFromFields(fields: PropFirmAccountFields): PropFirmAccountFormV
       fields.prop_riesgo_fondeada_pct === null
         ? ""
         : String(fields.prop_riesgo_fondeada_pct),
+    prop_fecha_inicio_etapa: fields.prop_fecha_inicio_etapa ?? "",
   };
 }
 
@@ -385,6 +386,7 @@ export function PortfoliosManager() {
   ) {
     setForm((current) => {
       const next: PortfolioFormState = { ...current, [field]: value };
+      const today = getBogotaDateTime(new Date()).date;
       if (field === "prop_fases") {
         const fases = (value === "0" ? 0 : value === "1" ? 1 : 2) as PropFirmAccountPhaseCount;
         next.prop_fase_actual = String(
@@ -393,6 +395,20 @@ export function PortfoliosManager() {
             Number(current.prop_fase_actual) as PropFirmAccountStage,
           ),
         );
+      }
+      // Cambiar de etapa abre un ciclo nuevo: el punto de partida pasa a hoy.
+      if (
+        field === "prop_fase_actual" &&
+        value !== current.prop_fase_actual &&
+        current.tipo_cuenta === "prop"
+      ) {
+        next.prop_fecha_inicio_etapa = today;
+      } else if (
+        (field === "prop_fases" || field === "prop_fase_actual") &&
+        next.prop_fase_actual !== current.prop_fase_actual &&
+        current.tipo_cuenta === "prop"
+      ) {
+        next.prop_fecha_inicio_etapa = today;
       }
       if (field === "prop_dd_diario_pct") next.max_daily_dd_pct = value;
       if (field === "prop_dd_total_pct") next.max_total_dd_pct = value;
@@ -416,9 +432,16 @@ export function PortfoliosManager() {
         ...normalizePropFirmAccountFields(current),
         ...preset.values,
       };
+      const presetForm = propFormFromFields(merged);
+      // Un preset que cambia la etapa también abre el ciclo desde hoy.
+      if (presetForm.prop_fase_actual !== current.prop_fase_actual) {
+        presetForm.prop_fecha_inicio_etapa = getBogotaDateTime(new Date()).date;
+      } else {
+        presetForm.prop_fecha_inicio_etapa = current.prop_fecha_inicio_etapa;
+      }
       return {
         ...current,
-        ...propFormFromFields(merged),
+        ...presetForm,
         max_daily_dd_pct: String(preset.values.prop_dd_diario_pct),
         max_total_dd_pct: String(preset.values.prop_dd_total_pct),
         tipo_dd_total: preset.values.prop_dd_tipo === "trailing" ? "trailing" : "estatico",
@@ -527,6 +550,11 @@ export function PortfoliosManager() {
 
     const isAxi = form.tipo_cuenta === "axi";
     const isProp = form.tipo_cuenta === "prop";
+    const propStageStart = form.prop_fecha_inicio_etapa.trim();
+    if (isProp && propStageStart && !isValidIsoDate(propStageStart)) {
+      nextErrors.prop_fecha_inicio_etapa =
+        "Elige una fecha válida para el inicio de la etapa o déjala vacía para usar la fecha general.";
+    }
 
     if (isAxi) {
       const rawMultiplier = form.axi_multiplicador.trim();
@@ -728,6 +756,7 @@ export function PortfoliosManager() {
         prop_fee_monto: fee ?? propFields.prop_fee_monto,
         prop_riesgo_evaluacion_pct: evaluationRiskPct,
         prop_riesgo_fondeada_pct: fundedRiskPct,
+        prop_fecha_inicio_etapa: propStageStart || null,
       };
     }
 
@@ -774,6 +803,7 @@ export function PortfoliosManager() {
       axi_profit_share: isAxi ? axiProfitShare : 1,
       ...propFields,
       es_prop_firm: isProp,
+      prop_fecha_inicio_etapa: isProp ? propFields.prop_fecha_inicio_etapa : null,
     };
     const selectedKeys = new Set(form.selectedPairKeys);
     const selectedPairs = systemAssets

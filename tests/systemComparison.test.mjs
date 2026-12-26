@@ -697,3 +697,108 @@ test("comparador: sin ids explícitos elige por defecto 1:0.5 (A) vs 1:0.75 (B)"
   // Con un solo sistema y sin ids no hay comparación posible.
   assert.equal(compareTradingSystems({ trades: [], systems: [SYSTEM_A] }), null);
 });
+
+test("comparador: preserva el orden_intradia de cada system_asset y no altera las rachas", () => {
+  // El orden configurado agrupa UK100 (01) antes que XAUUSD (02). Por
+  // created_at, en cambio, las pérdidas quedarían intercaladas y la racha
+  // perdedora sería 2 en vez de 1.
+  const systemAssets = [
+    { id: 101, orden_intradia: 1 },
+    { id: 102, orden_intradia: 2 },
+  ];
+  const trades = [
+    trade({
+      system_id: SYSTEM_A.id,
+      system_asset_id: 101,
+      asset_id: ASSET_UK.id,
+      asset: { id: ASSET_UK.id, simbolo: "UK100", orden_intradia: 99 },
+      fecha_operativa: "2026-01-05",
+      resultado_r: -1,
+      created_at: "2026-01-05T09:00:00.000Z",
+    }),
+    trade({
+      system_id: SYSTEM_A.id,
+      system_asset_id: 102,
+      asset_id: ASSET_XAU.id,
+      asset: { id: ASSET_XAU.id, simbolo: "XAUUSD", orden_intradia: 98 },
+      fecha_operativa: "2026-01-05",
+      resultado_r: -1,
+      created_at: "2026-01-05T09:30:00.000Z",
+    }),
+    trade({
+      system_id: SYSTEM_A.id,
+      system_asset_id: 101,
+      asset_id: ASSET_UK.id,
+      asset: { id: ASSET_UK.id, simbolo: "UK100", orden_intradia: 99 },
+      fecha_operativa: "2026-01-05",
+      resultado_r: 0.5,
+      created_at: "2026-01-05T10:00:00.000Z",
+    }),
+    trade({
+      system_id: SYSTEM_A.id,
+      system_asset_id: 102,
+      asset_id: ASSET_XAU.id,
+      asset: { id: ASSET_XAU.id, simbolo: "XAUUSD", orden_intradia: 98 },
+      fecha_operativa: "2026-01-05",
+      resultado_r: 0.5,
+      created_at: "2026-01-05T10:30:00.000Z",
+    }),
+  ];
+
+  const result = compare({ trades, systemAssets, assetFilter: "all" });
+  assert.ok(result);
+  // Orden canónico: UK −1, UK +0.5, XAU −1, XAU +0.5.
+  assert.equal(result.systemA.metrics.totalOps, 4);
+  assert.equal(result.systemA.metrics.maxLosingStreak, 1);
+  assert.equal(result.systemA.metrics.maxWinningStreak, 1);
+  assert.equal(result.systemA.metrics.totalR, -1);
+  assertFiniteDeep(result);
+
+  // Respaldo: si no llega systemAssets, se usa el orden hidratado en trade.asset.
+  const hydrated = trades.map((item) => ({
+    ...item,
+    asset: { ...item.asset, orden_intradia: item.system_asset_id === 101 ? 1 : 2 },
+  }));
+  const fallback = compare({ trades: hydrated, assetFilter: "all" });
+  assert.ok(fallback);
+  assert.equal(fallback.systemA.metrics.maxLosingStreak, 1);
+  assert.equal(fallback.systemA.metrics.maxWinningStreak, 1);
+});
+
+test("comparador: los Break-Even (0R) son neutros en margen de equilibrio y Kelly", () => {
+  // Sistema A (objetivo 1:0.5): 4 ganadoras +0.5R, 4 perdedoras −1R y 2 BE.
+  const trades = [
+    ...Array.from({ length: 4 }, (_, index) =>
+      trade({
+        system_id: SYSTEM_A.id,
+        fecha_operativa: `2026-01-0${index + 1}`,
+        resultado_r: 0.5,
+      }),
+    ),
+    ...Array.from({ length: 4 }, (_, index) =>
+      trade({
+        system_id: SYSTEM_A.id,
+        fecha_operativa: `2026-01-0${index + 5}`,
+        resultado_r: -1,
+      }),
+    ),
+    trade({ system_id: SYSTEM_A.id, fecha_operativa: "2026-01-09", resultado_r: 0 }),
+    trade({ system_id: SYSTEM_A.id, fecha_operativa: "2026-01-10", resultado_r: 0 }),
+  ];
+  const result = compare({ trades, assetFilter: "all" });
+  assert.ok(result);
+  const a = result.systemA.metrics;
+  assert.equal(a.totalOps, 10);
+  assert.equal(a.winningOps, 4);
+  assert.equal(a.losingOps, 4);
+  assert.equal(a.breakEvenOps, 2);
+  assert.equal(a.winRatePct, 40);
+  // Umbral teórico del 1:0.5 ajustado por 20 % de 0R: 0,8 × 100 / 1,5.
+  approx(a.requiredWinRatePct, 80 / 1.5);
+  approx(a.winRateMarginPct, 40 - 80 / 1.5);
+  approx(a.payoffReal, 0.5);
+  // Kelly = p − q / payoff = 0,4 − 0,4 / 0,5 = −0,4.
+  approx(a.kellyFraction, -0.4);
+  approx(a.kellyPct, -40);
+  assertFiniteDeep(result);
+});

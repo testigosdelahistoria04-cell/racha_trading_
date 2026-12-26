@@ -37,7 +37,7 @@ type PostgrestErrorLike = {
 };
 
 const PORTFOLIO_COLUMNS =
-  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, es_axi_select, axi_fase, axi_multiplicador, axi_profit_share, es_prop_firm, prop_fases, prop_fase_actual, prop_objetivo_f1_pct, prop_objetivo_f2_pct, prop_dias_minimos, prop_dd_diario_pct, prop_dd_total_pct, prop_dd_tipo, prop_profit_split, prop_frecuencia_pago, prop_fee_monto, prop_riesgo_evaluacion_pct, prop_riesgo_fondeada_pct, created_at";
+  "id, nombre, capital_base, riesgo_por_operacion, interes_compuesto, moneda, max_daily_dd_pct, max_total_dd_pct, tipo_dd_total, es_demo, fecha_inicio, es_axi_select, axi_fase, axi_multiplicador, axi_profit_share, es_prop_firm, prop_fases, prop_fase_actual, prop_objetivo_f1_pct, prop_objetivo_f2_pct, prop_dias_minimos, prop_dd_diario_pct, prop_dd_total_pct, prop_dd_tipo, prop_profit_split, prop_frecuencia_pago, prop_fee_monto, prop_riesgo_evaluacion_pct, prop_riesgo_fondeada_pct, prop_fecha_inicio_etapa, created_at";
 const ASSET_COLUMNS = "id, simbolo";
 const SYSTEM_COLUMNS = "id, nombre, rr_objetivo, activo, created_at";
 const SYSTEM_ASSET_COLUMNS =
@@ -73,7 +73,7 @@ function mapDatabaseError(error: PostgrestErrorLike, context: string): Workspace
     return {
       kind: "schema_missing",
       message:
-        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql, supabase/migration_axi_select.sql y supabase/migration_prop_firm_accounts.sql en el SQL Editor de Supabase y recarga esta página.",
+        "El esquema de la Bitácora Maestra aún no está actualizado. En una instalación nueva ejecuta schema_supabase.sql; si ya tenías datos, ejecuta supabase/migration_multi_sesion.sql, supabase/migration_axi_select.sql, supabase/migration_prop_firm_accounts.sql y supabase/migration_prop_firm_etapa.sql en el SQL Editor de Supabase y recarga esta página.",
     };
   }
 

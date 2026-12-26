@@ -1,5 +1,6 @@
 import { formatPercent } from "./format";
 import type { PropFirmConfig } from "./propFirmSimulator";
+import { isValidIsoDate, normalizeEffectivePortfolioStartDate } from "./tradingAnalytics";
 
 /**
  * RACHA · CUENTAS DE FONDEO CFD (PROP FIRM) — CAPA DE CUENTAS
@@ -41,6 +42,11 @@ export type PropFirmAccountFields = {
   prop_riesgo_evaluacion_pct: number | null;
   /** Riesgo por operación desde el primer trade fondeado, en puntos porcentuales; null = riesgo general. */
   prop_riesgo_fondeada_pct: number | null;
+  /**
+   * Inicio opcional de la etapa actual o del ciclo de retiro vigente
+   * (YYYY-MM-DD). null = usar `fecha_inicio` de la cuenta (COALESCE).
+   */
+  prop_fecha_inicio_etapa: string | null;
 };
 
 export type PropFirmAccountSettings = {
@@ -79,6 +85,7 @@ export const PROP_FIRM_ACCOUNT_COLUMNS = [
   "prop_fee_monto",
   "prop_riesgo_evaluacion_pct",
   "prop_riesgo_fondeada_pct",
+  "prop_fecha_inicio_etapa",
 ] as const satisfies readonly (keyof PropFirmAccountFields)[];
 
 /** Valores por defecto acordados con el esquema SQL. */
@@ -97,6 +104,7 @@ export const PROP_FIRM_ACCOUNT_DEFAULTS: PropFirmAccountFields = {
   prop_fee_monto: 0,
   prop_riesgo_evaluacion_pct: null,
   prop_riesgo_fondeada_pct: null,
+  prop_fecha_inicio_etapa: null,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -123,6 +131,12 @@ function optionalSetting<T extends string>(value: unknown, allowed: readonly T[]
   return typeof value === "string" && (allowed as readonly string[]).includes(value)
     ? (value as T)
     : fallback;
+}
+
+function optionalIsoDate(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return isValidIsoDate(trimmed) ? trimmed : null;
 }
 
 /**
@@ -189,8 +203,22 @@ export function normalizePropFirmAccountFields(source: unknown): PropFirmAccount
     prop_fee_monto: Math.max(0, numberValue(row.prop_fee_monto, defaults.prop_fee_monto)),
     prop_riesgo_evaluacion_pct: optionalRiskPct("prop_riesgo_evaluacion_pct"),
     prop_riesgo_fondeada_pct: optionalRiskPct("prop_riesgo_fondeada_pct"),
+    prop_fecha_inicio_etapa: optionalIsoDate(row.prop_fecha_inicio_etapa),
   };
 }
+
+/**
+ * Fecha operativa efectiva de la cuenta, equivalente SQL a
+ * `COALESCE(prop_fecha_inicio_etapa, fecha_inicio)`. La etapa actual (Fase 1,
+ * Fase 2 o Fondeada) y cada ciclo posterior a un retiro pueden empezar en una
+ * fecha propia; sin ella se conserva el corte general de la cuenta.
+ */
+export function resolveEffectivePortfolioStartDate(portfolio: unknown): string | null {
+  return normalizeEffectivePortfolioStartDate(portfolio);
+}
+
+/** Alias en español de `resolveEffectivePortfolioStartDate`. */
+export const fechaInicioEfectivaPortfolio = resolveEffectivePortfolioStartDate;
 
 export function resolvePropFirmAccountSettings(source: unknown): PropFirmAccountSettings {
   const fields = normalizePropFirmAccountFields(source);
@@ -563,6 +591,9 @@ export function buildPropFirmAccountDraft(
     prop_fee_monto: fee,
     prop_riesgo_evaluacion_pct: round3(evaluationRiskPct),
     prop_riesgo_fondeada_pct: round3(fundedRiskPct),
+    // La primera etapa arranca con la fecha de inicio de la cuenta; los
+    // cambios de fase o retiros posteriores fijan su propia fecha de etapa.
+    prop_fecha_inicio_etapa: null,
   };
 }
 
@@ -570,10 +601,20 @@ export function buildPropFirmAccountDraft(
 /*  Seguimiento en vivo: Panel e Informes                                     */
 /* ========================================================================== */
 
+/** Punto diario mínimo para reproducir el drawdown histórico del ciclo. */
+export type PropFirmLiveSeriesPoint = {
+  date: string;
+  startEquityUsd?: number;
+  endEquityUsd?: number;
+  /** Máximo/Mínimo observado dentro del día (incluye apertura y cada trade). */
+  highEquityUsd?: number;
+  lowEquityUsd?: number;
+};
+
 /** Subconjunto estructural de `TradingAnalytics` que necesita el seguimiento. */
 export type PropFirmLiveSnapshot = {
   meta: { capitalBase: number; currency: string };
-  daily: { series: ReadonlyArray<{ date: string }> };
+  daily: { series: ReadonlyArray<PropFirmLiveSeriesPoint> };
   accountHealth: {
     asOfDate: string;
     currentEquityUsd: number;
@@ -628,6 +669,10 @@ export type PropFirmLiveProgress = {
   totalDd: PropFirmDdMeter;
   /** Solo en etapa Fondeada: ganancia positiva × Profit Split. */
   netWithdrawableUsd: number | null;
+  /** Fecha efectiva del ciclo: `prop_fecha_inicio_etapa` o `fecha_inicio`. */
+  cycleStartDate: string | null;
+  /** true si el límite diario o total se tocó en cualquier momento del ciclo. */
+  breached: boolean;
 };
 
 function buildDdMeter(
@@ -635,6 +680,7 @@ function buildDdMeter(
   referenceEquityUsd: number,
   drawdownPct: number,
   currentEquityUsd: number,
+  latchedBreach = false,
 ): PropFirmDdMeter {
   const reference = Math.max(0, referenceEquityUsd);
   const limitUsd = reference > 0 ? (reference * limitPct) / 100 : 0;
@@ -644,8 +690,9 @@ function buildDdMeter(
     limitUsd > 0 ? clamp((remainingUsd / limitUsd) * 100, 0, 100) : 0;
   const usedPct = Math.max(0, Number.isFinite(drawdownPct) ? drawdownPct : 0);
   const breached =
-    limitUsd > 0 &&
-    (usedPct >= limitPct - 1e-9 || currentEquityUsd <= limitEquityUsd + 1e-9);
+    latchedBreach ||
+    (limitUsd > 0 &&
+      (usedPct >= limitPct - 1e-9 || currentEquityUsd <= limitEquityUsd + 1e-9));
   return {
     limitPct,
     referenceEquityUsd: reference,
@@ -656,6 +703,74 @@ function buildDdMeter(
     drawdownPct: usedPct,
     breached,
   };
+}
+
+function optionalFinite(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Reproduce el peor drawdown del ciclo con la serie diaria del motor. Las
+ * series nuevas exponen `highEquityUsd`/`lowEquityUsd` (incluye el recorrido
+ * intradía); con snapshots antiguos que solo traen apertura/cierre se usa ese
+ * rango como aproximación conservadora. Los puntos anteriores al inicio de la
+ * etapa se descartan para que el pico trailing no arrastre fases anteriores.
+ */
+function cycleDrawdownHistory(
+  series: ReadonlyArray<PropFirmLiveSeriesPoint>,
+  cycleStartDate: string | null,
+  asOfDate: string,
+  capitalBase: number,
+  ddType: PropFirmAccountDdType,
+): { maxDailyDdPct: number; maxTotalDdPct: number } {
+  let maxDailyDdPct = 0;
+  let maxTotalDdPct = 0;
+  let previousEquity = capitalBase;
+  let runningPeak = capitalBase;
+  const points = series
+    .filter(
+      (point) =>
+        point &&
+        typeof point.date === "string" &&
+        (!cycleStartDate || point.date >= cycleStartDate) &&
+        point.date <= asOfDate,
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  for (const point of points) {
+    const startRaw = optionalFinite(point.startEquityUsd);
+    const endRaw = optionalFinite(point.endEquityUsd);
+    const highRaw = optionalFinite(point.highEquityUsd);
+    const lowRaw = optionalFinite(point.lowEquityUsd);
+    if (startRaw === null && endRaw === null && highRaw === null && lowRaw === null) {
+      continue;
+    }
+
+    const startEquity = startRaw ?? previousEquity;
+    const endEquity = endRaw ?? startEquity;
+    const highEquity = Math.max(highRaw ?? Math.max(startEquity, endEquity), startEquity, endEquity);
+    const lowEquity = Math.min(lowRaw ?? Math.min(startEquity, endEquity), startEquity, endEquity);
+
+    if (startEquity > 0) {
+      maxDailyDdPct = Math.max(
+        maxDailyDdPct,
+        (Math.max(0, startEquity - lowEquity) / startEquity) * 100,
+      );
+    }
+    if (highEquity > runningPeak) runningPeak = highEquity;
+    const reference = ddType === "trailing" ? runningPeak : capitalBase;
+    if (reference > 0) {
+      maxTotalDdPct = Math.max(
+        maxTotalDdPct,
+        (Math.max(0, reference - lowEquity) / reference) * 100,
+      );
+    }
+    previousEquity = endEquity;
+  }
+
+  return { maxDailyDdPct, maxTotalDdPct };
 }
 
 /**
@@ -673,6 +788,7 @@ export function buildPropFirmLiveProgress(
 ): PropFirmLiveProgress | null {
   const settings = resolvePropFirmAccountSettings(portfolio);
   if (!settings.activa) return null;
+  const cycleStartDate = resolveEffectivePortfolioStartDate(portfolio);
   const riskPct =
     options?.riskPct !== undefined &&
     Number.isFinite(options.riskPct) &&
@@ -698,17 +814,32 @@ export function buildPropFirmLiveProgress(
 
   const days = new Set<string>();
   for (const point of snapshot.daily.series) {
-    if (point.date <= health.asOfDate) days.add(point.date);
+    if (
+      (!cycleStartDate || point.date >= cycleStartDate) &&
+      point.date <= health.asOfDate
+    ) {
+      days.add(point.date);
+    }
   }
   const tradingDays = days.size;
   const daysMet = isFunded ? true : tradingDays >= settings.diasMinimos;
 
   const dailyReference = health.daily.startEquityUsd;
+  const history = cycleDrawdownHistory(
+    snapshot.daily.series,
+    cycleStartDate,
+    health.asOfDate,
+    capitalBase,
+    settings.ddTipo,
+  );
+  const dailyLatched = history.maxDailyDdPct >= settings.ddDiarioPct - 1e-9;
+  const totalLatched = history.maxTotalDdPct >= settings.ddTotalPct - 1e-9;
   const dailyDd = buildDdMeter(
     settings.ddDiarioPct,
     dailyReference,
     health.daily.maxDrawdownPct ?? 0,
     currentEquity,
+    dailyLatched,
   );
 
   const totalReference =
@@ -724,7 +855,9 @@ export function buildPropFirmLiveProgress(
     totalReference,
     totalDrawdownPct,
     currentEquity,
+    totalLatched,
   );
+  const breached = dailyDd.breached || totalDd.breached;
 
   return {
     settings,
@@ -747,8 +880,12 @@ export function buildPropFirmLiveProgress(
     dailyDd,
     totalDd,
     netWithdrawableUsd: isFunded
-      ? Math.max(0, profitUsd) * settings.profitSplit
+      ? breached
+        ? 0
+        : Math.max(0, profitUsd) * settings.profitSplit
       : null,
+    cycleStartDate,
+    breached,
   };
 }
 
@@ -758,30 +895,91 @@ export type PropFirmReportSummary = {
   profitSplit: number;
   /** PnL del período del informe (puede ser negativo). */
   pnlUsd: number;
-  /** Solo ganancia positiva × Profit Split; nunca negativo. */
+  /** PnL acumulado del ciclo vigente al cierre del período (puede ser negativo). */
+  cyclePnlUsd: number;
+  /** Pérdida del ciclo aún no recuperada (0 si el ciclo está en positivo). */
+  cycleLossCarryUsd: number;
+  /** Ganancia positiva del ciclo × Profit Split; 0 si hay quema latched. */
   netWithdrawableUsd: number;
+  /** true si en algún momento del ciclo se superó el Daily DD o Max DD. */
+  breached: boolean;
+  /** Inicio efectivo del ciclo: `prop_fecha_inicio_etapa` o `fecha_inicio`. */
+  cycleStartDate: string | null;
   payoutFrequency: PropFirmAccountPayoutFrequency;
   feeMonto: number;
 };
 
 /**
+ * Contexto del ciclo vigente para el informe. `pnlUsd` es solo el resultado
+ * del período; el retirable debe partir del acumulado del ciclo para arrastrar
+ * pérdidas anteriores aún no recuperadas.
+ */
+export type PropFirmReportCycleContext = {
+  /** PnL acumulado del ciclo antes del período (se suma a `pnlUsd`). */
+  priorCyclePnlUsd?: number;
+  /** Alias de `priorCyclePnlUsd`. */
+  pnlBeforePeriodUsd?: number;
+  /** PnL acumulado total del ciclo al cierre del período (prevalece). */
+  cyclePnlUsd?: number;
+  /** Alias de `cyclePnlUsd`. */
+  accumulatedPnlUsd?: number;
+  /** Alias de `cyclePnlUsd`. */
+  accumulatedCyclePnlUsd?: number;
+  /** ¿Se superó algún límite de drawdown en cualquier momento del ciclo? */
+  breached?: boolean;
+};
+
+function resolveReportCyclePnl(
+  pnlUsd: number,
+  context: number | PropFirmReportCycleContext | null | undefined,
+): number {
+  // Compatibilidad: un número como tercer argumento es el PnL previo del ciclo.
+  if (typeof context === "number") {
+    return Number.isFinite(context) ? pnlUsd + context : pnlUsd;
+  }
+  if (!context || typeof context !== "object") return pnlUsd;
+
+  for (const key of ["cyclePnlUsd", "accumulatedPnlUsd", "accumulatedCyclePnlUsd"] as const) {
+    const value = context[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  for (const key of ["priorCyclePnlUsd", "pnlBeforePeriodUsd"] as const) {
+    const value = context[key];
+    if (typeof value === "number" && Number.isFinite(value)) return pnlUsd + value;
+  }
+  return pnlUsd;
+}
+
+/**
  * Resumen Prop Firm para un informe de período: solo aparece cuando la cuenta
  * está en etapa Fondeada. La Ganancia Neta Retirable usa la ganancia positiva
- * del período × Profit Split (si el período es negativo, es $0).
+ * ACUMULADA DEL CICLO (pnl previo + período) × Profit Split, de modo que un
+ * período ganador no se marca retirable mientras aún no recupera las pérdidas
+ * anteriores del ciclo. Si el ciclo tocó algún límite de drawdown, `breached`
+ * queda fijado (latched) aunque al cierre del período el drawdown actual haya
+ * bajado, y no se marca ganancia retirable.
  */
 export function buildPropFirmReportSummary(
   portfolio: unknown,
   pnlUsd: number,
+  context?: number | PropFirmReportCycleContext | null,
 ): PropFirmReportSummary | null {
   const settings = resolvePropFirmAccountSettings(portfolio);
   if (!settings.activa || settings.faseActual !== 3) return null;
   const pnl = Number.isFinite(pnlUsd) ? pnlUsd : 0;
+  const cyclePnlUsd = resolveReportCyclePnl(pnl, context);
+  const breached =
+    typeof context === "object" && context !== null && context.breached === true;
   return {
     badgeLabel: propFirmBadgeLabel(settings),
     isFunded: true,
     profitSplit: settings.profitSplit,
     pnlUsd: pnl,
-    netWithdrawableUsd: Math.max(0, pnl) * settings.profitSplit,
+    cyclePnlUsd,
+    cycleLossCarryUsd: Math.max(0, -cyclePnlUsd),
+    netWithdrawableUsd: breached ? 0 : Math.max(0, cyclePnlUsd) * settings.profitSplit,
+    breached,
+    cycleStartDate: resolveEffectivePortfolioStartDate(portfolio),
     payoutFrequency: settings.frecuenciaPago,
     feeMonto: settings.feeMonto,
   };

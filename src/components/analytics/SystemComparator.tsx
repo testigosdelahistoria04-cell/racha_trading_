@@ -273,7 +273,7 @@ function NoDataPanel({
 /* ========================================================================== */
 
 export function SystemComparator() {
-  const { systems, trades, assets, activePortfolio } = useWorkspace();
+  const { systems, trades, assets, systemAssets, activePortfolio } = useWorkspace();
 
   const [selection, setSelection] = useState<{ a: string | null; b: string | null } | null>(
     null,
@@ -319,11 +319,12 @@ export function SystemComparator() {
       systemAId: systemA.id,
       systemBId: systemB.id,
       assets,
+      systemAssets,
       assetFilter: "all",
       dateFrom: dateFrom || null,
       dateTo: dateTo || null,
     });
-  }, [audienceTrades, systems, assets, systemA, systemB, invalidRange, dateFrom, dateTo]);
+  }, [audienceTrades, systems, assets, systemAssets, systemA, systemB, invalidRange, dateFrom, dateTo]);
 
   const availableAssets = universeComparison?.meta.availableAssets ?? [];
   const commonAssets = universeComparison?.meta.commonAssets ?? [];
@@ -355,6 +356,7 @@ export function SystemComparator() {
       systemAId: systemA.id,
       systemBId: systemB.id,
       assets,
+      systemAssets,
       assetFilter: effectiveFilter,
       dateFrom: dateFrom || null,
       dateTo: dateTo || null,
@@ -363,6 +365,7 @@ export function SystemComparator() {
     audienceTrades,
     systems,
     assets,
+    systemAssets,
     systemA,
     systemB,
     invalidRange,

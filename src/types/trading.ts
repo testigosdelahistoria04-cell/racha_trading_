@@ -56,6 +56,11 @@ export type Portfolio = {
   prop_riesgo_evaluacion_pct: number | null;
   /** Riesgo por operación desde el primer trade fondeado (puntos porcentuales). null = riesgo general. */
   prop_riesgo_fondeada_pct: number | null;
+  /**
+   * Inicio opcional de la etapa actual (Fase 1/2/Fondeada) o del ciclo vigente
+   * tras un retiro, en formato YYYY-MM-DD. null = usar `fecha_inicio`.
+   */
+  prop_fecha_inicio_etapa: string | null;
   created_at: string;
 };
 

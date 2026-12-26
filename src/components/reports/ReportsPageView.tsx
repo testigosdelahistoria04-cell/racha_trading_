@@ -437,17 +437,25 @@ export function ReportsPageView() {
                       )}
                     </p>
                     <p className="mt-1.5 text-[10px] leading-snug text-dim">
-                      {report.propFirm.pnlUsd > 0
-                        ? `PnL positivo del período × ${formatPercent(
-                            report.propFirm.profitSplit * 100,
-                            {
-                              decimals:
-                                (report.propFirm.profitSplit * 100) % 1 === 0 ? 0 : 2,
-                            },
-                          )} Profit Split. Pago ${propFirmPayoutFrequencyLabel(
+                      {report.propFirm.breached
+                        ? `Se superó un límite de drawdown en este ciclo: el quiebre queda latched y no hay retiro estimable. Pago ${propFirmPayoutFrequencyLabel(
                             report.propFirm.payoutFrequency,
                           ).toLowerCase()}.`
-                        : `El período no tiene ganancia positiva: la ganancia neta retirable es ${formatReportMoney(0, report.currency)}.`}
+                        : report.propFirm.pnlUsd > 0
+                          ? `PnL del período ${formatReportMoney(report.propFirm.pnlUsd, report.currency)} sobre un acumulado del ciclo de ${formatReportMoney(report.propFirm.cyclePnlUsd, report.currency)}. Solo la ganancia positiva del ciclo × ${formatPercent(
+                              report.propFirm.profitSplit * 100,
+                              {
+                                decimals:
+                                  (report.propFirm.profitSplit * 100) % 1 === 0 ? 0 : 2,
+                              },
+                            )} Profit Split es retirable. Pago ${propFirmPayoutFrequencyLabel(
+                              report.propFirm.payoutFrequency,
+                            ).toLowerCase()}.`
+                          : `El período no tiene ganancia positiva: la ganancia neta retirable es ${formatReportMoney(0, report.currency)}.${
+                              report.propFirm.cycleLossCarryUsd > 0
+                                ? ` El ciclo aún arrastra ${formatReportMoney(report.propFirm.cycleLossCarryUsd, report.currency)} de pérdida sin recuperar.`
+                                : ""
+                            }`}
                     </p>
                   </div>
                 ) : null}

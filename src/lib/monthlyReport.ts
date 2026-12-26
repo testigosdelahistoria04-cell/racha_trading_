@@ -16,6 +16,7 @@ import {
   getBogotaDateTime,
   isTradeIncludedByPortfolioStartDate,
   isValidIsoDate,
+  normalizeEffectivePortfolioStartDate,
   type AnalyticsTrade,
   type BogotaDateTime,
   type SimulationAsset,
@@ -66,6 +67,8 @@ export type MonthlyReportPortfolio = Pick<
 > & {
   /** Corte operativo opcional de la cuenta; ausente = todo el historial. */
   fecha_inicio?: string | null;
+  /** Prop Firm: inicio de la etapa/ciclo vigente; prioridad sobre fecha_inicio. */
+  prop_fecha_inicio_etapa?: string | null;
 } & Partial<
   Pick<
     Portfolio,
@@ -280,7 +283,14 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
     if (!Number.isFinite(result) || !Number.isFinite(assetId) || !isValidIsoDate(fecha)) continue;
     // Defensa adicional: aunque el llamador pase toda la Bitácora, el reporte
     // de una cuenta con fecha_inicio nunca incluye operaciones anteriores.
-    if (!isTradeIncludedByPortfolioStartDate(rawTrade, portfolio.fecha_inicio)) continue;
+    if (
+      !isTradeIncludedByPortfolioStartDate(
+        rawTrade,
+        normalizeEffectivePortfolioStartDate(portfolio),
+      )
+    ) {
+      continue;
+    }
 
     const fallbackSymbol = String(activeAsset.simbolo || "").trim();
     const tradeSymbol = rawTrade.asset?.simbolo?.trim();

@@ -10,6 +10,7 @@ import {
   isTradeIncludedByPortfolioStartDate,
   type SimulationAsset,
 } from "../tradingAnalytics";
+import { resolveEffectivePortfolioStartDate } from "../propFirmAccount";
 import { normalizeSessionLabel } from "./session";
 
 /**
@@ -220,13 +221,16 @@ export function selectPortfolioTrades({
   const keys = onlyIncluded
     ? activePairKeysForPortfolio(portfolio.id, rules, systems)
     : assignedPairKeysForPortfolio(portfolio.id, rules, systems);
+  // Prop Firm: la etapa/ciclo vigente puede tener su propio corte
+  // (prop_fecha_inicio_etapa) con prioridad sobre fecha_inicio.
+  const effectiveStart = resolveEffectivePortfolioStartDate(portfolio);
 
   return trades.filter(
     (trade) =>
       belongsToAudience(trade, portfolio) &&
       keys.has(tradePairKey(trade)) &&
       (includeBeforeStart ||
-        isTradeIncludedByPortfolioStartDate(trade, portfolio.fecha_inicio)),
+        isTradeIncludedByPortfolioStartDate(trade, effectiveStart)),
   );
 }
 

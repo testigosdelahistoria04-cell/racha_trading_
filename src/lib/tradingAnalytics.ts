@@ -84,6 +84,11 @@ export type AnalyticsPortfolio = Pick<
    * todo el historial (compatibilidad con llamadas anteriores).
    */
   fecha_inicio?: string | null;
+  /**
+   * Prop Firm: corte opcional de la etapa o ciclo vigente. Si existe, tiene
+   * prioridad sobre `fecha_inicio` (COALESCE), igual que en el seguimiento.
+   */
+  prop_fecha_inicio_etapa?: string | null;
 };
 
 export type SimulationAsset = Pick<
@@ -325,6 +330,21 @@ export function normalizePortfolioStartDate(value: unknown): string | null {
 }
 
 /**
+ * Corte operativo efectivo de una cuenta:
+ * `COALESCE(prop_fecha_inicio_etapa, fecha_inicio)`. Se usa en el motor
+ * estadístico y en el Monte Carlo para que una etapa/ciclo Prop Firm no
+ * arrastre operaciones anteriores.
+ */
+export function normalizeEffectivePortfolioStartDate(portfolio: unknown): string | null {
+  if (portfolio === null || typeof portfolio !== "object") return null;
+  const row = portfolio as { fecha_inicio?: unknown; prop_fecha_inicio_etapa?: unknown };
+  return (
+    normalizePortfolioStartDate(row.prop_fecha_inicio_etapa) ??
+    normalizePortfolioStartDate(row.fecha_inicio)
+  );
+}
+
+/**
  * Una operación pertenece a la ventana operativa de la cuenta cuando su
  * `fecha_operativa` es igual o posterior a `fecha_inicio`. Sin corte (null,
  * undefined o inválido) entran todas. El corte es inclusivo: el día indicado
@@ -430,6 +450,10 @@ export type EdgeAnalytics = {
   breakEvenOps: number;
   /** 0–100; null si no hay operaciones. */
   winRatePct: number | null;
+  /** Tasa real de pérdidas: perdedoras / total, en fracción 0–1. */
+  lossRate: number | null;
+  /** Tasa real de pérdidas: perdedoras / total, en 0–100. */
+  lossRatePct: number | null;
   averageWinR: number | null;
   /** Pérdida media con signo negativo. */
   averageLossR: number | null;
@@ -441,14 +465,18 @@ export type EdgeAnalytics = {
   averagePlannedRR: number | null;
   /** payoffReal − averageRRObjetivo. */
   payoffVsTargetRR: number | null;
-  /** 1 / (1 + payoffReal), en fracción 0–1. */
+  /**
+   * Acierto de equilibrio sobre el TOTAL de operaciones, en fracción 0–1:
+   * (1 − tasa de break-even) / (1 + payoffReal). Los 0R son neutros: no se
+   * cuentan como pérdidas, pero tampoco como aciertos.
+   */
   breakEvenWinRate: number | null;
   breakEvenWinRatePct: number | null;
   /** winRatePct − breakEvenWinRatePct, en puntos porcentuales. */
   marginOverBreakEvenPct: number | null;
   expectancyR: number | null;
   profitFactor: number | null;
-  /** Kelly completo: p − (1 − p) / payoff. Puede ser negativo (sin ventaja). */
+  /** Kelly completo: winRate − lossRate / payoff. Puede ser negativo (sin ventaja). */
   kellyFraction: number | null;
   kellyPct: number | null;
   maxWinningStreak: number;
@@ -477,6 +505,10 @@ export type DailyEquityPoint = {
   drawdownR: number;
   drawdownUsd: number;
   inDrawdown: boolean;
+  /** Equity máximo observado dentro del día (incluye apertura y cada trade). */
+  highEquityUsd: number;
+  /** Equity mínimo observado dentro del día (incluye apertura y cada trade). */
+  lowEquityUsd: number;
 };
 
 export type DailyAnalytics = {
@@ -914,10 +946,14 @@ function computeDailyAnalytics(
     let breakEven = 0;
     let grossProfitR = 0;
     let grossLossR = 0;
+    let highEquity = startEquity;
+    let lowEquity = startEquity;
 
     for (const trade of dayTrades) {
       const risk = riskDollarsAtEquity(equity, compounding, capitalBase, riskFraction);
       equity += trade.resultadoR * risk;
+      if (equity > highEquity) highEquity = equity;
+      if (equity < lowEquity) lowEquity = equity;
       dailyR += trade.resultadoR;
       cumulativeR += trade.resultadoR;
 
@@ -968,6 +1004,8 @@ function computeDailyAnalytics(
       drawdownR,
       drawdownUsd,
       inDrawdown,
+      highEquityUsd: highEquity,
+      lowEquityUsd: lowEquity,
     });
 
     dayStats.set(date, {
@@ -1351,6 +1389,8 @@ function computeEdge(
   }
 
   const winRatePct = totalOps > 0 ? (winningOps / totalOps) * 100 : null;
+  const lossRate = totalOps > 0 ? losingOps / totalOps : null;
+  const lossRatePct = lossRate !== null ? lossRate * 100 : null;
   const averageWinR = winningOps > 0 ? grossProfitR / winningOps : null;
   const averageLossR = losingOps > 0 ? -(grossLossR / losingOps) : null;
   const payoffReal =
@@ -1373,8 +1413,14 @@ function computeEdge(
       ? payoffReal - averageRRObjetivo
       : null;
 
+  // Los break-even (0R) son neutros. El acierto de equilibrio se calcula sobre
+  // el total de operaciones descontando la proporción de 0R, de modo que la
+  // tasa de pérdidas real es la que exige el payoff (w × payoff = l).
+  const breakEvenRate = totalOps > 0 ? breakEvenOps / totalOps : 0;
   const breakEvenWinRate =
-    payoffReal !== null && payoffReal > 0 ? 1 / (1 + payoffReal) : null;
+    payoffReal !== null && payoffReal > 0
+      ? Math.max(0, 1 - breakEvenRate) / (1 + payoffReal)
+      : null;
   const breakEvenWinRatePct =
     breakEvenWinRate !== null ? breakEvenWinRate * 100 : null;
   const marginOverBreakEvenPct =
@@ -1383,10 +1429,11 @@ function computeEdge(
       : null;
 
   let kellyFraction: number | null = null;
-  if (winRatePct !== null && payoffReal !== null && payoffReal > 0) {
-    // p − (1 − p) / payoff, con p = % acierto / 100 y payoff = ganancia media / |pérdida media|.
+  if (winRatePct !== null && lossRate !== null && payoffReal !== null && payoffReal > 0) {
+    // p − q / payoff, con p = ganadoras / total, q = perdedoras / total
+    // (los 0R no son pérdidas) y payoff = ganancia media / |pérdida media|.
     const p = winRatePct / 100;
-    kellyFraction = p - (1 - p) / payoffReal;
+    kellyFraction = p - lossRate / payoffReal;
   }
 
   return {
@@ -1395,6 +1442,8 @@ function computeEdge(
     losingOps,
     breakEvenOps,
     winRatePct,
+    lossRate,
+    lossRatePct,
     averageWinR,
     averageLossR,
     payoffReal,
@@ -1924,7 +1973,7 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
   const currency = String(input.portfolio.moneda || "USD");
   const maxDailyDdPct = normalizeLimitPct(input.portfolio.max_daily_dd_pct);
   const maxTotalDdPct = normalizeLimitPct(input.portfolio.max_total_dd_pct);
-  const startDate = normalizePortfolioStartDate(input.portfolio.fecha_inicio);
+  const startDate = normalizeEffectivePortfolioStartDate(input.portfolio);
 
   const params: PortfolioParams = {
     capitalBase,
@@ -2133,8 +2182,10 @@ export function calculateTradingAnalytics(input: TradingAnalyticsInput): Trading
  *    importes en dinero no forman parte de la comparación: todo se expresa en
  *    R para que ambos sistemas sean comparables sea cual sea su capital.
  *
- *  · Acierto de equilibrio requerido: 1 / (1 + R:R objetivo) del sistema. Para
- *    1:0.5 es 66,7 % y para 1:0.75 es 57,1 %. Es un umbral TEÓRICO basado en el
+ *  · Acierto de equilibrio requerido: (1 − tasa de break-even) / (1 + R:R
+ *    objetivo) del sistema, sobre el TOTAL de operaciones. Para 1:0.5 sin BE
+ *    es 66,7 % y para 1:0.75 es 57,1 %; los 0R son neutros y reducen
+ *    proporcionalmente el acierto exigido. Es un umbral TEÓRICO basado en el
  *    objetivo; el margen real (acierto real − umbral) indica si el sistema
  *    supera ese equilibrio.
  *
@@ -2183,6 +2234,12 @@ export type TradingSystemComparisonInput = {
   systemBId?: string;
   /** Catálogo de activos para resolver el símbolo si la operación no lo trae. */
   assets?: readonly Pick<Asset, "id" | "simbolo">[];
+  /**
+   * Configuración de sesiones (`system_assets`) para respetar su
+   * `orden_intradia` al ordenar operaciones del mismo día. Si se omite, se usa
+   * el `orden_intradia` que ya traiga `trade.asset` (hidratado por el workspace).
+   */
+  systemAssets?: readonly { id: number; orden_intradia?: number | null }[];
   /** Por defecto, activos en común. Ver `ComparisonAssetFilter`. */
   assetFilter?: ComparisonAssetFilter;
   /** Límite inferior inclusivo (YYYY-MM-DD). */
@@ -2218,7 +2275,12 @@ export type SystemComparisonMetrics = {
   tradingDays: number;
   /** Acierto real: operaciones ganadoras / total, en 0–100. */
   winRatePct: number | null;
-  /** Acierto de equilibrio requerido por el R:R objetivo: 100 / (1 + R:R). */
+  /** Tasa real de pérdidas: perdedoras / total, en 0–100 (excluye los 0R). */
+  lossRatePct: number | null;
+  /**
+   * Acierto de equilibrio requerido sobre el total, dado el R:R objetivo y la
+   * tasa de break-even: (1 − BE) × 100 / (1 + R:R). Sin 0R es 100 / (1 + R:R).
+   */
   requiredWinRatePct: number | null;
   /** winRatePct − requiredWinRatePct, en puntos porcentuales. */
   winRateMarginPct: number | null;
@@ -2238,7 +2300,7 @@ export type SystemComparisonMetrics = {
   grossLossR: number;
   /** Ganancia bruta / pérdida bruta. null si no hay pérdidas brutas o muestra. */
   profitFactor: number | null;
-  /** Kelly completo: p − (1 − p) / payoff. Puede ser negativo. */
+  /** Kelly completo: p − q / payoff, con q = tasa real de pérdidas. Puede ser negativo. */
   kellyFraction: number | null;
   kellyPct: number | null;
   sharpeAnnualized: number | null;
@@ -2246,6 +2308,8 @@ export type SystemComparisonMetrics = {
   /** Caída máxima desde un máximo previo con cierres diarios, en R. */
   maxDrawdownR: number;
   maxLosingStreak: number;
+  /** Racha máxima de operaciones ganadoras con el orden intradía configurado. */
+  maxWinningStreak: number;
 };
 
 export type SystemComparisonSide = {
@@ -2333,6 +2397,8 @@ type ComparisonCandidate = {
   assetId: number;
   systemAssetId: number | null;
   sesion: string | null;
+  /** Orden intradía configurado en la sesión (`system_assets.orden_intradia`). */
+  assetOrder: number;
 };
 
 const COMPARISON_BASE_PORTFOLIO: AnalyticsPortfolio = {
@@ -2390,8 +2456,15 @@ function comparisonSymbol(
   return `ACTIVO ${assetId}`;
 }
 
-function requiredWinRatePctForTarget(targetRR: number | null): number | null {
-  return targetRR !== null && targetRR > 0 ? 100 / (1 + targetRR) : null;
+function requiredWinRatePctForTarget(
+  targetRR: number | null,
+  breakEvenRate = 0,
+): number | null {
+  if (targetRR === null || targetRR <= 0) return null;
+  const neutralRate = Number.isFinite(breakEvenRate)
+    ? Math.min(1, Math.max(0, breakEvenRate))
+    : 0;
+  return ((1 - neutralRate) * 100) / (1 + targetRR);
 }
 
 function comparisonWinner(
@@ -2507,7 +2580,7 @@ function calculateComparisonSide(
       simbolo: candidate.symbol,
       rr_objetivo: targetRR ?? 0,
       desplazamiento_dia: 0,
-      orden_intradia: 0,
+      orden_intradia: candidate.assetOrder,
       activo_en_simulacion: true,
     });
   }
@@ -2521,7 +2594,8 @@ function calculateComparisonSide(
   const { edge, daily } = analytics;
 
   const winRatePct = edge.winRatePct;
-  const requiredWinRatePct = requiredWinRatePctForTarget(targetRR);
+  const breakEvenRate = edge.totalOps > 0 ? edge.breakEvenOps / edge.totalOps : 0;
+  const requiredWinRatePct = requiredWinRatePctForTarget(targetRR, breakEvenRate);
   const rawWinRateMarginPct =
     winRatePct !== null && requiredWinRatePct !== null
       ? winRatePct - requiredWinRatePct
@@ -2544,6 +2618,7 @@ function calculateComparisonSide(
     breakEvenOps: edge.breakEvenOps,
     tradingDays: daily.tradingDays,
     winRatePct,
+    lossRatePct: edge.lossRatePct,
     requiredWinRatePct,
     winRateMarginPct,
     averageWinR: edge.averageWinR,
@@ -2562,6 +2637,7 @@ function calculateComparisonSide(
     sortinoAnnualized: daily.sortinoAnnualized,
     maxDrawdownR: daily.maxDrawdownR,
     maxLosingStreak: edge.maxLosingStreak,
+    maxWinningStreak: edge.maxWinningStreak,
   };
 
   return { metrics, dailySeries: daily.series };
@@ -2611,6 +2687,14 @@ export function compareTradingSystems(
       symbolById.set(id, String(asset.simbolo));
     }
   }
+  const configuredOrderById = new Map<number, number>();
+  for (const configured of input.systemAssets ?? []) {
+    const id = Number(configured.id);
+    const order = Number(configured.orden_intradia);
+    if (Number.isFinite(id) && id > 0 && Number.isFinite(order)) {
+      configuredOrderById.set(Math.trunc(id), order);
+    }
+  }
 
   const candidates: ComparisonCandidate[] = [];
   for (const trade of input.trades) {
@@ -2636,6 +2720,15 @@ export function compareTradingSystems(
       typeof trade.sesion === "string" && trade.sesion.trim()
         ? trade.sesion.trim()
         : null;
+    const embeddedOrder = Number(trade.asset?.orden_intradia);
+    const configuredOrder =
+      systemAssetId !== null ? configuredOrderById.get(systemAssetId) : undefined;
+    const assetOrder =
+      configuredOrder !== undefined
+        ? configuredOrder
+        : Number.isFinite(embeddedOrder)
+          ? embeddedOrder
+          : 0;
     for (const side of sides) {
       candidates.push({
         trade,
@@ -2648,6 +2741,7 @@ export function compareTradingSystems(
         assetId,
         systemAssetId,
         sesion,
+        assetOrder,
       });
     }
   }
@@ -2655,6 +2749,8 @@ export function compareTradingSystems(
   candidates.sort((a, b) => {
     const byDate = a.date.localeCompare(b.date);
     if (byDate !== 0) return byDate;
+    const byAssetOrder = a.assetOrder - b.assetOrder;
+    if (byAssetOrder !== 0) return byAssetOrder;
     const byCreation = a.createdAt.localeCompare(b.createdAt);
     if (byCreation !== 0) return byCreation;
     const byId = a.id.localeCompare(b.id);
@@ -3065,6 +3161,7 @@ export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult | null {
           : String(rawAsset.system_id);
       activeKeys.add(identityOf({ ...rawAsset, system_id: systemId }, assetId));
     }
+    const startCutoff = normalizeEffectivePortfolioStartDate(input.portfolio);
 
     for (const rawTrade of input.trades) {
       const result = Number(rawTrade.resultado_r);
@@ -3078,7 +3175,7 @@ export function runMonteCarlo(input: MonteCarloInput): MonteCarloResult | null {
         continue;
       }
       if (!activeKeys.has(identityOf({ ...rawTrade, system_id: systemId }, assetId))) continue;
-      if (!isTradeIncludedByPortfolioStartDate(rawTrade, input.portfolio.fecha_inicio)) continue;
+      if (!isTradeIncludedByPortfolioStartDate(rawTrade, startCutoff)) continue;
       historicalValues.push(result);
     }
 

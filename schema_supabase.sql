@@ -107,6 +107,9 @@ create table if not exists public.portfolios (
                             prop_riesgo_fondeada_pct is null
                             or (prop_riesgo_fondeada_pct > 0 and prop_riesgo_fondeada_pct <= 100)
                           ),
+  -- Inicio opcional de la etapa actual (Fase 1/2/Fondeada) o del ciclo de
+  -- retiro vigente. NULL = usar fecha_inicio (COALESCE en el seguimiento).
+  prop_fecha_inicio_etapa date,
   created_at            timestamptz not null default now(),
   constraint portfolios_user_nombre_key unique (user_id, nombre)
 );
@@ -133,6 +136,7 @@ comment on column public.portfolios.prop_frecuencia_pago is 'Frecuencia de payou
 comment on column public.portfolios.prop_fee_monto is 'Costo/matrícula pagada del challenge Prop Firm; 0 si no hay fee.';
 comment on column public.portfolios.prop_riesgo_evaluacion_pct is 'Riesgo por operación en Fase 1 y Fase 2 (p. ej. 1.500 = 1,5 %). NULL = usar riesgo_por_operacion.';
 comment on column public.portfolios.prop_riesgo_fondeada_pct is 'Riesgo por operación desde el primer trade de la cuenta fondeada (p. ej. 0.750 = 0,75 %). NULL = usar riesgo_por_operacion.';
+comment on column public.portfolios.prop_fecha_inicio_etapa is 'Inicio opcional de la etapa o ciclo de retiro vigente (YYYY-MM-DD). NULL = usar fecha_inicio. El seguimiento aplica COALESCE(prop_fecha_inicio_etapa, fecha_inicio).';
 
 -- 1.2 Catálogo global de símbolos. El R:R ya no vive aquí: vive en systems.
 create table if not exists public.assets (
@@ -256,6 +260,8 @@ comment on column public.trades.system_asset_id is 'Sesión configurada que orig
 comment on column public.trades.resultado_r is 'Resultado en múltiplos de R: positivo = ganancia, negativo = pérdida, 0 = breakeven.';
 comment on column public.trades.es_demo is 'true = operación de prueba de la cuenta demo. Las cuentas reales nunca leen filas demo.';
 
+-- Índice de la clave histórica por asset_id. Nombre propio para no colisionar
+-- con el índice por system_asset_id.
 create index if not exists trades_user_system_asset_fecha_idx
   on public.trades (user_id, system_id, asset_id, fecha_operativa desc);
 create index if not exists trades_system_id_idx
@@ -264,8 +270,10 @@ create index if not exists trades_asset_id_idx
   on public.trades (asset_id);
 create index if not exists trades_system_asset_id_idx
   on public.trades (system_asset_id);
-create index if not exists trades_user_system_asset_fecha_idx
-  on public.trades (user_id, system_asset_id, fecha_operativa desc);
+-- Nombre distinto del índice de asset_id: así IF NOT EXISTS no omite esta
+-- definición por system_asset_id (sesión configurada).
+create index if not exists trades_user_system_asset_id_fecha_idx
+  on public.trades (user_id, system_asset_id, fecha_operativa);
 create index if not exists trades_fecha_idx
   on public.trades (fecha_operativa desc);
 

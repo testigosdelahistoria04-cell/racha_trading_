@@ -164,7 +164,9 @@ function FundedBlock({ progress }: { progress: PropFirmLiveProgress }) {
           {money(net, currency)}
         </p>
         <p className="mt-2 max-w-xl text-[10.5px] leading-relaxed text-mist">
-          {progress.profitUsd > 0
+          {progress.breached
+            ? `Límite de drawdown superado en algún momento de esta etapa: la cuenta queda marcada como quemada y el retiro estimado es $0,00. Ganancia actual ${money(progress.profitUsd, currency)}.`
+            : progress.profitUsd > 0
             ? `Ganancia actual ${money(progress.profitUsd, currency)} × ${percentPoints(settings.profitSplit * 100)} Profit Split. Solo se reparte la ganancia positiva.`
             : `Sin ganancia positiva acumulada en esta etapa: todavía no hay retiro estimado. Ganancia actual ${money(progress.profitUsd, currency)}.`}
         </p>
@@ -236,8 +238,9 @@ export function PropFirmSummaryCard({
           <PropFirmBadge label={progress.badgeLabel} />
         </div>
         <p className="mt-1.5 max-w-xl text-[11px] leading-relaxed text-dim">
-          El progreso se mide desde tu fecha de inicio operativa. Los DD restantes usan las
-          reglas guardadas en esta cuenta; no modifican tus operaciones.
+          El progreso se mide desde el inicio de la etapa o ciclo de retiro vigente
+          ({progress.cycleStartDate ?? "fecha general"}). Los DD restantes usan las reglas
+          guardadas en esta cuenta; no modifican tus operaciones.
         </p>
       </div>
 
@@ -263,8 +266,10 @@ export function PropFirmSummaryCard({
       </dl>
 
       <p className="relative mt-3 text-[10px] leading-relaxed text-dim">
-        {progress.isFunded
-          ? `Retiro estimado = ganancia positiva de la etapa × ${percentPoints(settings.profitSplit * 100)} Profit Split. No descuenta fee ni impuestos.`
+        {progress.breached
+          ? "El límite de drawdown se tocó en esta etapa: queda latched (persistente) y no se estima retiro aunque el equity se haya recuperado. Reinicia la etapa solo si tu prop firm confirma un ciclo nuevo."
+          : progress.isFunded
+          ? `Retiro estimado = ganancia positiva del ciclo vigente × ${percentPoints(settings.profitSplit * 100)} Profit Split. No descuenta fee ni impuestos.`
           : `Datos de la etapa: capital ${money(progress.capitalBase, currency)} · equity actual ${money(progress.currentEquityUsd, currency)}.`}
         {settings.feeMonto > 0
           ? ` Fee pagado: ${money(settings.feeMonto, currency)}.`

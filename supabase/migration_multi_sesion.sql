@@ -325,8 +325,8 @@ create index if not exists portfolio_rules_system_asset_id_idx
 create index if not exists trades_system_asset_id_idx
   on public.trades (system_asset_id);
 
-create index if not exists trades_user_system_asset_fecha_idx
-  on public.trades (user_id, system_asset_id, fecha_operativa desc);
+create index if not exists trades_user_system_asset_id_fecha_idx
+  on public.trades (user_id, system_asset_id, fecha_operativa);
 
 -- ----------------------------------------------------------------------------
 --  9. Documentación viva del esquema
