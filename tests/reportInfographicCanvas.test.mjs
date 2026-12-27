@@ -113,6 +113,112 @@ const DISPLAY_MODES = ["R", "USD", "BOTH"];
 
 /*  Mock completo de CanvasRenderingContext2D importado de ./helpers/canvasContextMock.mjs */
 
+function expectedHeroCardColors(palette, tone) {
+  if (tone === "mint") {
+    return { fill: palette.heroPositiveFill, border: palette.heroPositiveBorder };
+  }
+  if (tone === "coral") {
+    return { fill: palette.heroNegativeFill, border: palette.heroNegativeBorder };
+  }
+  return { fill: palette.heroFlatFill, border: palette.heroFlatBorder };
+}
+
+/**
+ * Comprueba el Hero Card interior de NETO RETIRABLE: recuadro dentro de la
+ * subtarjeta, sin invadir las celdas de contexto, color por signo y jerarquía
+ * tipográfica (USD dominante, etiqueta y COP en negrita).
+ */
+function assertRetirableHeroCard(ctx, layout, palette, label) {
+  assert.ok(layout.program, `${label}: debe existir la subtarjeta de programa`);
+  const program = layout.program;
+  const heroes = program.cells.filter((cell) => cell.hero);
+  assert.equal(heroes.length, 1, `${label}: exactamente un Hero Card interior`);
+  const hero = heroes[0];
+  const card = hero.hero;
+  assert.ok(card, `${label}: recuadro hero presente`);
+  assert.ok(hero.copValue, `${label}: el hero conserva el equivalente en COP`);
+  assert.ok(hero.copSize > 0 && hero.copY !== undefined, `${label}: COP medido y posicionado`);
+
+  // El recuadro vive dentro de la subtarjeta y es más ancho que el texto.
+  assert.ok(card.x >= program.x - 0.01, `${label}: recuadro dentro por la izquierda`);
+  assert.ok(
+    card.x + card.width <= program.x + program.width + 0.01,
+    `${label}: recuadro dentro por la derecha`,
+  );
+  assert.ok(card.y >= program.y - 0.01, `${label}: recuadro dentro por arriba`);
+  assert.ok(
+    card.y + card.height <= program.y + program.height + 0.01,
+    `${label}: recuadro dentro por abajo`,
+  );
+  assert.ok(card.width > hero.width, `${label}: el texto respira dentro del recuadro`);
+  assert.ok(card.height > hero.height * 0.5 && card.radius > 0 && card.lineWidth > 0, label);
+
+  // Todo el texto del hero queda dentro de su recuadro.
+  assert.ok(hero.x >= card.x - 0.01 && hero.x + hero.width <= card.x + card.width + 0.01, label);
+  assert.ok(hero.labelY >= card.y - 0.01, label);
+  const heroBottom = hero.copY + hero.copSize * 1.2;
+  assert.ok(heroBottom <= card.y + card.height + 0.01, `${label}: el COP cabe dentro del recuadro`);
+  assert.ok(hero.copY > hero.valueY, `${label}: el COP va debajo del monto USD`);
+
+  // Fondo y borde por signo: positivo → esmeralda; $0,00 → neutro; negativo → coral.
+  const expected = expectedHeroCardColors(palette, hero.tone);
+  assert.equal(card.fill, expected.fill, `${label}: fondo del recuadro según el signo`);
+  assert.equal(card.border, expected.border, `${label}: borde de acento según el signo`);
+
+  // Jerarquía: el USD del hero es el número más dominante de toda la sección.
+  for (const other of program.cells.filter((cell) => !cell.hero)) {
+    assert.ok(hero.valueSize > other.valueSize, `${label}: USD dominante sobre «${other.labelLines[0]}»`);
+    assert.ok(hero.valueWeight > other.valueWeight, `${label}: USD con mayor peso`);
+    assert.ok(hero.labelWeight > other.labelWeight, `${label}: etiqueta del hero en negrita`);
+    assert.ok(hero.labelSize >= other.labelSize - 0.01, `${label}: etiqueta del hero no más pequeña`);
+    assert.ok(hero.copSize > (other.copSize ?? 0), `${label}: COP del hero más grande`);
+    assert.equal(hero.labelColor, palette.ink, `${label}: etiqueta del hero más contrastada`);
+    assert.equal(other.labelColor, palette.dim, `${label}: el contexto conserva su tono secundario`);
+
+    // El recuadro no pisa la celda de contexto en la misma fila.
+    const otherBottom =
+      other.copY !== undefined && other.copSize
+        ? other.copY + other.copSize
+        : other.valueY + other.valueSize;
+    const horizontalOverlap = card.x < other.x + other.width && other.x < card.x + card.width;
+    const verticalOverlap = card.y < otherBottom && other.labelY < card.y + card.height;
+    assert.ok(
+      !(horizontalOverlap && verticalOverlap),
+      `${label}: el recuadro no debe invadir «${other.labelLines[0]}»`,
+    );
+  }
+
+  // Trazos reales: etiqueta y COP en negrita (700), USD en 800 y con más tamaño.
+  const sameSpot = (call, text, x, y) =>
+    call.text === text && Math.abs(call.x - x) < 0.001 && Math.abs(call.y - y) < 0.001;
+  const labelCall = ctx._calls.fillText.find((call) =>
+    sameSpot(call, hero.labelLines[0], hero.x, hero.labelY),
+  );
+  assert.ok(labelCall, `${label}: etiqueta del hero pintada`);
+  assert.ok(labelCall.font.includes(`700 ${hero.labelSize}px`), `${label}: etiqueta bold`);
+  assert.equal(labelCall.fillStyle, palette.ink, `${label}: etiqueta contrastada`);
+  assert.equal(labelCall.maxWidth, hero.width, `${label}: etiqueta acotada al recuadro`);
+
+  const valueCall = ctx._calls.fillText.find((call) =>
+    sameSpot(call, hero.value, hero.x, hero.valueY),
+  );
+  assert.ok(valueCall, `${label}: monto USD del hero pintado`);
+  assert.ok(valueCall.font.includes(`800 ${hero.valueSize}px`), `${label}: USD en peso 800`);
+  const expectedValueColor =
+    hero.tone === "mint" ? palette.mintBright : hero.tone === "coral" ? palette.coral : palette.ink;
+  assert.equal(valueCall.fillStyle, expectedValueColor, `${label}: color del USD según el signo`);
+  assert.equal(valueCall.maxWidth, hero.width, `${label}: USD acotado al recuadro`);
+
+  const copCall = ctx._calls.fillText.find((call) =>
+    sameSpot(call, hero.copValue, hero.x, hero.copY),
+  );
+  assert.ok(copCall, `${label}: equivalente COP del hero pintado`);
+  assert.ok(copCall.font.includes(`700 ${hero.copSize}px`), `${label}: COP en negrita`);
+  assert.equal(copCall.fillStyle, palette.ink, `${label}: COP con alto contraste`);
+  assert.equal(copCall.maxWidth, hero.width, `${label}: COP acotado al recuadro`);
+  return hero;
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Matriz de render real (mock completo): Diario 21 y 22, Semanal y Mensual  */
 /* -------------------------------------------------------------------------- */
@@ -270,6 +376,7 @@ for (const scenario of SCENARIOS) {
               assert.ok(cell.labelSize > 0 && cell.valueSize > 0, `${label}: fuentes del programa`);
               if (cell.copValue) assert.ok(cell.copSize > 0, `${label}: COP del programa`);
             }
+            assertRetirableHeroCard(ctx, layout, palette, label);
             assert.ok(
               layout.program.y >= layout.heroTop &&
                 layout.program.y + layout.program.height <= layout.heroTop + layout.heroHeight + 0.01,
@@ -487,6 +594,155 @@ test("computeReportInfographicLayout no depende del dibujo y mantiene las dimens
   assert.equal(layout.program?.x, 190);
   assert.equal(layout.program?.width, 220);
   assert.ok(ctx._calls.fillText.length === 0, "medir no debe pintar texto");
+});
+
+test("Hero Card de NETO RETIRABLE: esmeralda si es positivo y neutro si es $0,00 (Día y Noche)", () => {
+  const positive = buildReport({ period: "daily", anchorDate: "2026-12-21" });
+  const flat = buildReport({ period: "daily", anchorDate: "2026-12-22" });
+  assert.ok(positive.axiSelect && positive.axiSelect.gananciaNetaRetirable > 0);
+  assert.equal(flat.axiSelect?.gananciaNetaRetirable, 0);
+
+  for (const theme of THEMES) {
+    const palette = resolveReportPalette(theme.id);
+    const positiveCtx = createCanvasContextMock();
+    const positiveLayout = renderPerformanceInfographic(positiveCtx, positive, {
+      displayMode: "BOTH",
+      pixelRatio: 3,
+      cop: COP,
+      theme: theme.id,
+    });
+    const positiveHero = assertRetirableHeroCard(
+      positiveCtx,
+      positiveLayout,
+      palette,
+      `${theme.id} positivo`,
+    );
+    assert.equal(positiveHero.tone, "mint", `${theme.id}: neto positivo en esmeralda`);
+    assert.equal(positiveHero.hero.fill, palette.heroPositiveFill);
+    assert.equal(positiveHero.hero.border, palette.heroPositiveBorder);
+    assert.ok(positiveHero.valueSize >= 19, `${theme.id}: USD protagonista (${positiveHero.valueSize})`);
+    assert.ok(positiveHero.copSize >= 10, `${theme.id}: COP más grande (${positiveHero.copSize})`);
+    assert.equal(positiveHero.copWeight, 700, `${theme.id}: COP en negrita`);
+
+    const flatCtx = createCanvasContextMock();
+    const flatLayout = renderPerformanceInfographic(flatCtx, flat, {
+      displayMode: "BOTH",
+      pixelRatio: 3,
+      cop: COP,
+      theme: theme.id,
+    });
+    const flatHero = assertRetirableHeroCard(flatCtx, flatLayout, palette, `${theme.id} cero`);
+    assert.equal(flatHero.tone, "ink", `${theme.id}: $0,00 sin acento verde`);
+    assert.equal(flatHero.hero.fill, palette.heroFlatFill, `${theme.id}: fondo neutro para $0,00`);
+    assert.equal(flatHero.hero.border, palette.heroFlatBorder, `${theme.id}: borde neutro para $0,00`);
+    assert.notEqual(flatHero.hero.fill, palette.heroPositiveFill);
+    assert.notEqual(flatHero.hero.border, palette.heroPositiveBorder);
+  }
+});
+
+test("Mensual panorámico: Hero Card de NETO RETIRABLE en Axi Select y Prop Firm (Día y Noche)", () => {
+  const cases = [
+    { name: "Axi Select", portfolio: AXI_PORTFOLIO, leftColumnHero: false },
+    { name: "Prop Firm", portfolio: PROP_FIRM_PORTFOLIO, leftColumnHero: true },
+  ];
+  for (const entry of cases) {
+    const report = buildReport({
+      period: "monthly",
+      anchorDate: "2026-12-15",
+      portfolio: entry.portfolio,
+    });
+    assert.ok(entry.leftColumnHero ? report.propFirm : report.axiSelect, entry.name);
+
+    for (const theme of THEMES) {
+      const label = `${entry.name} · ${theme.label}`;
+      const ctx = createCanvasContextMock();
+      const layout = renderPerformanceInfographic(ctx, report, {
+        displayMode: "BOTH",
+        pixelRatio: 3,
+        cop: COP,
+        theme: theme.id,
+      });
+      assert.equal(layout.kind, "monthly");
+      assert.equal(layout.width, REPORT_INFOGRAPHIC_MONTHLY_WIDTH);
+      assert.equal(layout.height, REPORT_INFOGRAPHIC_MONTHLY_HEIGHT);
+      const palette = resolveReportPalette(theme.id);
+      const hero = assertRetirableHeroCard(ctx, layout, palette, label);
+      assert.equal(hero.tone, "mint", `${label}: neto positivo en esmeralda`);
+      assert.equal(hero.hero.fill, palette.heroPositiveFill);
+      assert.ok(hero.valueSize >= 21, `${label}: USD protagonista (${hero.valueSize})`);
+      assert.ok(hero.copSize >= 13, `${label}: COP más grande (${hero.copSize})`);
+      if (entry.leftColumnHero) {
+        // En el mensual de Prop Firm el neto retirable es la primera celda,
+        // así que su recuadro se extiende hacia la derecha desde la columna izquierda.
+        assert.equal(layout.program.cells[0], hero, `${label}: hero en la columna izquierda`);
+        assert.ok(hero.hero.x < hero.x, `${label}: recuadro a la izquierda del texto`);
+      } else {
+        assert.equal(layout.program.cells[3], hero, `${label}: hero en la columna derecha`);
+        assert.ok(hero.hero.x < hero.x, `${label}: recuadro se extiende hacia el pasillo`);
+      }
+    }
+  }
+});
+
+test("Prop Firm diario y semanal: el Hero Card interior también envuelve NETO RETIRABLE", () => {
+  const cases = [
+    { name: "Diario", period: "daily", anchorDate: "2026-12-21" },
+    { name: "Semanal", period: "weekly", anchorDate: "2026-12-23" },
+  ];
+  for (const entry of cases) {
+    const report = buildReport({
+      period: entry.period,
+      anchorDate: entry.anchorDate,
+      portfolio: PROP_FIRM_PORTFOLIO,
+    });
+    assert.ok(report.propFirm, `${entry.name}: fixture Prop Firm`);
+    assert.ok((report.propFirm?.netWithdrawableUsd ?? 0) > 0, `${entry.name}: neto positivo`);
+    for (const theme of THEMES) {
+      const label = `${entry.name} Prop Firm · ${theme.label}`;
+      const ctx = createCanvasContextMock();
+      const layout = renderPerformanceInfographic(ctx, report, {
+        displayMode: "BOTH",
+        pixelRatio: 3,
+        cop: COP,
+        theme: theme.id,
+      });
+      assert.equal(layout.kind, "portrait");
+      const palette = resolveReportPalette(theme.id);
+      const hero = assertRetirableHeroCard(ctx, layout, palette, label);
+      assert.equal(hero.tone, "mint");
+      assert.equal(hero.hero.fill, palette.heroPositiveFill);
+      assert.equal(hero.labelLines.join(" "), "NETO RETIRABLE");
+    }
+  }
+});
+
+test("Resumen de cuenta sin programa: no se añade Hero Card ni se altera la jerarquía secundaria", () => {
+  const report = buildReport({
+    period: "monthly",
+    anchorDate: "2026-12-15",
+    portfolio: { ...AXI_PORTFOLIO, es_axi_select: false },
+  });
+  assert.equal(report.axiSelect, null);
+  assert.equal(report.propFirm, null);
+  for (const theme of THEMES) {
+    const palette = resolveReportPalette(theme.id);
+    const ctx = createCanvasContextMock();
+    const layout = renderPerformanceInfographic(ctx, report, {
+      displayMode: "BOTH",
+      pixelRatio: 3,
+      cop: COP,
+      theme: theme.id,
+    });
+    assert.equal(layout.kind, "monthly");
+    assert.ok(layout.program, "debe existir el resumen de cuenta");
+    assert.ok(layout.program.cells.length > 0);
+    for (const cell of layout.program.cells) {
+      assert.equal(cell.hero, null, `${theme.id}: sin recuadro hero en el resumen de cuenta`);
+      assert.equal(cell.labelWeight, 600, `${theme.id}: etiquetas secundarias`);
+      assert.equal(cell.labelColor, palette.dim, `${theme.id}: etiquetas en tono secundario`);
+      assert.equal(cell.valueWeight, 700, `${theme.id}: valores secundarios`);
+    }
+  }
 });
 
 // Mantiene el mock honesto: si el renderizador cambia y empieza a usar una

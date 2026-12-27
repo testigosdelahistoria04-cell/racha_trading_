@@ -167,21 +167,46 @@ type ProgramDraft = {
 
 type ProgramLabelVariant = "short" | "long";
 
-type ProgramCellLayout = {
+/** Recuadro interior destacado que envuelve NETO RETIRABLE. */
+type ProgramHeroCardLayout = {
   x: number;
   y: number;
   width: number;
   height: number;
+  radius: number;
+  fill: string;
+  border: string;
+  lineWidth: number;
+};
+
+type ProgramCellLayout = {
+  /** Borde superior de la fila de la rejilla (el hero se alinea con su fila). */
+  x: number;
+  y: number;
+  /** Ancho útil del texto: en el hero queda dentro del recuadro. */
+  width: number;
+  height: number;
+  /** Inicio real de la etiqueta: en el hero baja por el aire superior. */
+  labelY: number;
   labelLines: string[];
   labelSize: number;
   labelLineHeight: number;
+  labelWeight: number;
+  labelColor: string;
+  labelTracking: number;
   value: string;
   valueSize: number;
+  valueWeight: number;
   valueY: number;
   tone: AxiSceneTone;
   copValue?: string;
   copSize?: number;
+  copWeight: number;
+  copColor: string;
+  copTracking: number;
   copY?: number;
+  /** Recuadro hero interior de NETO RETIRABLE; null en filas de contexto. */
+  hero: ProgramHeroCardLayout | null;
 };
 
 export type ProgramSceneLayout = {
@@ -213,8 +238,12 @@ type ProgramSceneOptions = {
   badgeGap: number;
   labelSize: number;
   valueStart: number;
+  /** Tamaño inicial del monto USD de la fila destacada (hero interior). */
   emphasisValueStart: number;
   valueMin: number;
+  /** Piso de tamaño del monto USD del hero: nunca debe perder protagonismo. */
+  heroValueMin?: number;
+  /** Tamaño inicial del equivalente COP de la fila destacada. */
   copStart: number;
   copMin: number;
   rowGap: number;
@@ -222,6 +251,13 @@ type ProgramSceneOptions = {
   noteSize: number;
   noteLineHeight: number;
   noteGap: number;
+  /** Aire horizontal interior del recuadro hero. */
+  heroPadX?: number;
+  /** Aire vertical interior del recuadro hero. */
+  heroPadY?: number;
+  /** Cuánto se extiende la tarjeta hero hacia el pasillo entre columnas. */
+  heroGutter?: number;
+  heroRadius?: number;
   /** Fuerza una sola línea por etiqueta (subtítulo Axi/Prop Firm en diario/semanal). */
   singleLineLabels?: boolean;
 };
@@ -632,6 +668,20 @@ function axiToneColor(tone: AxiSceneTone): string {
   return palette.ink;
 }
 
+/**
+ * Colores del recuadro hero interior según el neto retirable:
+ * positivo → esmeralda; negativo → coral; $0,00 → neutro cálido (flat).
+ */
+function programHeroCardColors(tone: AxiSceneTone): { fill: string; border: string } {
+  if (tone === "mint") {
+    return { fill: palette.heroPositiveFill, border: palette.heroPositiveBorder };
+  }
+  if (tone === "coral") {
+    return { fill: palette.heroNegativeFill, border: palette.heroNegativeBorder };
+  }
+  return { fill: palette.heroFlatFill, border: palette.heroFlatBorder };
+}
+
 function signOfValue(value: number): PerformanceReportSign {
   if (Math.abs(value) <= 1e-9) return "flat";
   return value > 0 ? "positive" : "negative";
@@ -940,38 +990,94 @@ function buildProgramScene(
     : options.labelSize;
   const labelLineHeight = labelSize * 1.35;
 
+  const heroPadX = Math.max(0, options.heroPadX ?? 0);
+  const heroPadY = Math.max(0, options.heroPadY ?? 0);
+  const heroGutter = Math.max(0, options.heroGutter ?? 0);
+  const heroRadius = Math.max(0, options.heroRadius ?? 0);
+  // La tarjeta hero ocupa su columna y se extiende `heroGutter` hacia el
+  // pasillo entre columnas. Así el texto respira dentro del recuadro sin
+  // mover la rejilla ni invadir la celda vecina.
+  const heroTextWidth = Math.max(1, cellWidth + heroGutter - heroPadX * 2);
+
   const rawCells = draft.rows.map((row, index) => {
     const col = index % 2;
     const gridRow = Math.floor(index / 2);
     const emphasis = index === draft.emphasisIndex;
+    const textWidth = emphasis ? heroTextWidth : cellWidth;
+    const valueWeight = emphasis ? 800 : 700;
     const valueSize = fitTextSize(
       ctx,
       row.value,
-      cellWidth,
+      textWidth,
       emphasis ? options.emphasisValueStart : options.valueStart,
-      options.valueMin,
-      700,
+      emphasis ? (options.heroValueMin ?? options.valueMin) : options.valueMin,
+      valueWeight,
       "sans",
       -0.2,
     );
-    const labelLines = options.singleLineLabels
-      ? [row.label]
-      : wrapText(ctx, row.label, cellWidth, {
-          size: labelSize,
-          weight: 600,
-          family: "mono",
-          color: palette.dim,
-          tracking: labelTracking,
-        });
+    const labelWeight = emphasis ? 700 : 600;
+    const labelColor = emphasis ? palette.ink : palette.dim;
+    const cellLabelTracking = emphasis ? 0.15 : labelTracking;
+    let cellLabelSize = labelSize;
+    let labelLines: string[];
+    if (options.singleLineLabels) {
+      if (emphasis) {
+        cellLabelSize = fitTextSize(
+          ctx,
+          row.label,
+          textWidth,
+          labelSize,
+          Math.max(4.6, labelSize - 1.8),
+          labelWeight,
+          "mono",
+          cellLabelTracking,
+        );
+      }
+      labelLines = [row.label];
+    } else {
+      labelLines = wrapText(ctx, row.label, textWidth, {
+        size: cellLabelSize,
+        weight: labelWeight,
+        family: "mono",
+        color: labelColor,
+        tracking: cellLabelTracking,
+      });
+    }
+    const cellLabelLineHeight = cellLabelSize * 1.35;
+    const copWeight = emphasis ? 700 : 600;
+    const copTracking = emphasis ? -0.2 : -0.1;
     const copSize = row.copValue
-      ? fitTextSize(ctx, row.copValue, cellWidth, options.copStart, options.copMin, 600, "sans", -0.1)
+      ? fitTextSize(ctx, row.copValue, textWidth, options.copStart, options.copMin, copWeight, "sans", copTracking)
       : null;
-    const height =
-      labelLines.length * labelLineHeight +
-      2 +
+    const labelGap = emphasis ? 3 : 2;
+    const copGap = emphasis ? 3 : 2;
+    const contentHeight =
+      labelLines.length * cellLabelLineHeight +
+      labelGap +
       valueSize * 1.15 +
-      (copSize !== null ? 2 + copSize * 1.2 : 0);
-    return { row, col, gridRow, valueSize, labelLines, copSize, height };
+      (copSize !== null ? copGap + copSize * 1.2 : 0);
+    const height = contentHeight + (emphasis ? heroPadY * 2 : 0);
+    return {
+      row,
+      col,
+      gridRow,
+      emphasis,
+      textWidth,
+      valueSize,
+      valueWeight,
+      labelWeight,
+      labelColor,
+      cellLabelTracking,
+      cellLabelSize,
+      cellLabelLineHeight,
+      labelGap,
+      copSize,
+      copWeight,
+      copTracking,
+      copGap,
+      labelLines,
+      height,
+    };
   });
 
   const rowHeights = [0, 0];
@@ -982,24 +1088,52 @@ function buildProgramScene(
   const rowsBottom = rowTops[1] + (rowHeights[1] ?? 0);
 
   const cells: ProgramCellLayout[] = rawCells.map((cell) => {
-    const x = innerX + cell.col * (cellWidth + options.colGap);
-    const y = rowTops[cell.gridRow];
-    const valueY = y + cell.labelLines.length * labelLineHeight + 2;
+    const columnX = innerX + cell.col * (cellWidth + options.colGap);
+    const rowTop = rowTops[cell.gridRow];
+    const labelY = rowTop + (cell.emphasis ? heroPadY : 0);
+    let x = columnX;
+    let hero: ProgramHeroCardLayout | null = null;
+    if (cell.emphasis) {
+      const isRightColumn = cell.col === 1;
+      const cardX = isRightColumn ? columnX - heroGutter : columnX;
+      const colors = programHeroCardColors(cell.row.tone);
+      hero = {
+        x: cardX,
+        y: rowTop,
+        width: cellWidth + heroGutter,
+        height: rowHeights[cell.gridRow] ?? cell.height,
+        radius: heroRadius,
+        fill: colors.fill,
+        border: colors.border,
+        lineWidth: 1,
+      };
+      x = cardX + heroPadX;
+    }
+    const valueY = labelY + cell.labelLines.length * cell.cellLabelLineHeight + cell.labelGap;
     return {
       x,
-      y,
-      width: cellWidth,
+      y: rowTop,
+      width: cell.textWidth,
       height: cell.height,
+      labelY,
       labelLines: cell.labelLines,
-      labelSize,
-      labelLineHeight,
+      labelSize: cell.cellLabelSize,
+      labelLineHeight: cell.cellLabelLineHeight,
+      labelWeight: cell.labelWeight,
+      labelColor: cell.labelColor,
+      labelTracking: cell.cellLabelTracking,
       value: cell.row.value,
       valueSize: cell.valueSize,
+      valueWeight: cell.valueWeight,
       valueY,
       tone: cell.row.tone,
       copValue: cell.row.copValue,
       copSize: cell.copSize ?? undefined,
-      copY: cell.copSize !== null ? valueY + cell.valueSize * 1.15 + 2 : undefined,
+      copWeight: cell.copWeight,
+      copColor: cell.emphasis ? palette.ink : palette.mist,
+      copTracking: cell.copTracking,
+      copY: cell.copSize !== null ? valueY + cell.valueSize * 1.15 + cell.copGap : undefined,
+      hero,
     };
   });
 
@@ -1054,28 +1188,65 @@ function drawProgramScene(ctx: CanvasRenderingContext2D, scene: ProgramSceneLayo
   });
 
   for (const cell of scene.cells) {
+    if (cell.hero) {
+      drawPanel(
+        ctx,
+        cell.hero.x,
+        cell.hero.y,
+        cell.hero.width,
+        cell.hero.height,
+        cell.hero.radius,
+        cell.hero.fill,
+        cell.hero.border,
+        cell.hero.lineWidth,
+      );
+    }
     cell.labelLines.forEach((line, index) => {
-      drawTrackedText(ctx, line, cell.x, cell.y + index * cell.labelLineHeight, {
-        size: cell.labelSize,
-        weight: 600,
-        family: "mono",
-        color: palette.dim,
-        tracking: 0.3,
-      });
+      drawTrackedText(
+        ctx,
+        line,
+        cell.x,
+        cell.labelY + index * cell.labelLineHeight,
+        {
+          size: cell.labelSize,
+          weight: cell.labelWeight,
+          family: "mono",
+          color: cell.labelColor,
+          tracking: cell.labelTracking,
+        },
+        "left",
+        cell.width,
+      );
     });
-    drawTrackedText(ctx, cell.value, cell.x, cell.valueY, {
-      size: cell.valueSize,
-      weight: 700,
-      color: axiToneColor(cell.tone),
-      tracking: -0.2,
-    });
+    drawTrackedText(
+      ctx,
+      cell.value,
+      cell.x,
+      cell.valueY,
+      {
+        size: cell.valueSize,
+        weight: cell.valueWeight,
+        color: axiToneColor(cell.tone),
+        tracking: -0.2,
+      },
+      "left",
+      cell.width,
+    );
     if (cell.copValue && cell.copSize && cell.copY !== undefined) {
-      drawTrackedText(ctx, cell.copValue, cell.x, cell.copY, {
-        size: cell.copSize,
-        weight: 600,
-        color: palette.mist,
-        tracking: -0.1,
-      });
+      drawTrackedText(
+        ctx,
+        cell.copValue,
+        cell.x,
+        cell.copY,
+        {
+          size: cell.copSize,
+          weight: cell.copWeight,
+          color: cell.copColor,
+          tracking: cell.copTracking,
+        },
+        "left",
+        cell.width,
+      );
     }
   }
 
@@ -1388,15 +1559,20 @@ function computePortraitLayout(
       badgeGap: 9,
       labelSize: 6.5,
       valueStart: 11.2,
-      emphasisValueStart: 13.6,
+      emphasisValueStart: 20,
+      heroValueMin: 11.5,
       valueMin: 8.2,
-      copStart: 9.4,
-      copMin: 7.2,
+      copStart: 12,
+      copMin: 8.6,
       rowGap: 10,
       colGap: 11,
       noteSize: 7.4,
       noteLineHeight: 9.6,
       noteGap: 6,
+      heroPadX: 5,
+      heroPadY: 9,
+      heroGutter: 5,
+      heroRadius: 9,
       singleLineLabels: true,
     });
   if (hasProgram) {
@@ -2348,15 +2524,20 @@ function computeMonthlyLayout(
     badgeGap: 7,
     labelSize: 7,
     valueStart: 12.2,
-    emphasisValueStart: 14.6,
+    emphasisValueStart: 22,
+    heroValueMin: 13,
     valueMin: 8.2,
-    copStart: 10.2,
-    copMin: 7.4,
+    copStart: 13.5,
+    copMin: 9.4,
     rowGap: 8,
     colGap: 16,
     noteSize: 9,
     noteLineHeight: 11.2,
     noteGap: 4,
+    heroPadX: 10,
+    heroPadY: 10,
+    heroGutter: 8,
+    heroRadius: 11,
   });
   cursor += program.height + 14;
 
