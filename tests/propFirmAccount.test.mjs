@@ -691,6 +691,8 @@ test("Prop Firm informes: Ganancia Neta Retirable del período solo en etapa Fon
   const fundedSummary = buildPropFirmReportSummary(portfolio({ prop_fase_actual: 3 }), 2500);
   assert.ok(fundedSummary);
   assert.equal(fundedSummary.isFunded, true);
+  assert.equal(fundedSummary.stageLabel, "Fondeada");
+  assert.equal(fundedSummary.objectivePct, null);
   assert.equal(fundedSummary.profitSplit, 0.8);
   assert.equal(fundedSummary.pnlUsd, 2500);
   assert.equal(fundedSummary.netWithdrawableUsd, 2000);
@@ -1281,6 +1283,10 @@ test("Prop Firm UI: Panel, selector e Informes muestran el seguimiento y retiro"
     "PROFIT SPLIT",
     "FRECUENCIA DE PAGO",
     "report.propFirm.badgeLabel",
+    "PNL DEL PERÍODO",
+    "OBJETIVO / SPLIT",
+    "ESTADO FASE",
+    "NETO RETIRABLE",
   ]) {
     assert.ok(infographic.includes(marker), `infografía PNG: ${marker}`);
   }

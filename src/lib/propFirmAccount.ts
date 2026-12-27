@@ -891,6 +891,10 @@ export function buildPropFirmLiveProgress(
 
 export type PropFirmReportSummary = {
   badgeLabel: string;
+  /** Etapa actual de la cuenta: Fase 1, Fase 2 o Fondeada. */
+  stageLabel: string;
+  /** Objetivo (%) de la fase actual; null cuando ya está fondeada. */
+  objectivePct: number | null;
   isFunded: true;
   profitSplit: number;
   /** PnL del período del informe (puede ser negativo). */
@@ -972,6 +976,8 @@ export function buildPropFirmReportSummary(
     typeof context === "object" && context !== null && context.breached === true;
   return {
     badgeLabel: propFirmBadgeLabel(settings),
+    stageLabel: propFirmStageLabel(settings.faseActual),
+    objectivePct: propFirmObjectivePct(settings),
     isFunded: true,
     profitSplit: settings.profitSplit,
     pnlUsd: pnl,

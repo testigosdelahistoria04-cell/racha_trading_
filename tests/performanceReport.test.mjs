@@ -21,6 +21,8 @@ import {
 import {
   chooseReportExportPixelRatio,
   computeReportInfographicLayout,
+  formatCompactReportAssetLabel,
+  formatCompactReportSession,
   REPORT_INFOGRAPHIC_MONTHLY_HEIGHT,
   REPORT_INFOGRAPHIC_MONTHLY_WIDTH,
   REPORT_INFOGRAPHIC_WIDTH,
@@ -798,4 +800,176 @@ test("infografía mensual panorámica 1600×900 con las tres columnas y todos lo
   assert.equal(light.width, 1600);
   assert.equal(light.height, 900);
   assert.equal(light.scene.texts.length, layout.scene.texts.length);
+});
+
+test("sesiones compactas del desglose: Asia, NY, Londres y Única omitida", () => {
+  assert.equal(formatCompactReportSession("Noche (Asia)"), "Asia");
+  assert.equal(formatCompactReportSession("Día (Europa/NY)"), "NY");
+  assert.equal(formatCompactReportSession("Día (Londres)"), "Londres");
+  assert.equal(formatCompactReportSession("Londres"), "Londres");
+  assert.equal(formatCompactReportSession("Noche"), "Noche");
+  assert.equal(formatCompactReportSession("Única"), "");
+  assert.equal(formatCompactReportSession("   "), "");
+  assert.equal(formatCompactReportSession(null), "");
+
+  assert.equal(formatCompactReportAssetLabel("XAUUSD", "Noche (Asia)"), "XAUUSD · Asia");
+  assert.equal(formatCompactReportAssetLabel("BTCUSD", "Día (Europa/NY)"), "BTCUSD · NY");
+  assert.equal(formatCompactReportAssetLabel("BTCUSD", "Londres"), "BTCUSD · Londres");
+  assert.equal(formatCompactReportAssetLabel("XAUUSD", "Única"), "XAUUSD");
+  assert.equal(formatCompactReportAssetLabel("XAUUSD", null), "XAUUSD");
+});
+
+test("desglose diario/semanal usa etiquetas compactas completas y sin puntos suspensivos", () => {
+  const ctx = makeMeasureContext();
+  const trades = [
+    trade("2026-12-23", 0.5, { symbol: "XAUUSD", session: "Noche (Asia)" }),
+    trade("2026-12-23", 2, { symbol: "BTCUSD", session: "Día (Europa/NY)" }),
+    trade("2026-12-23", -0.25, { symbol: "BTCUSD", session: "Londres" }),
+    trade("2026-12-23", 0.75, { symbol: "ETHUSD", session: "Única" }),
+  ];
+  const report = build(trades, { anchorDate: "2026-12-23" });
+  const layout = computeReportInfographicLayout(ctx, report, {
+    displayMode: "BOTH",
+    cop: { enabled: true, trm: 3850 },
+  });
+  assert.equal(layout.kind, "portrait");
+  assert.deepEqual(
+    layout.rows.map((row) => row.labelText),
+    ["XAUUSD · Asia", "BTCUSD · NY", "BTCUSD · Londres", "ETHUSD"],
+  );
+  for (const entry of layout.rows) {
+    assert.ok(!entry.labelText.includes("…"), `no debe truncar «${entry.labelText}»`);
+    assert.ok(!entry.labelText.includes(" ("));
+  }
+
+  const weekly = computeReportInfographicLayout(
+    ctx,
+    build(trades, { period: "weekly", anchorDate: "2026-12-23" }),
+    { displayMode: "BOTH", cop: { enabled: true, trm: 3850 } },
+  );
+  assert.equal(weekly.kind, "portrait");
+  assert.deepEqual(
+    [...new Set(weekly.rows.map((row) => row.labelText))].sort(),
+    ["BTCUSD · Londres", "BTCUSD · NY", "ETHUSD", "XAUUSD · Asia"],
+  );
+});
+
+test("subtarjeta Axi Select diaria: etiquetas de una línea, valores mayores y COP bajo el neto", () => {
+  const ctx = makeMeasureContext();
+  const report = build(
+    [
+      trade("2026-12-23", 0.5, { session: "Noche" }),
+      trade("2026-12-23", 1.25, { symbol: "UK100", session: "Día", order: 2 }),
+    ],
+    {
+      anchorDate: "2026-12-23",
+      overrides: {
+        es_axi_select: true,
+        axi_fase: "Seed",
+        axi_multiplicador: 25,
+        axi_profit_share: 0.5,
+      },
+    },
+  );
+  assert.ok(report.axiSelect);
+  const layout = computeReportInfographicLayout(ctx, report, {
+    displayMode: "BOTH",
+    cop: { enabled: true, trm: 3850 },
+  });
+  assert.equal(layout.kind, "portrait");
+  assert.ok(layout.program);
+  const program = layout.program;
+
+  // Más ancha que la versión anterior (188 px lógicos) y con 4 celdas simétricas.
+  assert.ok(program.width >= 205, `ancho subtarjeta: ${program.width}`);
+  assert.equal(program.cells.length, 4);
+  assert.equal(program.cells[0].width, program.cells[1].width);
+  assert.equal(program.cells[0].y, program.cells[1].y);
+  assert.equal(program.cells[2].y, program.cells[3].y);
+  assert.ok(program.cells[2].y > program.cells[0].y);
+
+  assert.deepEqual(
+    program.cells.map((cell) => cell.labelLines),
+    [
+      ["PNL CUENTA BASE"],
+      ["CAPITAL ASIGNADO"],
+      ["PNL ASIGNACIÓN (25x)"],
+      ["NETO RETIRABLE (50%)"],
+    ],
+  );
+  assert.ok(program.cells.every((cell) => cell.labelLines.length === 1));
+
+  assert.equal(program.cells[0].value, formatReportMoney(report.axiSelect.basePnlUsd, "USD"));
+  assert.equal(program.cells[1].value, "$25.000,00");
+  assert.equal(program.cells[2].value, formatReportMoney(report.axiSelect.pnlAsignacion, "USD"));
+  assert.equal(
+    program.cells[3].value,
+    formatReportMoney(report.axiSelect.gananciaNetaRetirable, "USD"),
+  );
+  assert.match(program.cells[3].copValue ?? "", /^≈ \$[\d.]+ COP$/);
+  assert.ok(program.cells[3].copY > program.cells[3].valueY);
+
+  // Las etiquetas entran completas en su celda y los valores tienen más presencia.
+  for (const cell of program.cells) {
+    assert.ok(cell.labelSize >= 6, `etiqueta demasiado pequeña: ${cell.labelSize}`);
+    assert.ok(cell.valueSize >= 11, `valor demasiado pequeño: ${cell.valueSize}`);
+  }
+  assert.ok(program.cells[3].valueSize > program.cells[0].valueSize);
+  assert.ok(program.cells[3].copSize >= 9);
+  assert.ok(program.cells[2].y > program.cells[0].y + 7, "debe haber aire entre filas");
+});
+
+test("subtarjeta Prop Firm diaria: diseño corto simétrico con objetivo/split y estado de fase", () => {
+  const ctx = makeMeasureContext();
+  const report = build(
+    [
+      trade("2026-12-23", 0.5, { session: "Noche" }),
+      trade("2026-12-23", 1.25, { symbol: "UK100", session: "Día", order: 2 }),
+    ],
+    {
+      anchorDate: "2026-12-23",
+      overrides: {
+        es_prop_firm: true,
+        prop_fases: 2,
+        prop_fase_actual: 3,
+        prop_objetivo_f1_pct: 8,
+        prop_objetivo_f2_pct: 5,
+        prop_dias_minimos: 5,
+        prop_dd_diario_pct: 5,
+        prop_dd_total_pct: 10,
+        prop_dd_tipo: "static",
+        prop_profit_split: 0.8,
+        prop_frecuencia_pago: "monthly",
+        prop_fee_monto: 0,
+        prop_riesgo_evaluacion_pct: 1,
+        prop_riesgo_fondeada_pct: 1,
+        prop_fecha_inicio_etapa: "2026-12-01",
+        fecha_inicio: "2026-11-01",
+      },
+    },
+  );
+  assert.ok(report.propFirm);
+  assert.equal(report.propFirm.stageLabel, "Fondeada");
+  assert.equal(report.propFirm.objectivePct, null);
+  const layout = computeReportInfographicLayout(ctx, report, {
+    displayMode: "BOTH",
+    cop: { enabled: true, trm: 3850 },
+  });
+  assert.equal(layout.kind, "portrait");
+  assert.ok(layout.program);
+  const program = layout.program;
+  assert.equal(program.width, 214);
+  assert.deepEqual(
+    program.cells.map((cell) => cell.labelLines),
+    [["PNL DEL PERÍODO"], ["OBJETIVO / SPLIT"], ["ESTADO FASE"], ["NETO RETIRABLE"]],
+  );
+  assert.ok(program.cells.every((cell) => cell.labelLines.length === 1));
+  assert.equal(program.cells[1].value, "— / 80%");
+  assert.equal(program.cells[2].value, "Fondeada");
+  assert.equal(
+    program.cells[3].value,
+    formatReportMoney(report.propFirm.netWithdrawableUsd, "USD"),
+  );
+  assert.match(program.cells[3].copValue ?? "", /^≈ \$[\d.]+ COP$/);
+  assert.ok(program.cells[3].valueSize > program.cells[0].valueSize);
 });

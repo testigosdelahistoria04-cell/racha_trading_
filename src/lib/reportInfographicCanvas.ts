@@ -1,4 +1,5 @@
 import reportPalettes from "./reportPalette.json";
+import { formatAxiMultiplier, formatAxiProfitShare } from "./axiSelect";
 import { MONTH_NAMES_ES, WEEKDAY_SHORT_ES } from "./calendar";
 import {
   formatCop,
@@ -72,6 +73,44 @@ const MINUS = "\u2212";
 const AXI_HERO_LOSS_NOTE =
   "Las pérdidas solo afectan tu cuenta base. El Profit Share solo aplica sobre ganancias netas positivas.";
 
+/**
+ * Etiqueta de sesión compacta para las tarjetas del desglose diario/semanal.
+ * Los nombres largos de uso habitual pierden el paréntesis para que el activo
+ * y la sesión entren completos en una tarjeta de 2 columnas.
+ */
+export function formatCompactReportSession(session: string | null | undefined): string {
+  const raw = String(session ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!raw || raw === "Única") return "";
+
+  if (raw === "Noche (Asia)") return "Asia";
+  if (raw === "Día (Europa/NY)") return "NY";
+
+  // Cualquier otra etiqueta con paréntesis: nos quedamos con el alias más
+  // específico del final («Día (Londres)» → «Londres», «Día (Europa/NY)» → «NY»).
+  const parenthetical = /^(.+?)\s*\(([^()]+)\)$/.exec(raw);
+  if (parenthetical) {
+    const parts = parenthetical[2]
+      .split("/")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    const alias = parts[parts.length - 1];
+    if (alias) return alias;
+  }
+  return raw;
+}
+
+/** «XAUUSD · Asia»; si la sesión es «Única» (o está vacía), solo el símbolo. */
+export function formatCompactReportAssetLabel(
+  symbol: string | null | undefined,
+  session: string | null | undefined,
+): string {
+  const safeSymbol = String(symbol ?? "").trim() || "Activo";
+  const compactSession = formatCompactReportSession(session);
+  return compactSession ? `${safeSymbol} · ${compactSession}` : safeSymbol;
+}
+
 type FontFamily = "sans" | "mono";
 
 type TextStyle = {
@@ -110,6 +149,8 @@ type ProgramDraft = {
   emphasisIndex: number;
   noteText: string | null;
 };
+
+type ProgramLabelVariant = "short" | "long";
 
 type ProgramCellLayout = {
   x: number;
@@ -166,6 +207,8 @@ type ProgramSceneOptions = {
   noteSize: number;
   noteLineHeight: number;
   noteGap: number;
+  /** Fuerza una sola línea por etiqueta (subtítulo Axi/Prop Firm en diario/semanal). */
+  singleLineLabels?: boolean;
 };
 
 type KpiScene = {
@@ -183,6 +226,8 @@ type PortraitRowLayout = {
   width: number;
   height: number;
   row: PerformanceReportRow;
+  /** Etiqueta visible ya compactada (sesiones largas → Asia / NY / Londres…). */
+  labelText: string;
 };
 
 export type PortraitInfographicLayout = {
@@ -617,32 +662,61 @@ function drawTrackedText(
 /*  Bloques de programa (Axi Select / Prop Firm) y resumen de cuenta           */
 /* ========================================================================== */
 
-function resolveProgramDraft(report: PerformanceReport, cop: CopConversion | null): ProgramDraft | null {
+function resolveProgramDraft(
+  report: PerformanceReport,
+  cop: CopConversion | null,
+  variant: ProgramLabelVariant = "long",
+): ProgramDraft | null {
   const axi = report.axiSelect;
   if (axi) {
-    const rows: ProgramRowDraft[] = [
-      {
-        label: "PNL DE LA CUENTA BASE",
-        value: formatReportMoney(axi.basePnlUsd, report.currency),
-        tone: axiToneForValue(axi.basePnlUsd),
-      },
-      {
-        label: "CAPITAL DE ASIGNACIÓN SIMULADO",
-        value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
-        tone: "ink",
-      },
-      {
-        label: "PNL DE ASIGNACIÓN",
-        value: formatReportMoney(axi.pnlAsignacion, report.currency),
-        tone: axiToneForValue(axi.pnlAsignacion),
-      },
-      {
-        label: "GANANCIA NETA RETIRABLE (PROFIT SHARE)",
-        value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
-        tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
-        copValue: cop ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm) : undefined,
-      },
-    ];
+    const rows: ProgramRowDraft[] =
+      variant === "short"
+        ? [
+            {
+              label: "PNL CUENTA BASE",
+              value: formatReportMoney(axi.basePnlUsd, report.currency),
+              tone: axiToneForValue(axi.basePnlUsd),
+            },
+            {
+              label: "CAPITAL ASIGNADO",
+              value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
+              tone: "ink",
+            },
+            {
+              label: `PNL ASIGNACIÓN (${formatAxiMultiplier(axi.multiplicador)})`,
+              value: formatReportMoney(axi.pnlAsignacion, report.currency),
+              tone: axiToneForValue(axi.pnlAsignacion),
+            },
+            {
+              label: `NETO RETIRABLE (${formatAxiProfitShare(axi.profitShare)})`,
+              value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
+              tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
+              copValue: cop ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm) : undefined,
+            },
+          ]
+        : [
+            {
+              label: "PNL DE LA CUENTA BASE",
+              value: formatReportMoney(axi.basePnlUsd, report.currency),
+              tone: axiToneForValue(axi.basePnlUsd),
+            },
+            {
+              label: "CAPITAL DE ASIGNACIÓN SIMULADO",
+              value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
+              tone: "ink",
+            },
+            {
+              label: "PNL DE ASIGNACIÓN",
+              value: formatReportMoney(axi.pnlAsignacion, report.currency),
+              tone: axiToneForValue(axi.pnlAsignacion),
+            },
+            {
+              label: "GANANCIA NETA RETIRABLE (PROFIT SHARE)",
+              value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
+              tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
+              copValue: cop ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm) : undefined,
+            },
+          ];
     return {
       badge: axi.badgeLabel,
       rows,
@@ -653,6 +727,37 @@ function resolveProgramDraft(report: PerformanceReport, cop: CopConversion | nul
 
   if (report.propFirm) {
     const propFirm = report.propFirm;
+    if (variant === "short") {
+      const shortRows: ProgramRowDraft[] = [
+        {
+          label: "PNL DEL PERÍODO",
+          value: formatReportMoney(propFirm.pnlUsd, report.currency),
+          tone: axiToneForValue(propFirm.pnlUsd),
+        },
+        {
+          label: "OBJETIVO / SPLIT",
+          value: `${formatReportPercent(propFirm.objectivePct)} / ${formatReportPercent(propFirm.profitSplit * 100)}`,
+          tone: "ink",
+        },
+        {
+          label: "ESTADO FASE",
+          value: propFirm.breached ? "Quemada" : propFirm.stageLabel,
+          tone: propFirm.breached ? "coral" : "mint",
+        },
+        {
+          label: "NETO RETIRABLE",
+          value: formatReportMoney(propFirm.netWithdrawableUsd, report.currency),
+          tone: propFirm.netWithdrawableUsd > 0 ? "mint" : "ink",
+          copValue: cop ? formatCopEquivalent(propFirm.netWithdrawableUsd, cop.trm) : undefined,
+        },
+      ];
+      return {
+        badge: report.propFirm.badgeLabel,
+        rows: shortRows,
+        emphasisIndex: 3,
+        noteText: null,
+      };
+    }
     const propFirmPayoutLabel =
       propFirm.payoutFrequency === "monthly"
         ? "Mensual"
@@ -743,7 +848,40 @@ function buildProgramScene(
   const badgeY = options.y + options.paddingY;
   const rowsTop = badgeY + badgeSize * 1.3 + options.badgeGap;
   const cellWidth = (innerWidth - options.colGap) / 2;
-  const labelLineHeight = options.labelSize * 1.35;
+  const labelTracking = 0.3;
+  // En la subtarjeta compacta todas las etiquetas comparten un único tamaño:
+  // el mayor que quepa en una línea en la columna más estrecha.
+  const widestLabel = draft.rows.reduce(
+    (widest, row) =>
+      measureWithStyle(ctx, row.label, {
+        size: options.labelSize,
+        weight: 600,
+        family: "mono",
+        tracking: labelTracking,
+      }) >
+      measureWithStyle(ctx, widest, {
+        size: options.labelSize,
+        weight: 600,
+        family: "mono",
+        tracking: labelTracking,
+      })
+        ? row.label
+        : widest,
+    draft.rows[0]?.label ?? "",
+  );
+  const labelSize = options.singleLineLabels
+    ? fitTextSize(
+        ctx,
+        widestLabel,
+        cellWidth,
+        options.labelSize,
+        Math.max(4.6, options.labelSize - 1.8),
+        600,
+        "mono",
+        labelTracking,
+      )
+    : options.labelSize;
+  const labelLineHeight = labelSize * 1.35;
 
   const rawCells = draft.rows.map((row, index) => {
     const col = index % 2;
@@ -759,13 +897,15 @@ function buildProgramScene(
       "sans",
       -0.2,
     );
-    const labelLines = wrapText(ctx, row.label, cellWidth, {
-      size: options.labelSize,
-      weight: 600,
-      family: "mono",
-      color: palette.dim,
-      tracking: 0.3,
-    });
+    const labelLines = options.singleLineLabels
+      ? [row.label]
+      : wrapText(ctx, row.label, cellWidth, {
+          size: labelSize,
+          weight: 600,
+          family: "mono",
+          color: palette.dim,
+          tracking: labelTracking,
+        });
     const copSize = row.copValue
       ? fitTextSize(ctx, row.copValue, cellWidth, options.copStart, options.copMin, 600, "sans", -0.1)
       : null;
@@ -794,7 +934,7 @@ function buildProgramScene(
       width: cellWidth,
       height: cell.height,
       labelLines: cell.labelLines,
-      labelSize: options.labelSize,
+      labelSize,
       labelLineHeight,
       value: cell.row.value,
       valueSize: cell.valueSize,
@@ -975,22 +1115,32 @@ function computePortraitLayout(
 
   /* Hero + programa -------------------------------------------------------- */
   const heroTop = cursor;
-  const heroPadX = 13;
+  const heroPadX = 12;
   const heroInnerX = pad + heroPadX;
   const heroInnerWidth = contentWidth - heroPadX * 2;
   const hasProgram = Boolean(report.axiSelect || report.propFirm);
+  const programGap = 8;
   const heroLeftX = heroInnerX;
-  const heroLeftWidth = hasProgram ? 144 : heroInnerWidth;
-  const programWidth = hasProgram ? heroInnerWidth - heroLeftWidth - 10 : 0;
-  const programX = hasProgram ? heroInnerX + heroLeftWidth + 10 : 0;
+  const heroLeftWidth = hasProgram ? 122 : heroInnerWidth;
+  const programWidth = hasProgram ? heroInnerWidth - heroLeftWidth - programGap : 0;
+  const programX = hasProgram ? heroInnerX + heroLeftWidth + programGap : 0;
 
   let heroY = heroTop + 10;
   const heroEyebrowText = report.axiSelect
-    ? "PNL DE LA CUENTA BASE · PERÍODO"
+    ? "PNL CUENTA BASE · PERÍODO"
     : "RESULTADO NETO DEL PERÍODO";
-  const heroEyebrowSize = 7.2;
+  const heroEyebrowSize = fitTextSize(
+    ctx,
+    heroEyebrowText,
+    heroLeftWidth,
+    7.2,
+    5.8,
+    600,
+    "mono",
+    0.7,
+  );
   const heroEyebrowY = heroY;
-  heroY += 8.5 + 3.5;
+  heroY += heroEyebrowSize * 1.18 + 3.5;
 
   const heroMainTop = heroY;
   let heroMainSize: number;
@@ -1076,31 +1226,36 @@ function computePortraitLayout(
   const heroLeftBottom = heroY;
 
   let program: ProgramSceneLayout | null = null;
+  let portraitProgramDraft: ProgramDraft | null = null;
+  const buildPortraitProgram = (draft: ProgramDraft, y: number): ProgramSceneLayout =>
+    buildProgramScene(ctx, draft, {
+      x: programX,
+      y,
+      width: programWidth,
+      radius: 14,
+      paddingX: 11,
+      paddingY: 12,
+      badgeStart: 7.4,
+      badgeMin: 5.8,
+      badgeGap: 8,
+      labelSize: 6.5,
+      valueStart: 11.2,
+      emphasisValueStart: 13.6,
+      valueMin: 8.2,
+      copStart: 9.4,
+      copMin: 7.2,
+      rowGap: 9,
+      colGap: 10,
+      noteSize: 7.4,
+      noteLineHeight: 9.6,
+      noteGap: 6,
+      singleLineLabels: true,
+    });
   if (hasProgram) {
-    const draft = resolveProgramDraft(report, cop);
+    const draft = resolveProgramDraft(report, cop, "short");
     if (draft) {
-      program = buildProgramScene(ctx, draft, {
-        x: programX,
-        y: heroTop + 10,
-        width: programWidth,
-        radius: 11,
-        paddingX: 8,
-        paddingY: 8,
-        badgeStart: 6.6,
-        badgeMin: 5.2,
-        badgeGap: 5,
-        labelSize: 5.8,
-        valueStart: 9.4,
-        emphasisValueStart: 10.8,
-        valueMin: 6.2,
-        copStart: 7.6,
-        copMin: 5.6,
-        rowGap: 3,
-        colGap: 7,
-        noteSize: 6.8,
-        noteLineHeight: 8.8,
-        noteGap: 3,
-      });
+      portraitProgramDraft = draft;
+      program = buildPortraitProgram(draft, heroTop + 10);
     }
   }
   const heroContentBottom = Math.max(
@@ -1108,6 +1263,14 @@ function computePortraitLayout(
     program ? program.y + program.height : heroTop,
   );
   const heroHeight = heroContentBottom + 8 - heroTop;
+  if (portraitProgramDraft && program) {
+    // Si el bloque de resultado manda en la altura, centramos la subtarjeta
+    // para que respire igual arriba y abajo dentro del Hero.
+    const centeredY = heroTop + Math.max(10, (heroHeight - program.height) / 2);
+    if (Math.abs(centeredY - program.y) > 0.01) {
+      program = buildPortraitProgram(portraitProgramDraft, centeredY);
+    }
+  }
   cursor = heroTop + heroHeight + 6;
 
   /* KPIs ------------------------------------------------------------------- */
@@ -1174,12 +1337,14 @@ function computePortraitLayout(
   for (let index = 0; index < report.breakdown.length; index += 1) {
     const col = index % 2;
     const gridRow = Math.floor(index / 2);
+    const row = report.breakdown[index];
     rows.push({
       x: pad + col * (cellWidth + gridGap),
       y: cursor + gridRow * (rowHeight + gridGap),
       width: cellWidth,
       height: rowHeight,
-      row: report.breakdown[index],
+      row,
+      labelText: formatCompactReportAssetLabel(row.symbol, row.session),
     });
   }
 
@@ -1565,7 +1730,7 @@ function drawPortraitInfographic(
       0,
     );
 
-    layout.rows.forEach(({ x, y, width: rowWidth, height: rowHeight, row }) => {
+    layout.rows.forEach(({ x, y, width: rowWidth, height: rowHeight, row, labelText }) => {
       const innerX = x + 9;
       const innerWidth = rowWidth - 18;
       const rightWidth = displayMode === "BOTH" ? 65 : 61;
@@ -1574,18 +1739,44 @@ function drawPortraitInfographic(
       const accent = rowColor(displayedSign);
 
       drawPanel(ctx, x, y, rowWidth, rowHeight, 11, palette.rowFill, palette.rowBorder);
-      const title = truncateText(ctx, row.label, leftWidth, {
-        size: 9.6,
+      const titleStyle: TextStyle = {
+        size: 10.4,
         weight: 650,
         color: palette.ink,
-      });
+        tracking: -0.1,
+      };
+      const titleSize = fitTextSize(
+        ctx,
+        labelText,
+        leftWidth,
+        10.4,
+        8.6,
+        650,
+        "sans",
+        -0.1,
+      );
+      titleStyle.size = titleSize;
+      const title =
+        measureWithStyle(ctx, labelText, titleStyle) <= leftWidth
+          ? labelText
+          : truncateText(ctx, labelText, leftWidth, titleStyle);
       drawTrackedText(ctx, title, innerX, y + 6, {
-        size: 9.6,
+        size: titleSize,
         weight: 650,
         color: palette.ink,
+        tracking: -0.1,
       });
+      const detailSize = fitTextSize(
+        ctx,
+        row.detailLabel,
+        leftWidth,
+        8,
+        6.8,
+        550,
+        "sans",
+      );
       drawTrackedText(ctx, row.detailLabel, innerX, y + 19, {
-        size: 7.6,
+        size: detailSize,
         weight: 550,
         color: report.period === "daily" ? accent : palette.dim,
       });
@@ -1594,8 +1785,8 @@ function drawPortraitInfographic(
       if (displayMode === "BOTH") {
         const rText = formatReportR(row.resultR);
         const usdText = formatReportMoney(row.resultUsd, report.currency);
-        const rSize = fitTextSize(ctx, rText, rightWidth, 9.8, 8, 700, "sans", -0.2);
-        const usdSize = fitTextSize(ctx, usdText, rightWidth, 8.8, 7.4, 650, "sans", -0.1);
+        const rSize = fitTextSize(ctx, rText, rightWidth, 10.2, 8, 700, "sans", -0.2);
+        const usdSize = fitTextSize(ctx, usdText, rightWidth, 9.2, 7.4, 650, "sans", -0.1);
         drawTrackedText(
           ctx,
           rText,
@@ -1617,7 +1808,7 @@ function drawPortraitInfographic(
           displayMode === "R"
             ? formatReportR(row.resultR)
             : formatReportMoney(row.resultUsd, report.currency);
-        const valueSize = fitTextSize(ctx, valueText, rightWidth, 10.4, 8.2, 700, "sans", -0.25);
+        const valueSize = fitTextSize(ctx, valueText, rightWidth, 10.8, 8.2, 700, "sans", -0.25);
         drawTrackedText(
           ctx,
           valueText,
