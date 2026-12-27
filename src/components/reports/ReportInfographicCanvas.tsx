@@ -25,18 +25,159 @@ import {
 } from "@/lib/performanceReport";
 import {
   downloadPerformanceReportPng,
-  computeReportInfographicLayout,
-  drawPerformanceReportInfographic,
   ensureReportFonts,
   REPORT_MAX_EXPORT_PIXEL_RATIO,
+  renderPerformanceReportToCanvas,
   reportInfographicBaseSize,
   resolveReportExportPixelRatio,
+  type ReportInfographicLayout,
+  type ReportInfographicRenderOptions,
 } from "@/lib/reportInfographicCanvas";
 
 type ReportInfographicCanvasProps = {
   report: PerformanceReport;
   displayMode: PerformanceReportDisplayMode;
 };
+
+export type ReportPreviewFrame = {
+  /** Canvas limpio, ya pintado y fuera del DOM visible. */
+  canvas: HTMLCanvasElement;
+  layout: ReportInfographicLayout;
+  pixelRatio: number;
+};
+
+type RequestFrame = (callback: FrameRequestCallback) => number;
+type CancelFrame = (handle: number) => void;
+
+export type ReportPreviewPresentationCallbacks = {
+  onPresented?: () => void;
+  onError?: (error: unknown) => void;
+};
+
+export type ReportPreviewFrameScheduler = {
+  requestFrame?: RequestFrame;
+  cancelFrame?: CancelFrame;
+};
+
+/**
+ * Pinta la infografía en un canvas 2D recién creado (fuera del DOM), igual que
+ * la exportación PNG. El nodo visible nunca se usa como superficie de dibujo:
+ * solo recibe una copia ya terminada mediante `drawImage`.
+ */
+export function renderReportPreviewFrame(
+  report: PerformanceReport,
+  options: ReportInfographicRenderOptions,
+): ReportPreviewFrame {
+  const ratio =
+    Number.isFinite(options.pixelRatio) && options.pixelRatio > 0 ? options.pixelRatio : 1;
+  const { canvas, layout } = renderPerformanceReportToCanvas(
+    report,
+    options.displayMode,
+    ratio,
+    options.cop ?? null,
+    options.theme,
+  );
+  if (
+    !Number.isFinite(canvas.width) ||
+    !Number.isFinite(canvas.height) ||
+    canvas.width <= 0 ||
+    canvas.height <= 0 ||
+    !Number.isFinite(layout.width) ||
+    !Number.isFinite(layout.height) ||
+    layout.width <= 0 ||
+    layout.height <= 0
+  ) {
+    throw new Error(
+      `El canvas offscreen de la infografía quedó con dimensiones inválidas: ${canvas.width}×${canvas.height}.`,
+    );
+  }
+  return { canvas, layout, pixelRatio: ratio };
+}
+
+/**
+ * Vuelca un frame offscreen ya terminado sobre el canvas visible.
+ *
+ * El redimensionado y el primer `drawImage` ocurren en el mismo rAF; un
+ * segundo rAF repite `clearRect + drawImage` para recuperar el buffer si
+ * Chrome lo limpió de forma diferida tras cambiar `width`/`height`. Devuelve
+ * una función de cancelación para que un render obsoleto no se aplique.
+ */
+export function presentReportPreviewFrame(
+  target: HTMLCanvasElement,
+  frame: ReportPreviewFrame,
+  callbacks: ReportPreviewPresentationCallbacks = {},
+  scheduler: ReportPreviewFrameScheduler = {},
+): () => void {
+  const requestFrame: RequestFrame =
+    scheduler.requestFrame ?? ((callback) => window.requestAnimationFrame(callback));
+  const cancelFrame: CancelFrame =
+    scheduler.cancelFrame ?? ((handle) => window.cancelAnimationFrame(handle));
+  const offscreen = frame.canvas;
+  let cancelled = false;
+  let firstFrame: number | null = null;
+  let secondFrame: number | null = null;
+
+  const paint = (resize: boolean): void => {
+    if (cancelled) return;
+    if (
+      !Number.isFinite(offscreen.width) ||
+      !Number.isFinite(offscreen.height) ||
+      offscreen.width <= 0 ||
+      offscreen.height <= 0
+    ) {
+      throw new Error(
+        `El canvas offscreen de la infografía no tiene dimensiones válidas: ${offscreen.width}×${offscreen.height}.`,
+      );
+    }
+    if (resize) {
+      target.width = offscreen.width;
+      target.height = offscreen.height;
+    }
+    const context = target.getContext("2d");
+    if (!context) throw new Error("Canvas 2D no está disponible en este navegador.");
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.globalAlpha = 1;
+    context.globalCompositeOperation = "source-over";
+    context.clearRect(0, 0, target.width, target.height);
+    context.drawImage(offscreen, 0, 0);
+  };
+
+  const reportFailure = (error: unknown): void => {
+    if (cancelled) return;
+    callbacks.onError?.(error);
+  };
+
+  firstFrame = requestFrame(() => {
+    firstFrame = null;
+    if (cancelled) return;
+    try {
+      paint(true);
+    } catch (error) {
+      reportFailure(error);
+      return;
+    }
+    secondFrame = requestFrame(() => {
+      secondFrame = null;
+      if (cancelled) return;
+      try {
+        // Segunda pasada sin redimensionar: si el navegador vació el buffer de
+        // forma asíncrona tras el resize, aquí queda restaurado del todo.
+        paint(false);
+        if (!cancelled) callbacks.onPresented?.();
+      } catch (error) {
+        reportFailure(error);
+      }
+    });
+  });
+
+  return () => {
+    cancelled = true;
+    if (firstFrame !== null) cancelFrame(firstFrame);
+    if (secondFrame !== null) cancelFrame(secondFrame);
+    firstFrame = null;
+    secondFrame = null;
+  };
+}
 
 function resultForMode(
   report: PerformanceReport,
@@ -200,9 +341,18 @@ export function ReportInfographicCanvas({
   const exportWidth = shownSize.width * exportRatio;
   const exportHeight = Math.round(shownSize.height * exportRatio);
   const isMonthly = report.period === "monthly";
+  const renderIdRef = useRef(0);
 
   useEffect(() => {
+    // Contador de versión: cada cambio de informe invalida los renders
+    // anteriores. Solo el render más reciente puede volcar su frame al canvas
+    // visible y actualizar el estado de la vista previa.
+    const renderId = renderIdRef.current + 1;
+    renderIdRef.current = renderId;
     let cancelled = false;
+    let cancelPresentation: (() => void) | null = null;
+    const isLatestRender = (): boolean => !cancelled && renderIdRef.current === renderId;
+
     setPreviewReady(false);
     setNotice(null);
     setExportError(null);
@@ -215,56 +365,47 @@ export function ReportInfographicCanvas({
         // Si una fuente no estuviera disponible, Canvas usa la pila de respaldo.
         console.warn("[racha] No se pudieron cargar las fuentes del informe:", fontError);
       }
-      if (cancelled) return;
-
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        if (!cancelled) {
-          setPreviewReady(false);
-          setPreviewError(
-            "Este navegador no pudo inicializar el lienzo 2D. Prueba con Chrome, Edge o Safari actualizados.",
-          );
-        }
-        return;
-      }
+      if (!isLatestRender()) return;
 
       try {
         // Mínimo 2× también en pantallas con DPR 1: la vista previa se muestra
         // algo más grande que su ancho lógico y debe conservar la nitidez.
         const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
-        const measured = computeReportInfographicLayout(ctx, report, {
+        // 1) Pinta la infografía entera en un canvas offscreen limpio. El
+        // nodo visible no se toca todavía y no se usa como superficie de
+        // dibujo (evita que Chrome borre el buffer al redimensionarlo).
+        const frame = renderReportPreviewFrame(report, {
           displayMode,
           cop: copConversion,
           theme: resolvedTheme,
-        });
-        if (
-          !Number.isFinite(measured.width) ||
-          !Number.isFinite(measured.height) ||
-          measured.width <= 0 ||
-          measured.height <= 0
-        ) {
-          throw new Error(
-            `Dimensiones de infografía inválidas: ${measured.width}×${measured.height}.`,
-          );
-        }
-        // Redimensionar el canvas reinicia su estado; se pinta justo después.
-        canvas.width = Math.round(measured.width * ratio);
-        canvas.height = Math.round(measured.height * ratio);
-        drawPerformanceReportInfographic(ctx, report, {
-          displayMode,
           pixelRatio: ratio,
-          cop: copConversion,
-          theme: resolvedTheme,
         });
-        if (cancelled) return;
+        if (!isLatestRender()) return;
 
-        setLogicalSize({ width: measured.width, height: measured.height });
-        setPreviewError(null);
-        setPreviewReady(true);
+        const targetCanvas = canvasRef.current;
+        if (!targetCanvas) return;
+
+        // 2) Vuelca el frame terminado sobre el canvas visible en un doble
+        // requestAnimationFrame. La cancelación (cleanup o nuevo render)
+        // impide que un frame obsoleto pise al último válido.
+        cancelPresentation = presentReportPreviewFrame(targetCanvas, frame, {
+          onPresented: () => {
+            if (!isLatestRender()) return;
+            setLogicalSize({ width: frame.layout.width, height: frame.layout.height });
+            setPreviewError(null);
+            setPreviewReady(true);
+          },
+          onError: (caught) => {
+            if (!isLatestRender()) return;
+            console.error("[racha] No se pudo presentar la vista previa de la infografía:", caught);
+            setPreviewReady(false);
+            setPreviewError(
+              "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
+            );
+          },
+        });
       } catch (caught) {
-        if (cancelled) return;
+        if (!isLatestRender()) return;
         console.error("[racha] No se pudo pintar la vista previa de la infografía:", caught);
         setPreviewReady(false);
         setPreviewError(
@@ -276,6 +417,7 @@ export function ReportInfographicCanvas({
     void paintPreview();
     return () => {
       cancelled = true;
+      cancelPresentation?.();
     };
   }, [report, displayMode, copConversion, resolvedTheme, previewAttempt]);
 
@@ -385,10 +527,10 @@ export function ReportInfographicCanvas({
               isMonthly ? "rounded-[18px] sm:rounded-[22px]" : "rounded-[26px]",
             )}
           >
+            {/* Sin width/height como props de React: el buffer se dimensiona y
+                se pinta desde el frame offscreen; un re-render no debe reiniciarlo. */}
             <canvas
               ref={canvasRef}
-              width={shownSize.width}
-              height={shownSize.height}
               role="img"
               aria-label={
                 isMonthly
