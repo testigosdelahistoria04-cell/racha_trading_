@@ -34,6 +34,7 @@ import {
 import {
   buildPerformanceReport,
   formatReportMoney,
+  formatReportRWithReturnPct,
   hasTradesInReportPeriod,
   isReportWeekend,
   latestReportAnchor,
@@ -260,14 +261,41 @@ export function ReportsPageView() {
           </div>
         </section>
       ) : (
-        <div
+        <>
+          <div
+            className="mt-6 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-line bg-veil-soft px-4 py-3 sm:px-5"
+            aria-label="Resumen del período"
+          >
+            <div className="min-w-0">
+              <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
+                Resumen del período
+              </p>
+              <p className="mt-1 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
+                {reportPeriodLabel(period, anchorDate)}
+              </p>
+            </div>
+            <p
+              className={cn(
+                "font-mono text-[19px] font-semibold leading-none tracking-[-0.04em] tabular-nums sm:text-[22px]",
+                report.sign === "positive"
+                  ? "text-mint"
+                  : report.sign === "negative"
+                    ? "text-coral"
+                    : "text-gold",
+              )}
+            >
+              {formatReportRWithReturnPct(report.summary.totalR, report.returnPct)}
+            </p>
+          </div>
+
+          <div
           className={cn(
-            "mt-6 grid items-start gap-6 xl:mt-8",
+            "mt-4 grid items-start gap-6 xl:mt-5",
             isMonthly
               ? "xl:grid-cols-[minmax(0,340px)_minmax(0,1fr)] xl:gap-6"
               : "xl:grid-cols-[minmax(0,390px)_minmax(0,430px)] xl:justify-center xl:gap-9",
           )}
-        >
+          >
           {/* Controles del informe */}
           <section
             className="surface-card overflow-hidden"
@@ -570,7 +598,8 @@ export function ReportsPageView() {
               displayMode={displayMode}
             />
           </div>
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

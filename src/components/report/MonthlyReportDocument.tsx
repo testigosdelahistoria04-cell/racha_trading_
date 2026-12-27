@@ -16,6 +16,7 @@ import {
   type CopCurrencySettings,
 } from "@/lib/currencyCop";
 import type { MonthlyReport, MonthlyReportAssetRow } from "@/lib/monthlyReport";
+import { formatReportRWithReturnPct } from "@/lib/performanceReport";
 import { propFirmPayoutFrequencyLabel } from "@/lib/propFirmAccount";
 
 function signedCurrency(value: number, currency: string): string {
@@ -237,9 +238,19 @@ export function MonthlyReportDocument({
               ) : null}
             </div>
           </div>
-          <p className="shrink-0 text-right text-[17px] font-semibold leading-tight tracking-[-0.03em] text-ink">
-            {report.monthLabel}
-          </p>
+          <div className="shrink-0 text-right">
+            <p className="text-[17px] font-semibold leading-tight tracking-[-0.03em] text-ink">
+              {report.monthLabel}
+            </p>
+            <p
+              className={cn(
+                "mt-1.5 font-mono text-[12px] font-semibold leading-none tracking-[-0.02em] tabular-nums",
+                hasActivity ? toneForValue(summary.totalR) : "text-dim",
+              )}
+            >
+              {formatReportRWithReturnPct(summary.totalR, summary.returnPct)}
+            </p>
+          </div>
         </div>
 
         <dl className="mt-4 grid grid-cols-4 gap-3 border-y border-line py-2.5">

@@ -127,6 +127,13 @@ export type PerformanceReportSummary = {
   winRatePct: number | null;
   winRateLabel: string;
   proportionLabel: string;
+  /**
+   * Rendimiento porcentual del período: PnL en dinero / capital de referencia.
+   * Con interés compuesto la referencia es el balance al iniciar el período;
+   * con interés simple, el capital base. Si no hay referencia en dinero se
+   * aproxima con resultadoR × riesgoPorOperacion%.
+   */
+  returnPct: number;
 };
 
 /** Punto diario de la curva de equity del mes (incluye días sin operaciones). */
@@ -160,6 +167,8 @@ export type PerformanceReportMonthWeek = {
   winRatePct: number | null;
   resultR: number;
   resultUsd: number;
+  /** Rendimiento de la semana sobre su capital de referencia. */
+  returnPct: number;
 };
 
 export type PerformanceReportMonthDay = {
@@ -223,6 +232,8 @@ export type PerformanceReport = {
   hasActivity: boolean;
   operatedAssets: string[];
   summary: PerformanceReportSummary;
+  /** Alias directo de `summary.returnPct` para leer el rendimiento del período. */
+  returnPct: number;
   /** Ordenadas por resultado R descendente en semanal/mensual. */
   breakdown: PerformanceReportRow[];
   breakdownLabel: string;
@@ -571,6 +582,35 @@ export function formatReportSignedPercent(value: number | null, decimals = 2): s
   return `${safe > 0 ? "+" : MINUS}${formatDecimal(Math.abs(safe), decimals)}%`;
 }
 
+export type ReportReturnPctInput = {
+  totalR: number;
+  totalUsd: number;
+  /** Capital base (interés simple) o balance al iniciar el período (compuesto). */
+  referenceCapital: number;
+  /** Fracción: 0.01 = 1 %. Solo se usa como aproximación si no hay referencia. */
+  riskPerOperation: number;
+};
+
+/**
+ * Rendimiento porcentual del período. Con una referencia de capital válida usa
+ * el PnL en dinero; si no existe (p. ej. una cuenta sin capital en USD) cae a
+ * la aproximación limpia resultadoR × riesgoPorOperacion%.
+ */
+export function calculateReportReturnPct(input: ReportReturnPctInput): number {
+  const totalR = finiteValue(input.totalR);
+  const totalUsd = finiteValue(input.totalUsd);
+  const referenceCapital = finiteValue(input.referenceCapital);
+  if (referenceCapital > 0) {
+    return (totalUsd / referenceCapital) * 100;
+  }
+  return totalR * finiteValue(input.riskPerOperation) * 100;
+}
+
+/** «+2,25 R (+1,69%)» · «−1,00 R (−0,75%)» · «0,00 R (0,00%)». */
+export function formatReportRWithReturnPct(totalR: number, returnPct: number): string {
+  return `${formatReportR(totalR)} (${formatReportSignedPercent(returnPct)})`;
+}
+
 /** Nombre descriptivo y seguro para el PNG descargado. */
 export function buildPerformanceReportFilename(
   period: PerformanceReportPeriod,
@@ -643,6 +683,11 @@ function buildMonthlyAnalytics(
   periodTrades: readonly PeriodTrade[],
   equityAtPeriodStart: number,
   summary: PerformanceReportSummary,
+  periodSettings: {
+    compounding: boolean;
+    capitalBase: number;
+    riskPerOperation: number;
+  },
 ): PerformanceReportMonthly {
   const year = Number(range.startDate.slice(0, 4));
   const monthNumber = Number(range.startDate.slice(5, 7));
@@ -755,6 +800,7 @@ function buildMonthlyAnalytics(
       winRatePct: null,
       resultR: 0,
       resultUsd: 0,
+      returnPct: 0,
     };
     if (exists) {
       for (const trade of periodTrades) {
@@ -769,6 +815,18 @@ function buildMonthlyAnalytics(
       }
       if (bucket.trades > 0) bucket.winRatePct = (bucket.wins / bucket.trades) * 100;
     }
+    const weekReferenceCapital = periodSettings.compounding
+      ? index === 0
+        ? equityAtPeriodStart
+        : (equity[Math.min(equity.length - 1, Math.max(0, startDay - 2))]?.equityUsd ??
+          equityAtPeriodStart)
+      : periodSettings.capitalBase;
+    bucket.returnPct = calculateReportReturnPct({
+      totalR: bucket.resultR,
+      totalUsd: bucket.resultUsd,
+      referenceCapital: weekReferenceCapital,
+      riskPerOperation: periodSettings.riskPerOperation,
+    });
     weeks.push(bucket);
   }
 
@@ -979,6 +1037,12 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
 
   const totalTrades = periodTrades.length;
   const winRatePct = totalTrades > 0 ? (wins / totalTrades) * 100 : null;
+  const returnPct = calculateReportReturnPct({
+    totalR,
+    totalUsd,
+    referenceCapital: compounding ? equityAtPeriodStart : capitalBase,
+    riskPerOperation,
+  });
   const summary: PerformanceReportSummary = {
     totalTrades,
     wins,
@@ -993,6 +1057,7 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
     winRatePct,
     winRateLabel: formatReportPercent(winRatePct),
     proportionLabel: `${wins} / ${totalTrades} trades`,
+    returnPct,
   };
 
   // 4) Desglose: cada operación en diario; activo + sesión en semanal/mensual.
@@ -1090,7 +1155,11 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
   );
   const monthly =
     range.period === "monthly"
-      ? buildMonthlyAnalytics(range, periodTrades, equityAtPeriodStart, summary)
+      ? buildMonthlyAnalytics(range, periodTrades, equityAtPeriodStart, summary, {
+          compounding,
+          capitalBase,
+          riskPerOperation,
+        })
       : null;
 
   return {
@@ -1109,6 +1178,7 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
     hasActivity: totalTrades > 0,
     operatedAssets,
     summary,
+    returnPct,
     breakdown,
     breakdownLabel:
       range.period === "daily" ? "Por operación" : "Por activo y sesión",

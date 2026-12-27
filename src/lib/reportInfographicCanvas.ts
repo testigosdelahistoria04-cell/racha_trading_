@@ -269,6 +269,10 @@ export type PortraitInfographicLayout = {
   heroSecondarySize: number | null;
   heroCopTop: number | null;
   heroCopSize: number | null;
+  heroReturnPctText: string;
+  heroReturnPctX: number;
+  heroReturnPctY: number;
+  heroReturnPctSize: number;
   heroAssetsLabelY: number;
   heroAssetsY: number;
   heroAssetLines: string[];
@@ -1149,22 +1153,15 @@ function computePortraitLayout(
   let heroCopTop: number | null = null;
   let heroCopSize: number | null = null;
 
+  const rText = formatReportR(summary.totalR);
+  const usdText = formatReportMoney(summary.totalUsd, report.currency);
+  const returnPctText = `(${formatReportSignedPercent(report.returnPct)})`;
+
   if (displayMode === "BOTH") {
-    heroMainSize = fitTextSize(
-      ctx,
-      formatReportR(summary.totalR),
-      heroLeftWidth,
-      34,
-      16,
-      750,
-      "sans",
-      -1.0,
-    );
-    heroY += heroMainSize * 1.05 + 1;
-    heroSecondaryTop = heroY;
+    heroMainSize = fitTextSize(ctx, rText, heroLeftWidth, 34, 16, 750, "sans", -1.0);
     heroSecondarySize = fitTextSize(
       ctx,
-      formatReportMoney(summary.totalUsd, report.currency),
+      usdText,
       heroLeftWidth,
       18,
       10,
@@ -1172,12 +1169,8 @@ function computePortraitLayout(
       "sans",
       -0.3,
     );
-    heroY += heroSecondarySize * 1.12;
   } else {
-    const primaryText =
-      displayMode === "R"
-        ? formatReportR(summary.totalR)
-        : formatReportMoney(summary.totalUsd, report.currency);
+    const primaryText = displayMode === "R" ? rText : usdText;
     heroMainSize = fitTextSize(
       ctx,
       primaryText,
@@ -1188,7 +1181,90 @@ function computePortraitLayout(
       "sans",
       displayMode === "R" ? -1.4 : -0.9,
     );
-    heroY += heroMainSize * 1.04;
+  }
+
+  // Porcentaje junto al número principal. Si la columna es estrecha (p. ej.
+  // Axi/Prop Firm con interés compuesto) se adapta sin empujar la subtarjeta.
+  const heroPrimaryText = displayMode === "USD" ? usdText : rText;
+  const heroPrimaryTracking =
+    displayMode === "BOTH" ? -1.0 : displayMode === "R" ? -1.4 : -0.9;
+  const heroPrimaryWidth = measureWithStyle(ctx, heroPrimaryText, {
+    size: heroMainSize,
+    weight: 750,
+    tracking: heroPrimaryTracking,
+  });
+  const returnGap = Math.max(4, Math.min(7, heroMainSize * 0.16));
+  const inlineReturnSize = Math.max(10.8, Math.min(15, heroMainSize * 0.36));
+  const inlineReturnWidth = measureWithStyle(ctx, returnPctText, {
+    size: inlineReturnSize,
+    weight: 650,
+    tracking: -0.2,
+  });
+
+  let heroReturnPctX = heroLeftX;
+  let heroReturnPctY = 0;
+  let heroReturnPctSize = inlineReturnSize;
+  let returnPctInline = false;
+  let returnPctOnSecondary = false;
+
+  if (heroPrimaryWidth + returnGap + inlineReturnWidth <= heroLeftWidth) {
+    heroReturnPctSize = inlineReturnSize;
+    heroReturnPctX = heroLeftX + heroPrimaryWidth + returnGap;
+    heroReturnPctY = heroMainTop + (heroMainSize - heroReturnPctSize) * 0.82;
+    returnPctInline = true;
+  } else if (displayMode === "BOTH" && heroSecondarySize !== null) {
+    const secondaryWidth = measureWithStyle(ctx, usdText, {
+      size: heroSecondarySize,
+      weight: 650,
+      tracking: -0.3,
+    });
+    const remainingWidth = heroLeftWidth - secondaryWidth - returnGap;
+    if (remainingWidth >= 24) {
+      heroReturnPctSize = fitTextSize(
+        ctx,
+        returnPctText,
+        remainingWidth,
+        Math.max(9.5, Math.min(12.5, heroSecondarySize * 0.62)),
+        8,
+        650,
+        "sans",
+        -0.2,
+      );
+      heroReturnPctX = heroLeftX + secondaryWidth + returnGap;
+      returnPctOnSecondary = true;
+    } else {
+      heroReturnPctSize = Math.max(11, Math.min(14.5, heroMainSize * 0.34));
+      heroReturnPctX = heroLeftX;
+      heroReturnPctY = heroMainTop + heroMainSize * 1.05 + 2;
+    }
+  } else {
+    heroReturnPctSize = Math.max(11, Math.min(14.5, heroMainSize * 0.34));
+    heroReturnPctX = heroLeftX;
+    heroReturnPctY = heroMainTop + heroMainSize * 1.04 + 1;
+  }
+
+  if (displayMode === "BOTH") {
+    if (returnPctOnSecondary) {
+      heroY = heroMainTop + heroMainSize * 1.05 + 1;
+      heroSecondaryTop = heroY;
+      heroY += (heroSecondarySize ?? 0) * 1.12;
+      heroReturnPctY =
+        heroSecondaryTop + ((heroSecondarySize ?? 0) - heroReturnPctSize) * 0.82;
+    } else if (returnPctInline) {
+      heroY = heroMainTop + heroMainSize * 1.05 + 1;
+      heroSecondaryTop = heroY;
+      heroY += (heroSecondarySize ?? 0) * 1.12;
+    } else {
+      // Columna demasiado estrecha incluso en la línea secundaria: el
+      // porcentaje ocupa una línea propia antes del importe en dinero.
+      heroY = heroReturnPctY + heroReturnPctSize * 1.2;
+      heroSecondaryTop = heroY;
+      heroY += (heroSecondarySize ?? 0) * 1.12;
+    }
+  } else if (returnPctInline) {
+    heroY = heroMainTop + heroMainSize * 1.04;
+  } else {
+    heroY = heroReturnPctY + heroReturnPctSize * 1.2;
   }
 
   if (cop && (displayMode === "USD" || displayMode === "BOTH")) {
@@ -1465,6 +1541,10 @@ function computePortraitLayout(
     heroSecondarySize,
     heroCopTop,
     heroCopSize,
+    heroReturnPctText: returnPctText,
+    heroReturnPctX,
+    heroReturnPctY,
+    heroReturnPctSize,
     heroAssetsLabelY,
     heroAssetsY,
     heroAssetLines,
@@ -1623,6 +1703,19 @@ function drawPortraitInfographic(
       tracking: displayMode === "R" ? -1.4 : -0.9,
     });
   }
+
+  drawTrackedText(
+    ctx,
+    layout.heroReturnPctText,
+    layout.heroReturnPctX,
+    layout.heroReturnPctY,
+    {
+      size: layout.heroReturnPctSize,
+      weight: 650,
+      color: style.accent,
+      tracking: -0.2,
+    },
+  );
 
   if (cop && layout.heroCopTop !== null && layout.heroCopSize !== null) {
     drawTrackedText(
@@ -2064,6 +2157,7 @@ function computeMonthlyLayout(
 
   const rText = formatReportR(summary.totalR);
   const usdText = formatReportMoney(summary.totalUsd, report.currency);
+  const returnPctText = `(${formatReportSignedPercent(report.returnPct)})`;
   let rSize: number;
   let usdSize: number;
   let rY: number;
@@ -2094,6 +2188,31 @@ function computeMonthlyLayout(
   addText(rText, heroInnerX, rY, rSize, 750, displayMode === "USD" ? palette.ink : style.accent, {
     tracking: -1.1,
   });
+  const rWidth = measureWithStyle(ctx, rText, {
+    size: rSize,
+    weight: 750,
+    tracking: -1.1,
+  });
+  const returnGap = Math.max(5, rSize * 0.16);
+  const returnPctSize = fitTextSize(
+    ctx,
+    returnPctText,
+    Math.max(20, heroInnerW - rWidth - returnGap),
+    Math.max(12.5, Math.min(17, rSize * 0.42)),
+    9,
+    650,
+    "sans",
+    -0.2,
+  );
+  addText(
+    returnPctText,
+    heroInnerX + rWidth + returnGap,
+    rY + (rSize - returnPctSize) * 0.82,
+    returnPctSize,
+    650,
+    style.accent,
+    { tracking: -0.2 },
+  );
   addText(usdText, heroInnerX, usdY, usdSize, displayMode === "USD" || displayMode === "BOTH" ? 750 : 650, displayMode === "USD" || displayMode === "BOTH" ? style.accent : palette.ink, {
     tracking: -0.5,
   });
@@ -2302,9 +2421,10 @@ function computeMonthlyLayout(
     align: "right",
   });
 
-  const netReturn = monthly?.netReturnPct ?? null;
-  const returnText = formatReportSignedPercent(netReturn, 2);
-  const returnColor = netReturn !== null && netReturn < 0 ? palette.coral : netReturn !== null && netReturn > 0 ? palette.mint : palette.mist;
+  const periodReturn = report.returnPct;
+  const returnText = formatReportSignedPercent(periodReturn, 2);
+  const returnColor =
+    periodReturn < 0 ? palette.coral : periodReturn > 0 ? palette.mint : palette.mist;
   addText(returnText, chartInnerX, chartTop + 31, 24, 750, returnColor, { tracking: -0.6 });
   const returnWidth = measureWithStyle(ctx, returnText, { size: 24, weight: 750, tracking: -0.6 });
   addText("retorno del mes", chartInnerX + returnWidth + 8, chartTop + 43, 9, 550, palette.dim);
@@ -2427,6 +2547,21 @@ function computeMonthlyLayout(
     const weekRText = formatReportR(week.resultR);
     const weekRSize = fitTextSize(ctx, weekRText, 150, 19, 12, 700, "sans", -0.4);
     addText(weekRText, rValueX, y + 25, weekRSize, 700, accent, { tracking: -0.4, align: "right" });
+    const weekReturnPctText = `(${formatReportSignedPercent(week.returnPct)})`;
+    const weekReturnPctSize = fitTextSize(
+      ctx,
+      weekReturnPctText,
+      150,
+      9.8,
+      8,
+      600,
+      "sans",
+      -0.1,
+    );
+    addText(weekReturnPctText, rValueX, y + 48, weekReturnPctSize, 600, accent, {
+      tracking: -0.1,
+      align: "right",
+    });
 
     const usdValueX = centerX + centerW - 18;
     addText("PNL NETO · USD", usdValueX, y + 13, 6.9, 600, palette.dim, {

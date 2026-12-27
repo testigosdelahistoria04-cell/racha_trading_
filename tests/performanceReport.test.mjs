@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
   buildPerformanceReport,
   buildPerformanceReportFilename,
+  calculateReportReturnPct,
   formatReportMoney,
   formatReportPercent,
   formatReportR,
+  formatReportRWithReturnPct,
   formatReportRatio,
   formatReportSignedPercent,
   hasTradesInReportPeriod,
@@ -354,6 +356,95 @@ test("con interés compuesto el USD de cada trade parte del equity real previo",
   approx(wholeWeek.summary.grossLossUsd, 55);
 });
 
+test("returnPct interés simple: PnL en dinero sobre el capital base, con ganancias y pérdidas", () => {
+  const profit = build(
+    [
+      trade("2026-12-23", 1),
+      trade("2026-12-23", -0.25),
+      trade("2026-12-23", 0.5),
+    ],
+    { anchorDate: "2026-12-23" },
+  );
+  approx(profit.summary.totalR, 1.25);
+  approx(profit.summary.totalUsd, 12.5);
+  approx(profit.returnPct, 1.25);
+  approx(profit.summary.returnPct, profit.returnPct);
+  assert.equal(
+    formatReportRWithReturnPct(profit.summary.totalR, profit.returnPct),
+    "+1,25 R (+1,25%)",
+  );
+
+  const loss = build([trade("2026-12-23", -1)], { anchorDate: "2026-12-23" });
+  approx(loss.summary.totalUsd, -10);
+  approx(loss.returnPct, -1);
+  assert.equal(
+    formatReportRWithReturnPct(loss.summary.totalR, loss.returnPct),
+    "−1,00 R (−1,00%)",
+  );
+
+  // Con interés simple la referencia sigue siendo el capital base aunque el
+  // equity ya arrastre ganancias de períodos anteriores.
+  const withPriorProfit = build(
+    [trade("2026-11-30", 10), trade("2026-12-23", 1)],
+    { anchorDate: "2026-12-23" },
+  );
+  approx(withPriorProfit.summary.totalUsd, 10);
+  approx(withPriorProfit.returnPct, 1);
+
+  const zero = build([trade("2026-12-23", 1), trade("2026-12-23", -1)], {
+    anchorDate: "2026-12-23",
+  });
+  approx(zero.returnPct, 0);
+  assert.equal(formatReportRWithReturnPct(0, 0), "0,00 R (0,00%)");
+});
+
+test("returnPct con interés compuesto usa el balance al inicio del período", () => {
+  const overrides = { interes_compuesto: true, riesgo_por_operacion: 0.1 };
+  // Noviembre deja el equity en 1.100; la operación de diciembre arriesga
+  // 1.100 × 10 % = 110 $, no 100 $ como ocurriría con riesgo fijo.
+  const profit = build([trade("2026-11-30", 1), trade("2026-12-23", 1)], {
+    anchorDate: "2026-12-23",
+    overrides,
+  });
+  approx(profit.summary.totalUsd, 110);
+  approx(profit.returnPct, 10);
+  assert.equal(formatReportRWithReturnPct(profit.summary.totalR, profit.returnPct), "+1,00 R (+10,00%)");
+
+  const loss = build([trade("2026-11-30", 1), trade("2026-12-23", -0.5)], {
+    anchorDate: "2026-12-23",
+    overrides,
+  });
+  approx(loss.summary.totalUsd, -55);
+  approx(loss.returnPct, -5);
+});
+
+test("returnPct sin capital de referencia usa resultadoR × riesgoPorOperacion%", () => {
+  const report = build([trade("2026-12-23", 1.5)], {
+    anchorDate: "2026-12-23",
+    overrides: { capital_base: 0, riesgo_por_operacion: 0.02 },
+  });
+  approx(report.summary.totalUsd, 0);
+  approx(report.returnPct, 3);
+  approx(
+    calculateReportReturnPct({
+      totalR: 1.5,
+      totalUsd: 0,
+      referenceCapital: 0,
+      riskPerOperation: 0.02,
+    }),
+    3,
+  );
+  approx(
+    calculateReportReturnPct({
+      totalR: -0.5,
+      totalUsd: 0,
+      referenceCapital: 0,
+      riskPerOperation: 0.01,
+    }),
+    -0.5,
+  );
+});
+
 test("el equity tiene en cuenta trades anteriores fuera de la ventana y el riesgo fijo no cambia", () => {
   const compounding = { interes_compuesto: true, riesgo_por_operacion: 0.1 };
   const trades = [trade("2026-12-01", 1), trade("2026-12-22", 1)];
@@ -512,8 +603,14 @@ test("informe mensual enriquecido: equity diaria, semanas, extremos, racha y dra
   assert.equal(monthly.weeks[3].trades, 5);
   approx(monthly.weeks[3].resultR, 1.5);
   approx(monthly.weeks[3].resultUsd, 15);
+  approx(monthly.weeks[2].returnPct, 7);
+  approx(monthly.weeks[3].returnPct, 1.5);
   assert.equal(monthly.weeks[0].trades, 0);
   assert.equal(monthly.weeks[4].trades, 0);
+  assert.equal(monthly.weeks[0].returnPct, 0);
+  assert.equal(monthly.weeks[4].returnPct, 0);
+  approx(report.returnPct, 8.5);
+  approx(report.summary.returnPct, 8.5);
   assert.equal(
     monthly.weeks.reduce((sum, week) => sum + week.trades, 0),
     report.summary.totalTrades,
@@ -562,8 +659,38 @@ test("informe mensual vacío: curva plana, cinco semanas y extremos nulos", () =
   assert.equal(monthly.profitFactor, null);
   assert.equal(monthly.maxDrawdownPct, null);
   assert.equal(monthly.netReturnPct, null);
+  assert.equal(monthly.weeks[0].returnPct, 0);
+  assert.equal(report.returnPct, 0);
   assert.equal(monthly.tradingDays, 0);
   assert.ok(monthly.equity.every((point) => point.equityUsd === 1000 && point.trades === 0));
+});
+
+test("returnPct mensual compuesto usa el equity al inicio del mes y de cada semana", () => {
+  const report = build(
+    [
+      trade("2026-11-30", 1),
+      trade("2026-12-01", 1),
+      trade("2026-12-08", -0.5),
+    ],
+    {
+      period: "monthly",
+      anchorDate: "2026-12-15",
+      overrides: { interes_compuesto: true, riesgo_por_operacion: 0.1 },
+    },
+  );
+  const monthly = report.monthly;
+  assert.ok(monthly);
+  // Noviembre: 1.000 → 1.100. Dic 1: +1R sobre 1.100 = +110 → 1.210.
+  // Dic 8: −0,5R sobre 1.210 = −60,5 → 1.149,5.
+  approx(monthly.initialEquityUsd, 1100);
+  approx(monthly.finalEquityUsd, 1149.5);
+  approx(report.summary.totalUsd, 49.5);
+  approx(report.returnPct, (49.5 / 1100) * 100);
+  approx(monthly.weeks[0].resultUsd, 110);
+  approx(monthly.weeks[0].returnPct, 10);
+  approx(monthly.weeks[1].resultUsd, -60.5);
+  approx(monthly.weeks[1].returnPct, -5);
+  assert.equal(monthly.weeks[2].returnPct, 0);
 });
 
 /* -------------------------------------------------------------------------- */
@@ -769,6 +896,9 @@ test("infografía mensual panorámica 1600×900 con las tres columnas y todos lo
     assert.ok(text.includes(expected), `falta el bloque «${expected}»`);
   }
   assert.ok(text.includes("≈ $327.250 COP"), "debe incluir el equivalente COP con TRM");
+  assert.ok(text.includes("(+8,50%)"), "el PnL principal del mes debe llevar su porcentaje");
+  assert.ok(text.includes("(+7,00%)"), "la Semana 3 debe mostrar su returnPct");
+  assert.ok(text.includes("(+1,50%)"), "la Semana 4 debe mostrar su returnPct");
 
   // Todo el contenido queda dentro de la lámina de 1600×900.
   for (const panel of layout.scene.panels) {
@@ -800,6 +930,52 @@ test("infografía mensual panorámica 1600×900 con las tres columnas y todos lo
   assert.equal(light.width, 1600);
   assert.equal(light.height, 900);
   assert.equal(light.scene.texts.length, layout.scene.texts.length);
+});
+
+test("el Hero diario/semanal añade returnPct junto al PnL sin desalinear el programa", () => {
+  const ctx = makeMeasureContext();
+  const cop = { enabled: true, trm: 3850 };
+  const trades = [
+    trade("2026-12-23", 0.5, { session: "Noche" }),
+    trade("2026-12-23", 2, { symbol: "UK100", session: "Día" }),
+    trade("2026-12-23", -0.25, { session: "Noche" }),
+  ];
+  for (const displayMode of ["R", "USD", "BOTH"]) {
+    const report = build(trades, { anchorDate: "2026-12-23" });
+    const layout = computeReportInfographicLayout(ctx, report, { displayMode, cop });
+    assert.equal(layout.kind, "portrait");
+    assert.equal(layout.heroReturnPctText, `(${formatReportSignedPercent(report.returnPct)})`);
+    assert.ok(layout.heroReturnPctX >= layout.heroLeftX);
+    assert.ok(layout.heroReturnPctX + 24 <= layout.heroLeftX + layout.heroLeftWidth);
+    assert.ok(layout.heroReturnPctY >= layout.heroTop);
+    assert.ok(
+      layout.heroReturnPctY + layout.heroReturnPctSize <= layout.heroTop + layout.heroHeight,
+    );
+  }
+
+  // Con Axi Select el porcentaje se acomoda dentro del Hero y la tarjeta
+  // conserva su tamaño y su posición centrada.
+  const axiReport = build(trades, {
+    anchorDate: "2026-12-23",
+    overrides: {
+      es_axi_select: true,
+      axi_fase: "Seed",
+      axi_multiplicador: 25,
+      axi_profit_share: 0.5,
+    },
+  });
+  const axiLayout = computeReportInfographicLayout(ctx, axiReport, {
+    displayMode: "BOTH",
+    cop,
+  });
+  assert.equal(axiLayout.kind, "portrait");
+  assert.ok(axiLayout.program);
+  assert.ok(axiLayout.height <= 500, `alto Axi BOTH: ${axiLayout.height}`);
+  assert.ok(axiLayout.heroReturnPctX + 20 <= axiLayout.program.x);
+  assert.ok(
+    axiLayout.heroReturnPctY + axiLayout.heroReturnPctSize <=
+      axiLayout.heroTop + axiLayout.heroHeight,
+  );
 });
 
 test("sesiones compactas del desglose: Asia, NY, Londres y Única omitida", () => {

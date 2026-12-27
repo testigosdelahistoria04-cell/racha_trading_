@@ -27,6 +27,7 @@ import {
   type SimulationAsset,
   type TradingAnalytics,
 } from "./tradingAnalytics";
+import { calculateReportReturnPct } from "./performanceReport";
 
 /**
  * RACHA · REPORTE EJECUTIVO MENSUAL
@@ -168,6 +169,11 @@ export type MonthlyReportSummary = {
   finalEquityUsd: number;
   /** Variación % del equity durante el mes. */
   netReturnPct: number | null;
+  /**
+   * Rendimiento porcentual del período con la misma regla que /informes:
+   * PnL en dinero / capital base (simple) o balance de inicio (compuesto).
+   */
+  returnPct: number;
 };
 
 export type MonthlyReport = {
@@ -551,6 +557,12 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
       monthStarted && initialEquityUsd > 0
         ? ((finalEquityUsd - initialEquityUsd) / initialEquityUsd) * 100
         : null,
+    returnPct: calculateReportReturnPct({
+      totalR,
+      totalUsd,
+      referenceCapital: compounding ? initialEquityUsd : capitalBase,
+      riskPerOperation: riskFraction,
+    }),
   };
 
   return {

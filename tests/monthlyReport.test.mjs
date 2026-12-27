@@ -145,6 +145,8 @@ test("Reporte mensual: resumen, calendario y activos concilian con el motor", ()
   approx(summary.initialEquityUsd, 1010);
   approx(summary.finalEquityUsd, 1005);
   approx(summary.netReturnPct, (-5 / 1010) * 100);
+  // returnPct usa la regla de /informes: con interés simple, capital base.
+  approx(summary.returnPct, -0.5);
 
   // El R y el $ del mes coinciden con el desglose mensual de /analitica.
   const bucket = analytics.breakdowns.byMonth.find((item) => item.key === "2026-12");
@@ -280,6 +282,7 @@ test("Reporte mensual: drawdown máximo desde el pico del mes, en % y $", () => 
   approx(report.summary.initialEquityUsd, 1000);
   approx(report.summary.finalEquityUsd, 1000);
   approx(report.summary.netReturnPct, 0);
+  approx(report.summary.returnPct, 0);
 });
 
 test("Reporte mensual: el drawdown del mes no arrastra picos de meses anteriores", () => {
@@ -317,6 +320,7 @@ test("Reporte mensual: interés compuesto reparte el PnL en $ por activo", () =>
   approx(report.summary.finalEquityUsd, 1020.1);
   approx(report.summary.initialEquityUsd, 1000);
   approx(report.summary.netReturnPct, 2.01);
+  approx(report.summary.returnPct, 2.01);
   approx(analytics.daily.netProfitUsd, 20.1);
   assert.equal(report.compounding, true);
   assert.equal(report.drawdownLimitPct, null);
@@ -329,6 +333,20 @@ test("Reporte mensual: interés compuesto reparte el PnL en $ por activo", () =>
   approx(xau.totalUsd + uk.totalUsd, report.summary.totalUsd);
   approx(report.summary.maxDrawdownUsd, 0);
   approx(report.summary.maxDrawdownPct, 0);
+});
+
+test("Reporte mensual: returnPct compuesto usa el equity con el que abre el mes", () => {
+  const { report } = build(
+    [
+      trade("XAUUSD", "2026-11-30", -1),
+      trade("XAUUSD", "2026-12-01", 1),
+    ],
+    { overrides: { interes_compuesto: true, riesgo_por_operacion: 0.1, max_total_dd_pct: null } },
+  );
+  // Noviembre deja el equity en 900. Diciembre arriesga 900 × 10 % = 90 $.
+  approx(report.summary.initialEquityUsd, 900);
+  approx(report.summary.totalUsd, 90);
+  approx(report.summary.returnPct, 10);
 });
 
 /* -------------------------------------------------------------------------- */
