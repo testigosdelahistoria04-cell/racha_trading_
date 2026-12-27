@@ -129,6 +129,83 @@ export type PerformanceReportSummary = {
   proportionLabel: string;
 };
 
+/** Punto diario de la curva de equity del mes (incluye días sin operaciones). */
+export type PerformanceReportEquityPoint = {
+  date: string;
+  day: number;
+  /** Equity de la cuenta al cierre de ese día (USD de la cuenta). */
+  equityUsd: number;
+  /** PnL acumulado del mes hasta ese día, en R. */
+  cumulativeR: number;
+  /** PnL acumulado del mes hasta ese día, en dinero. */
+  cumulativeUsd: number;
+  /** Resultado solo de ese día (0 si no hubo actividad). */
+  dailyR: number;
+  dailyUsd: number;
+  trades: number;
+};
+
+/** Semana calendario del mes: días 1–7, 8–14, 15–21, 22–28 y 29–fin. */
+export type PerformanceReportMonthWeek = {
+  week: number;
+  label: string;
+  rangeLabel: string;
+  /** null cuando el mes no alcanza a tener días en esa semana (p. ej. febrero). */
+  startDate: string | null;
+  endDate: string | null;
+  trades: number;
+  wins: number;
+  losses: number;
+  breakEven: number;
+  winRatePct: number | null;
+  resultR: number;
+  resultUsd: number;
+};
+
+export type PerformanceReportMonthDay = {
+  date: string;
+  day: number;
+  trades: number;
+  wins: number;
+  losses: number;
+  breakEven: number;
+  winRatePct: number | null;
+  resultR: number;
+  resultUsd: number;
+};
+
+export type PerformanceReportWinningStreak = {
+  /** Operaciones ganadoras consecutivas (un break-even corta la racha). */
+  length: number;
+  startDate: string;
+  endDate: string;
+  resultR: number;
+};
+
+/** Analítica específica del informe mensual panorámico. */
+export type PerformanceReportMonthly = {
+  monthName: string;
+  year: number;
+  initialEquityUsd: number;
+  finalEquityUsd: number;
+  /** Variación % del equity durante el mes; null si no hubo actividad. */
+  netReturnPct: number | null;
+  /** Un punto por cada día natural del mes, en orden ascendente. */
+  equity: PerformanceReportEquityPoint[];
+  /** Siempre 5 entradas (Semana 1 … Semana 5), aunque alguna quede vacía. */
+  weeks: PerformanceReportMonthWeek[];
+  bestDay: PerformanceReportMonthDay | null;
+  worstDay: PerformanceReportMonthDay | null;
+  bestWinStreak: PerformanceReportWinningStreak | null;
+  profitFactor: number | null;
+  maxDrawdownPct: number | null;
+  maxDrawdownUsd: number;
+  winningDays: number;
+  losingDays: number;
+  flatDays: number;
+  tradingDays: number;
+};
+
 export type PerformanceReport = {
   period: PerformanceReportPeriod;
   anchorDate: string;
@@ -165,6 +242,8 @@ export type PerformanceReport = {
    * es de fondeo CFD y está en etapa Fondeada; en el resto es null.
    */
   propFirm: PropFirmReportSummary | null;
+  /** Analítica mensual enriquecida; null en los informes diario y semanal. */
+  monthly: PerformanceReportMonthly | null;
 };
 
 /* ========================================================================== */
@@ -203,9 +282,28 @@ export function addReportDays(date: string, delta: number): string {
   return isoFromUtcDate(new Date(base.getTime() + Math.trunc(delta) * DAY_MS));
 }
 
+/** ¿La fecha ISO cae en sábado o domingo? (calendario UTC, sin zona local). */
+export function isReportWeekend(date: string): boolean {
+  assertAnchorDate(date);
+  const weekday = utcDateFromIso(date).getUTCDay();
+  return weekday === 0 || weekday === 6;
+}
+
+/**
+ * El informe diario solo opera de lunes a viernes. Sábados y domingos se
+ * ajustan al viernes inmediatamente anterior; el resto de fechas no cambia.
+ */
+export function snapDailyReportAnchor(date: string): string {
+  assertAnchorDate(date);
+  let candidate = date;
+  while (isReportWeekend(candidate)) candidate = addReportDays(candidate, -1);
+  return candidate;
+}
+
 /**
  * Devuelve la ventana exacta del informe. Semanal = lunes a domingo; mensual =
- * primer y último día del mes calendario.
+ * primer y último día del mes calendario. En diario devuelve la fecha tal cual
+ * (usa `normalizeReportAnchor` para omitir fines de semana).
  */
 export function reportPeriodRange(
   period: PerformanceReportPeriod,
@@ -237,18 +335,33 @@ export function normalizeReportAnchor(
   period: PerformanceReportPeriod,
   anchorDate: string,
 ): string {
-  return reportPeriodRange(period, anchorDate).anchorDate;
+  const anchor = reportPeriodRange(period, anchorDate).anchorDate;
+  // Diario: sábado y domingo se muestran como el viernes anterior.
+  return period === "daily" ? snapDailyReportAnchor(anchor) : anchor;
 }
 
-/** Mueve el ancla al período anterior o siguiente (delta negativo o positivo). */
+/**
+ * Mueve el ancla al período anterior o siguiente (delta negativo o positivo).
+ * En diario cada paso es un día hábil: viernes → lunes y lunes → viernes.
+ */
 export function shiftReportAnchor(
   period: PerformanceReportPeriod,
   anchorDate: string,
   delta: number,
 ): string {
-  const range = reportPeriodRange(period, anchorDate);
   const steps = Math.trunc(delta);
-  if (period === "daily") return addReportDays(range.startDate, steps);
+  if (period === "daily") {
+    let cursor = normalizeReportAnchor("daily", anchorDate);
+    const direction = steps < 0 ? -1 : 1;
+    let remaining = Math.abs(steps);
+    while (remaining > 0) {
+      cursor = addReportDays(cursor, direction);
+      if (!isReportWeekend(cursor)) remaining -= 1;
+    }
+    return cursor;
+  }
+
+  const range = reportPeriodRange(period, anchorDate);
   if (period === "weekly") return addReportDays(range.startDate, steps * 7);
 
   const base = utcDateFromIso(range.startDate);
@@ -268,7 +381,7 @@ export function reportPeriodLabel(
   period: PerformanceReportPeriod,
   anchorDate: string,
 ): string {
-  const range = reportPeriodRange(period, anchorDate);
+  const range = reportPeriodRange(period, normalizeReportAnchor(period, anchorDate));
   const { startDate, endDate } = range;
 
   if (period === "daily") {
@@ -308,7 +421,7 @@ export function hasTradesInReportPeriod(
   period: PerformanceReportPeriod,
   anchorDate: string,
 ): boolean {
-  const range = reportPeriodRange(period, anchorDate);
+  const range = reportPeriodRange(period, normalizeReportAnchor(period, anchorDate));
   return trades.some((trade) => {
     const date = String(trade.fecha_operativa ?? "");
     return (
@@ -320,7 +433,12 @@ export function hasTradesInReportPeriod(
   });
 }
 
-/** Ancla normalizada del período más reciente con datos, o null si no hay. */
+/**
+ * Ancla normalizada del período más reciente con datos, o null si no hay.
+ * En diario nunca devuelve un fin de semana: si la última operación cayó en
+ * sábado o domingo se usa el último día hábil con actividad y, si solo hubo
+ * actividad en fin de semana, el viernes anterior.
+ */
 export function latestReportAnchor(
   trades: readonly PerformanceReportTrade[],
   period: PerformanceReportPeriod,
@@ -332,7 +450,19 @@ export function latestReportAnchor(
     if (!isValidIsoDate(date) || !Number.isFinite(Number(trade.resultado_r))) continue;
     if (latestDate === null || date > latestDate) latestDate = date;
   }
-  return latestDate ? normalizeReportAnchor(period, latestDate) : null;
+  if (!latestDate) return null;
+  if (period !== "daily") return normalizeReportAnchor(period, latestDate);
+
+  let latestWeekday: string | null = null;
+  for (const trade of trades) {
+    const date = String(trade.fecha_operativa ?? "");
+    if (!isValidIsoDate(date) || !Number.isFinite(Number(trade.resultado_r))) continue;
+    if (isReportWeekend(date)) continue;
+    if (latestWeekday === null || date > latestWeekday) latestWeekday = date;
+  }
+  // Si solo existiera actividad en fin de semana, se conserva el viernes
+  // anterior como ancla válida (nunca un sábado o domingo).
+  return latestWeekday ?? snapDailyReportAnchor(latestDate);
 }
 
 /**
@@ -427,6 +557,20 @@ export function formatReportPercent(value: number | null): string {
   return `${formatDecimal(rounded, Number.isInteger(rounded) ? 0 : 1)}%`;
 }
 
+/** Ratio sin unidad (Profit Factor): «1,85» · «—» cuando no hay muestra. */
+export function formatReportRatio(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return formatDecimal(value, 2);
+}
+
+/** Porcentaje con signo (variaciones): «+8,50%» · «−1,20%» · «0,00%» · «—». */
+export function formatReportSignedPercent(value: number | null, decimals = 2): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  const safe = normalizedForDecimals(value, decimals);
+  if (safe === 0) return `${formatDecimal(0, decimals)}%`;
+  return `${safe > 0 ? "+" : MINUS}${formatDecimal(Math.abs(safe), decimals)}%`;
+}
+
 /** Nombre descriptivo y seguro para el PNG descargado. */
 export function buildPerformanceReportFilename(
   period: PerformanceReportPeriod,
@@ -494,13 +638,213 @@ function groupedRowLabel(trades: number, winRatePct: number | null): string {
   return `${trades} ${noun} · Win rate ${formatReportPercent(winRatePct)}`;
 }
 
+function buildMonthlyAnalytics(
+  range: PerformanceReportRange,
+  periodTrades: readonly PeriodTrade[],
+  equityAtPeriodStart: number,
+  summary: PerformanceReportSummary,
+): PerformanceReportMonthly {
+  const year = Number(range.startDate.slice(0, 4));
+  const monthNumber = Number(range.startDate.slice(5, 7));
+  const monthName = MONTH_NAMES_ES[monthNumber - 1] ?? "";
+  const monthShort = monthName.slice(0, 3).toLowerCase();
+  const daysInMonth = Number(range.endDate.slice(8, 10));
+  const monthPrefix = range.startDate.slice(0, 8);
+
+  type DayAccumulator = {
+    trades: number;
+    wins: number;
+    losses: number;
+    breakEven: number;
+    resultR: number;
+    resultUsd: number;
+  };
+  const byDate = new Map<string, DayAccumulator>();
+  for (const trade of periodTrades) {
+    let day = byDate.get(trade.date);
+    if (!day) {
+      day = {
+        trades: 0,
+        wins: 0,
+        losses: 0,
+        breakEven: 0,
+        resultR: 0,
+        resultUsd: 0,
+      };
+      byDate.set(trade.date, day);
+    }
+    day.trades += 1;
+    day.resultR += trade.resultR;
+    day.resultUsd += trade.resultUsd;
+    if (trade.resultR > 0) day.wins += 1;
+    else if (trade.resultR < 0) day.losses += 1;
+    else day.breakEven += 1;
+  }
+
+  // Curva diaria continua: los días sin operaciones repiten el equity previo.
+  const equity: PerformanceReportEquityPoint[] = [];
+  let runningEquity = equityAtPeriodStart;
+  let cumulativeR = 0;
+  let cumulativeUsd = 0;
+  for (let dayNumber = 1; dayNumber <= daysInMonth; dayNumber += 1) {
+    const date = `${monthPrefix}${pad2(dayNumber)}`;
+    const day = byDate.get(date);
+    if (day) {
+      cumulativeR += day.resultR;
+      cumulativeUsd += day.resultUsd;
+      runningEquity += day.resultUsd;
+    }
+    equity.push({
+      date,
+      day: dayNumber,
+      equityUsd: runningEquity,
+      cumulativeR,
+      cumulativeUsd,
+      dailyR: day?.resultR ?? 0,
+      dailyUsd: day?.resultUsd ?? 0,
+      trades: day?.trades ?? 0,
+    });
+  }
+
+  let winningDays = 0;
+  let losingDays = 0;
+  let flatDays = 0;
+  let bestDay: PerformanceReportMonthDay | null = null;
+  let worstDay: PerformanceReportMonthDay | null = null;
+  for (const [date, day] of byDate) {
+    const sign = signOfResult(day.resultR);
+    if (sign === "positive") winningDays += 1;
+    else if (sign === "negative") losingDays += 1;
+    else flatDays += 1;
+
+    const candidate: PerformanceReportMonthDay = {
+      date,
+      day: Number(date.slice(8, 10)),
+      trades: day.trades,
+      wins: day.wins,
+      losses: day.losses,
+      breakEven: day.breakEven,
+      winRatePct: day.trades > 0 ? (day.wins / day.trades) * 100 : null,
+      resultR: day.resultR,
+      resultUsd: day.resultUsd,
+    };
+    if (bestDay === null || candidate.resultR > bestDay.resultR) bestDay = candidate;
+    if (worstDay === null || candidate.resultR < worstDay.resultR) worstDay = candidate;
+  }
+
+  // Desglose semanal fijo en 5 bloques de 7 días (el último se corta al mes).
+  const weeks: PerformanceReportMonthWeek[] = [];
+  for (let index = 0; index < 5; index += 1) {
+    const startDay = index * 7 + 1;
+    const endDay = Math.min(daysInMonth, startDay + 6);
+    const exists = startDay <= daysInMonth;
+    const bucket: PerformanceReportMonthWeek = {
+      week: index + 1,
+      label: `Semana ${index + 1}`,
+      rangeLabel: exists
+        ? startDay === endDay
+          ? `${startDay} ${monthShort}`
+          : `${startDay}–${endDay} ${monthShort}`
+        : "—",
+      startDate: exists ? `${monthPrefix}${pad2(startDay)}` : null,
+      endDate: exists ? `${monthPrefix}${pad2(endDay)}` : null,
+      trades: 0,
+      wins: 0,
+      losses: 0,
+      breakEven: 0,
+      winRatePct: null,
+      resultR: 0,
+      resultUsd: 0,
+    };
+    if (exists) {
+      for (const trade of periodTrades) {
+        const dayNumber = Number(trade.date.slice(8, 10));
+        if (dayNumber < startDay || dayNumber > endDay) continue;
+        bucket.trades += 1;
+        bucket.resultR += trade.resultR;
+        bucket.resultUsd += trade.resultUsd;
+        if (trade.resultR > 0) bucket.wins += 1;
+        else if (trade.resultR < 0) bucket.losses += 1;
+        else bucket.breakEven += 1;
+      }
+      if (bucket.trades > 0) bucket.winRatePct = (bucket.wins / bucket.trades) * 100;
+    }
+    weeks.push(bucket);
+  }
+
+  // Mejor racha de operaciones ganadoras consecutivas (0R corta la racha).
+  let bestWinStreak: PerformanceReportWinningStreak | null = null;
+  let streakLength = 0;
+  let streakR = 0;
+  let streakStart: string | null = null;
+  for (const trade of periodTrades) {
+    if (trade.resultR > 0) {
+      if (streakLength === 0) streakStart = trade.date;
+      streakLength += 1;
+      streakR += trade.resultR;
+      if (bestWinStreak === null || streakLength > bestWinStreak.length) {
+        bestWinStreak = {
+          length: streakLength,
+          startDate: streakStart ?? trade.date,
+          endDate: trade.date,
+          resultR: streakR,
+        };
+      }
+    } else {
+      streakLength = 0;
+      streakR = 0;
+      streakStart = null;
+    }
+  }
+
+  // Máximo drawdown del mes operación a operación, desde el pico previo.
+  let peakEquity = equityAtPeriodStart;
+  let simulatedEquity = equityAtPeriodStart;
+  let maxDrawdownUsd = 0;
+  let maxDrawdownPct = 0;
+  for (const trade of periodTrades) {
+    simulatedEquity += trade.resultUsd;
+    if (simulatedEquity > peakEquity) peakEquity = simulatedEquity;
+    const drawdownUsd = Math.max(0, peakEquity - simulatedEquity);
+    const drawdownPct = peakEquity > 0 ? (drawdownUsd / peakEquity) * 100 : 0;
+    if (drawdownUsd > maxDrawdownUsd) maxDrawdownUsd = drawdownUsd;
+    if (drawdownPct > maxDrawdownPct) maxDrawdownPct = drawdownPct;
+  }
+
+  const finalEquityUsd = equityAtPeriodStart + summary.totalUsd;
+  const profitFactor = summary.grossLossR > 0 ? summary.grossProfitR / summary.grossLossR : null;
+
+  return {
+    monthName,
+    year,
+    initialEquityUsd: equityAtPeriodStart,
+    finalEquityUsd,
+    netReturnPct:
+      summary.totalTrades > 0 && equityAtPeriodStart > 0
+        ? ((finalEquityUsd - equityAtPeriodStart) / equityAtPeriodStart) * 100
+        : null,
+    equity,
+    weeks,
+    bestDay,
+    worstDay,
+    bestWinStreak,
+    profitFactor,
+    maxDrawdownPct: summary.totalTrades > 0 ? maxDrawdownPct : null,
+    maxDrawdownUsd: summary.totalTrades > 0 ? maxDrawdownUsd : 0,
+    winningDays,
+    losingDays,
+    flatDays,
+    tradingDays: byDate.size,
+  };
+}
+
 /**
  * Construye el informe de rendimiento del período. Lanza RangeError si el
  * período o la fecha no son válidos. Un período sin actividad devuelve un
  * informe válido con ceros, winRate null y desglose vacío.
  */
 export function buildPerformanceReport(input: PerformanceReportInput): PerformanceReport {
-  const range = reportPeriodRange(input.period, input.anchorDate);
+  const range = reportPeriodRange(input.period, normalizeReportAnchor(input.period, input.anchorDate));
   const generatedAtBogota = getBogotaDateTime(input.now);
   const todayBogota = generatedAtBogota.date;
 
@@ -563,6 +907,9 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
   let cycleBreached = false;
   let dayStartEquity = capitalBase;
   let previousTradeDate: string | null = null;
+  // Equity al cierre de la última operación anterior al período consultado.
+  // Es el punto de partida de la curva acumulada del mes.
+  let equityAtPeriodStart = capitalBase;
   for (const trade of prepared) {
     if (trade.date !== previousTradeDate) {
       dayStartEquity = equity;
@@ -571,6 +918,7 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
     const riskBase = compounding ? Math.max(0, equity) : capitalBase;
     const resultUsd = trade.resultR * riskBase * riskPerOperation;
     equity += resultUsd;
+    if (trade.date < range.startDate) equityAtPeriodStart = equity;
     if (equity > cyclePeakEquity) cyclePeakEquity = equity;
 
     const upToPeriodEnd = trade.date <= range.endDate;
@@ -740,6 +1088,10 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
   const operatedAssets = [...new Set(periodTrades.map((trade) => trade.symbol))].sort((a, b) =>
     a.localeCompare(b, REPORT_LOCALE),
   );
+  const monthly =
+    range.period === "monthly"
+      ? buildMonthlyAnalytics(range, periodTrades, equityAtPeriodStart, summary)
+      : null;
 
   return {
     period: range.period,
@@ -773,5 +1125,6 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
       cyclePnlUsd: cyclePnlThroughPeriod,
       breached: cycleBreached,
     }),
+    monthly,
   };
 }

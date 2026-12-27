@@ -35,6 +35,7 @@ import {
   buildPerformanceReport,
   formatReportMoney,
   hasTradesInReportPeriod,
+  isReportWeekend,
   latestReportAnchor,
   normalizeReportAnchor,
   reportCurrencySymbol,
@@ -79,8 +80,11 @@ export function ReportsPageView() {
   const { settings: copSettings } = useCopCurrency();
 
   const [period, setPeriod] = useState<PerformanceReportPeriod>("daily");
-  const [anchorDate, setAnchorDate] = useState<string>(() => getBogotaDateTime().date);
+  const [anchorDate, setAnchorDate] = useState<string>(() =>
+    normalizeReportAnchor("daily", getBogotaDateTime().date),
+  );
   const [displayMode, setDisplayMode] = useState<PerformanceReportDisplayMode>("R");
+  const [dateNotice, setDateNotice] = useState<string | null>(null);
 
   const today = getBogotaDateTime().date;
   const reportingPortfolio = simulationPortfolio ?? activePortfolio;
@@ -126,8 +130,19 @@ export function ReportsPageView() {
         : "Mes del informe";
 
   function selectPeriod(nextPeriod: PerformanceReportPeriod) {
+    const nextAnchor = normalizeReportAnchor(nextPeriod, anchorDate);
+    if (nextPeriod === "daily" && nextAnchor !== anchorDate) {
+      setDateNotice(
+        `Los fines de semana no se incluyen en el informe diario. Ajustamos al día hábil anterior: ${reportPeriodLabel(
+          "daily",
+          nextAnchor,
+        )}.`,
+      );
+    } else {
+      setDateNotice(null);
+    }
     setPeriod(nextPeriod);
-    setAnchorDate((current) => normalizeReportAnchor(nextPeriod, current));
+    setAnchorDate(nextAnchor);
   }
 
   function handleTabKeyDown(
@@ -154,8 +169,31 @@ export function ReportsPageView() {
     if (!/^\d{4}-\d{2}(-\d{2})?$/.test(value)) return;
     const candidate = period === "monthly" ? `${value}-01` : value;
     if (candidate > today) return;
-    setAnchorDate(normalizeReportAnchor(period, candidate));
+    const normalized = normalizeReportAnchor(period, candidate);
+    if (period === "daily" && isReportWeekend(candidate)) {
+      setDateNotice(
+        `Los fines de semana no se incluyen en el informe diario. Ajustamos al día hábil anterior: ${reportPeriodLabel(
+          "daily",
+          normalized,
+        )}.`,
+      );
+    } else {
+      setDateNotice(null);
+    }
+    setAnchorDate(normalized);
   }
+
+  function goToAnchor(delta: number) {
+    setDateNotice(null);
+    setAnchorDate(shiftReportAnchor(period, anchorDate, delta));
+  }
+
+  function goToMiddleAnchor() {
+    setDateNotice(null);
+    setAnchorDate(middleAnchor);
+  }
+
+  const isMonthly = period === "monthly";
 
   const dateField =
     period === "monthly" ? (
@@ -222,7 +260,14 @@ export function ReportsPageView() {
           </div>
         </section>
       ) : (
-        <div className="mt-6 grid items-start gap-6 xl:mt-8 xl:grid-cols-[minmax(0,390px)_minmax(0,430px)] xl:justify-center xl:gap-9">
+        <div
+          className={cn(
+            "mt-6 grid items-start gap-6 xl:mt-8",
+            isMonthly
+              ? "xl:grid-cols-[minmax(0,340px)_minmax(0,1fr)] xl:gap-6"
+              : "xl:grid-cols-[minmax(0,390px)_minmax(0,430px)] xl:justify-center xl:gap-9",
+          )}
+        >
           {/* Controles del informe */}
           <section
             className="surface-card overflow-hidden"
@@ -303,13 +348,23 @@ export function ReportsPageView() {
                   {reportPeriodLabel(period, anchorDate)}
                 </p>
                 <p className="mt-1 text-[10.5px] leading-relaxed text-dim">
-                  Calendario en hora Bogotá (UTC−5). Semana de lunes a domingo.
+                  {period === "daily"
+                    ? "Calendario en hora Bogotá (UTC−5). En diario se opera de lunes a viernes: sábados y domingos se omiten."
+                    : "Calendario en hora Bogotá (UTC−5). Semana de lunes a domingo."}
                 </p>
+                {dateNotice ? (
+                  <p
+                    role="status"
+                    className="mt-2 rounded-lg border border-gold/25 bg-gold/[0.07] px-2.5 py-2 text-[10.5px] font-semibold leading-relaxed text-gold"
+                  >
+                    {dateNotice}
+                  </p>
+                ) : null}
 
                 <div className="mt-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2">
                   <button
                     type="button"
-                    onClick={() => setAnchorDate(shiftReportAnchor(period, anchorDate, -1))}
+                    onClick={() => goToAnchor(-1)}
                     aria-label={`${period === "daily" ? "Día" : period === "weekly" ? "Semana" : "Mes"} anterior`}
                     className="btn-ghost min-h-11 justify-center gap-1.5 px-2.5 text-[11.5px]"
                   >
@@ -318,7 +373,7 @@ export function ReportsPageView() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAnchorDate(middleAnchor)}
+                    onClick={goToMiddleAnchor}
                     disabled={isOnMiddleAnchor}
                     title={
                       middleLabel === "Último con datos"
@@ -338,7 +393,7 @@ export function ReportsPageView() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAnchorDate(shiftReportAnchor(period, anchorDate, 1))}
+                    onClick={() => goToAnchor(1)}
                     disabled={!canGoNext}
                     aria-label={`${period === "daily" ? "Día" : period === "weekly" ? "Semana" : "Mes"} siguiente`}
                     className="btn-ghost min-h-11 justify-center gap-1.5 px-2.5 text-[11.5px] disabled:cursor-not-allowed disabled:opacity-35"
@@ -385,8 +440,9 @@ export function ReportsPageView() {
                   ))}
                 </div>
                 <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
-                  El hero y el desglose cambian de moneda. Los KPIs de ganancias y pérdidas y el
-                  balance del pie siempre se expresan en R.
+                  {period === "monthly"
+                    ? "El informe mensual muestra siempre el PnL en R, USD y COP (cuando la conversión está activa). El selector destaca la moneda principal."
+                    : "El hero y el desglose cambian de moneda. Los KPIs de ganancias y pérdidas y el balance del pie siempre se expresan en R."}
                 </p>
               </div>
 
@@ -502,8 +558,17 @@ export function ReportsPageView() {
           </section>
 
           {/* Lienzo y descarga */}
-          <div className="mx-auto w-full max-w-[430px]">
-            <ReportInfographicCanvas report={report} displayMode={displayMode} />
+          <div
+            className={cn(
+              "mx-auto w-full",
+              isMonthly ? "max-w-[980px] xl:max-w-none" : "max-w-[430px]",
+            )}
+          >
+            <ReportInfographicCanvas
+              key={report.period}
+              report={report}
+              displayMode={displayMode}
+            />
           </div>
         </div>
       )}

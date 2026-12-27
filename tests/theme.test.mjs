@@ -277,3 +277,28 @@ test("las vistas no contienen colores hexadecimales fijos (salvo la marca y los 
   walk(join(ROOT, "src"));
   assert.deepEqual(offenders, [], "Estos archivos aún tienen colores fijos que rompen el modo claro");
 });
+
+test("paleta de infografías: día y noche comparten tokens y mantienen contraste", () => {
+  const reportPalette = JSON.parse(
+    readFileSync(join(ROOT, "src/lib/reportPalette.json"), "utf8"),
+  );
+  assert.deepEqual(
+    Object.keys(reportPalette.light).sort(),
+    Object.keys(reportPalette.dark).sort(),
+    "las dos variantes deben exponer exactamente los mismos tokens",
+  );
+  for (const theme of ["dark", "light"]) {
+    const tokens = reportPalette[theme];
+    for (const foreground of ["ink", "mist", "dim", "mint", "mintBright", "gold", "coral"]) {
+      const ratio = contrast(tokens[foreground], tokens.background);
+      assert.ok(
+        ratio >= 4.5,
+        `Contraste insuficiente en infografía ${theme}: ${foreground} (${tokens[foreground]}) sobre background (${tokens.background}) = ${ratio.toFixed(2)}:1`,
+      );
+    }
+    assert.notEqual(tokens.background, undefined);
+    assert.notEqual(tokens.brandBarHigh, undefined);
+  }
+  assert.notEqual(reportPalette.dark.background, reportPalette.light.background);
+  assert.notEqual(reportPalette.dark.ink, reportPalette.light.ink);
+});

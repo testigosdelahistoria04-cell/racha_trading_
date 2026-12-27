@@ -4,6 +4,7 @@ import { ImageDown, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatAxiMultiplier, formatAxiProfitShare } from "@/lib/axiSelect";
 import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
+import { useTheme } from "@/components/providers/ThemeProvider";
 import {
   formatCop,
   formatCopEquivalent,
@@ -17,17 +18,19 @@ import {
   formatReportMoneyAmount,
   formatReportPercent,
   formatReportR,
+  formatReportRatio,
+  formatReportSignedPercent,
   type PerformanceReport,
   type PerformanceReportDisplayMode,
 } from "@/lib/performanceReport";
 import {
-  chooseReportExportPixelRatio,
-  computeReportInfographicLayout,
   downloadPerformanceReportPng,
+  computeReportInfographicLayout,
   drawPerformanceReportInfographic,
   ensureReportFonts,
-  REPORT_INFOGRAPHIC_MIN_HEIGHT,
-  REPORT_INFOGRAPHIC_WIDTH,
+  REPORT_MAX_EXPORT_PIXEL_RATIO,
+  reportInfographicBaseSize,
+  resolveReportExportPixelRatio,
 } from "@/lib/reportInfographicCanvas";
 
 type ReportInfographicCanvasProps = {
@@ -107,6 +110,35 @@ function describeReport(
     })
     .join(". ");
 
+  const monthly = report.monthly;
+  const monthlyDescription = monthly
+    ? [
+        `Equity acumulada del mes: inicia en ${formatReportMoneyAmount(monthly.initialEquityUsd, report.currency)} y cierra en ${formatReportMoneyAmount(monthly.finalEquityUsd, report.currency)}. Retorno del mes ${formatReportSignedPercent(monthly.netReturnPct)}.`,
+        `Profit Factor ${formatReportRatio(monthly.profitFactor)}.`,
+        monthly.maxDrawdownPct === null
+          ? "Sin drawdown registrado."
+          : `Max Drawdown del mes ${formatReportPercent(monthly.maxDrawdownPct)} (${formatReportMoney(-monthly.maxDrawdownUsd, report.currency)}).`,
+        `Días operativos: ${monthly.winningDays} ganadores, ${monthly.losingDays} perdedores y ${monthly.flatDays} neutros.`,
+        `Semanas: ${monthly.weeks
+          .map(
+            (week) =>
+              `${week.label} (${week.rangeLabel}): ${week.trades} operaciones, ${formatReportR(week.resultR)}, ${formatReportMoney(week.resultUsd, report.currency)}`,
+          )
+          .join("; ")}.`,
+        monthly.bestDay
+          ? `Mejor día: ${monthly.bestDay.date}, ${formatReportR(monthly.bestDay.resultR)} y ${formatReportMoney(monthly.bestDay.resultUsd, report.currency)}.`
+          : "",
+        monthly.worstDay
+          ? `Peor día: ${monthly.worstDay.date}, ${formatReportR(monthly.worstDay.resultR)} y ${formatReportMoney(monthly.worstDay.resultUsd, report.currency)}.`
+          : "",
+        monthly.bestWinStreak
+          ? `Mejor racha ganadora: ${monthly.bestWinStreak.length} operaciones seguidas del ${monthly.bestWinStreak.startDate} al ${monthly.bestWinStreak.endDate}, ${formatReportR(monthly.bestWinStreak.resultR)} acumulados.`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+
   return [
     `${report.reportLabel.toLowerCase()}: ${report.periodLabel}, hora Bogotá.`,
     `Cuenta ${report.accountName}.`,
@@ -117,8 +149,12 @@ function describeReport(
         ? ` (${formatCopEquivalent(summary.totalUsd, cop.trm)})`
         : ""
     }, ${report.statusLabel.toLowerCase()}.`,
+    report.period === "monthly" && cop
+      ? `PnL neto del mes equivalen a ${formatCopEquivalent(summary.totalUsd, cop.trm)} con TRM ${formatCop(cop.trm)} por USD.`
+      : "",
     `${summary.totalTrades} operaciones: ${summary.wins} ganadas, ${summary.losses} perdidas y ${summary.breakEven} break even.`,
     `Win rate ${summary.winRateLabel} (${summary.proportionLabel}).`,
+    monthlyDescription,
     breakdown.length > 0
       ? `Desglose: ${breakdown}.`
       : "Sin operaciones registradas en este período.",
@@ -130,7 +166,7 @@ function describeReport(
 
 /**
  * Vista previa nítida + exportación PNG. El botón vive justo encima del
- * lienzo, tal como se pide en /informes; el archivo se renderiza aparte a 2×/3×
+ * lienzo, tal como se pide en /informes; el archivo se renderiza aparte a 1×/2×/3×
  * para no depender del tamaño ni del tema visual de la pantalla.
  */
 export function ReportInfographicCanvas({
@@ -139,9 +175,12 @@ export function ReportInfographicCanvas({
 }: ReportInfographicCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { settings: copSettings } = useCopCurrency();
-  const [logicalHeight, setLogicalHeight] = useState(REPORT_INFOGRAPHIC_MIN_HEIGHT);
+  const { resolvedTheme } = useTheme();
+  const baseSize = reportInfographicBaseSize(report.period);
+  const [logicalSize, setLogicalSize] = useState(baseSize);
   const [previewReady, setPreviewReady] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [requestedRatio, setRequestedRatio] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const descriptionId = `report-description-${useId().replace(/:/g, "")}`;
@@ -151,9 +190,14 @@ export function ReportInfographicCanvas({
     [copSettings, report.currency],
   );
   const description = describeReport(report, displayMode, copConversion);
-  const exportRatio = chooseReportExportPixelRatio(logicalHeight);
-  const exportWidth = REPORT_INFOGRAPHIC_WIDTH * exportRatio;
-  const exportHeight = Math.round(logicalHeight * exportRatio);
+  const shownSize = previewReady ? logicalSize : baseSize;
+  const exportRatio = resolveReportExportPixelRatio(
+    shownSize.height,
+    requestedRatio ?? undefined,
+  );
+  const exportWidth = shownSize.width * exportRatio;
+  const exportHeight = Math.round(shownSize.height * exportRatio);
+  const isMonthly = report.period === "monthly";
 
   useEffect(() => {
     let cancelled = false;
@@ -172,27 +216,29 @@ export function ReportInfographicCanvas({
 
       const canvas = canvasRef.current;
       if (!canvas) return;
-      // Mínimo 2× también en pantallas con DPR 1: la vista previa se muestra
-      // algo más grande que su ancho lógico y debe conservar la nitidez.
-      const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
-      canvas.width = Math.round(REPORT_INFOGRAPHIC_WIDTH * ratio);
-      canvas.height = Math.round(REPORT_INFOGRAPHIC_MIN_HEIGHT * ratio);
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
 
+      // Mínimo 2× también en pantallas con DPR 1: la vista previa se muestra
+      // algo más grande que su ancho lógico y debe conservar la nitidez.
+      const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
       const measured = computeReportInfographicLayout(ctx, report, {
         displayMode,
         cop: copConversion,
+        theme: resolvedTheme,
       });
+      // Redimensionar el canvas reinicia su estado; se pinta justo después.
+      canvas.width = Math.round(measured.width * ratio);
       canvas.height = Math.round(measured.height * ratio);
       drawPerformanceReportInfographic(ctx, report, {
         displayMode,
         pixelRatio: ratio,
         cop: copConversion,
+        theme: resolvedTheme,
       });
       if (cancelled) return;
 
-      setLogicalHeight(measured.height);
+      setLogicalSize({ width: measured.width, height: measured.height });
       setPreviewReady(true);
     }
 
@@ -200,7 +246,7 @@ export function ReportInfographicCanvas({
     return () => {
       cancelled = true;
     };
-  }, [report, displayMode, copConversion]);
+  }, [report, displayMode, copConversion, resolvedTheme]);
 
   const handleDownload = useCallback(async () => {
     if (exporting) return;
@@ -213,6 +259,8 @@ export function ReportInfographicCanvas({
         report,
         displayMode,
         copConversion,
+        resolvedTheme,
+        requestedRatio ?? undefined,
       );
       setNotice(
         `Infografía descargada: ${downloaded.filename} · ${downloaded.width}×${downloaded.height} px.`,
@@ -225,11 +273,11 @@ export function ReportInfographicCanvas({
     } finally {
       setExporting(false);
     }
-  }, [copConversion, displayMode, exporting, report]);
+  }, [copConversion, displayMode, exporting, report, requestedRatio, resolvedTheme]);
 
   return (
     <div className="w-full">
-      <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <button
           type="button"
           onClick={() => void handleDownload()}
@@ -246,9 +294,40 @@ export function ReportInfographicCanvas({
           {exporting ? "Generando PNG…" : "Descargar Infografía (PNG)"}
         </button>
 
-        <p className="text-center font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-dim sm:text-right">
-          PNG · {exportRatio}× · {exportWidth} × {exportHeight} px
-        </p>
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 sm:justify-end">
+          <div
+            role="group"
+            aria-label="Resolución del PNG"
+            className="inline-flex items-center gap-1 rounded-full border border-line bg-inset p-0.5"
+          >
+            {Array.from({ length: REPORT_MAX_EXPORT_PIXEL_RATIO }, (_, index) => index + 1).map(
+              (ratio) => {
+                const selected = (requestedRatio ?? REPORT_MAX_EXPORT_PIXEL_RATIO) === ratio;
+                return (
+                  <button
+                    key={ratio}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setRequestedRatio(ratio)}
+                    title={`Exportar PNG a ${ratio}× (se respeta el límite de altura del canvas)`}
+                    className={cn(
+                      "min-h-8 rounded-full px-2.5 font-mono text-[10px] font-semibold transition-colors duration-150",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                      selected
+                        ? "bg-mint/[0.12] text-mint"
+                        : "text-dim hover:text-ink",
+                    )}
+                  >
+                    {ratio}×
+                  </button>
+                );
+              },
+            )}
+          </div>
+          <p className="text-center font-mono text-[9px] font-medium uppercase tracking-[0.12em] text-dim sm:text-right">
+            PNG · {exportRatio}× · {exportWidth} × {exportHeight} px
+          </p>
+        </div>
       </div>
 
       <div
@@ -264,18 +343,27 @@ export function ReportInfographicCanvas({
       </div>
 
       <figure
-        className="mx-auto w-full max-w-[430px]"
+        className={cn("mx-auto w-full", isMonthly ? "max-w-none" : "max-w-[430px]")}
         aria-busy={!previewReady}
         aria-describedby={descriptionId}
       >
-        <div className="overflow-hidden rounded-[26px] border border-line bg-void shadow-card">
+        <div
+          className={cn(
+            "overflow-hidden border border-line bg-void shadow-card",
+            isMonthly ? "rounded-[18px] sm:rounded-[22px]" : "rounded-[26px]",
+          )}
+        >
           <canvas
             ref={canvasRef}
-            width={REPORT_INFOGRAPHIC_WIDTH}
-            height={REPORT_INFOGRAPHIC_MIN_HEIGHT}
+            width={shownSize.width}
+            height={shownSize.height}
             role="img"
-            aria-label="Infografía de rendimiento de Racha"
-            style={{ aspectRatio: `${REPORT_INFOGRAPHIC_WIDTH} / ${logicalHeight}` }}
+            aria-label={
+              isMonthly
+                ? "Infografía mensual panorámica de rendimiento de Racha"
+                : "Infografía de rendimiento de Racha"
+            }
+            style={{ aspectRatio: `${shownSize.width} / ${shownSize.height}` }}
             className={cn(
               "block h-auto w-full transition-opacity duration-200",
               previewReady ? "opacity-100" : "opacity-0",
@@ -284,6 +372,11 @@ export function ReportInfographicCanvas({
             {description}
           </canvas>
         </div>
+        {isMonthly ? (
+          <p className="mt-2 text-center text-[10.5px] leading-relaxed text-dim xl:hidden">
+            La panorámica se ajusta al ancho disponible. Descarga el PNG para verla a tamaño completo.
+          </p>
+        ) : null}
         <figcaption id={descriptionId} className="sr-only">
           {description}
         </figcaption>

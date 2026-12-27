@@ -1,4 +1,5 @@
-import palette from "./reportPalette.json";
+import reportPalettes from "./reportPalette.json";
+import { MONTH_NAMES_ES, WEEKDAY_SHORT_ES } from "./calendar";
 import {
   formatCop,
   formatCopEquivalent,
@@ -11,8 +12,11 @@ import {
   formatReportMoneyAmount,
   formatReportPercent,
   formatReportR,
+  formatReportRatio,
+  formatReportSignedPercent,
   type PerformanceReport,
   type PerformanceReportDisplayMode,
+  type PerformanceReportPeriod,
   type PerformanceReportRow,
   type PerformanceReportSign,
 } from "./performanceReport";
@@ -23,43 +27,50 @@ import {
  * Todo se dibuja con primitivas de Canvas 2D (texto, degradados y formas): no
  * hay imágenes remotas, SVG externos ni captura del DOM. Así la exportación no
  * puede fallar por CORS ni por hojas de estilo, y las fuentes se cargan de
- * forma explícita antes de pintar. El diseño lógico mide 400 px de ancho y la
- * exportación usa 3× (o 2× en informes extraordinariamente altos).
+ * forma explícita antes de pintar.
+ *
+ * Dos composiciones:
+ *  · Diaria / Semanal: tarjeta vertical compacta de 400 px lógicos (3× = 1200
+ *    px de ancho) con hero y bloque de programa en dos columnas, KPIs en una
+ *    fila y desglose en rejilla de 2 columnas.
+ *  · Mensual: panorámica 1600 × 900 px lógicos (exportable a 1×/2×/3×) con
+ *    tres columnas: resumen ejecutivo, evolución + semanas y rendimiento por
+ *    activo/sesión + extremos del mes.
+ *
+ * La paleta vive en reportPalette.json con variantes "dark" (noche) y "light"
+ * (día). Cada medición y pintura activa la variante solicitada.
  */
 
+export type ReportTheme = "dark" | "light";
+type ReportPalette = typeof reportPalettes.dark;
+
+let palette: ReportPalette = reportPalettes.dark;
+
+/** Paleta de la infografía para el tema resuelto de la aplicación. */
+export function resolveReportPalette(theme: ReportTheme = "dark"): ReportPalette {
+  return theme === "light" ? reportPalettes.light : reportPalettes.dark;
+}
+
+function activatePalette(theme: ReportTheme | undefined): ReportPalette {
+  palette = resolveReportPalette(theme);
+  return palette;
+}
+
 export const REPORT_INFOGRAPHIC_WIDTH = 400;
-export const REPORT_INFOGRAPHIC_MIN_HEIGHT = 720;
-export const REPORT_INFOGRAPHIC_HORIZONTAL_PADDING = 22;
-const CONTENT_WIDTH = REPORT_INFOGRAPHIC_WIDTH - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING * 2;
+export const REPORT_INFOGRAPHIC_MIN_HEIGHT = 430;
+export const REPORT_INFOGRAPHIC_HORIZONTAL_PADDING = 16;
+export const REPORT_INFOGRAPHIC_MONTHLY_WIDTH = 1600;
+export const REPORT_INFOGRAPHIC_MONTHLY_HEIGHT = 900;
 const MAX_EXPORT_CANVAS_HEIGHT = 16_000;
 const DEFAULT_EXPORT_PIXEL_RATIO = 3;
+export const REPORT_MAX_EXPORT_PIXEL_RATIO = 3;
 
 const SANS_FONT = '"Manrope Variable", "Manrope", ui-sans-serif, system-ui, sans-serif';
 const MONO_FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
-const DATE_LINE_HEIGHT = 17;
-const KPI_HEIGHT = 82;
-const KPI_GAP = 7;
-const ROW_GAP = 6;
-const SINGLE_ROW_HEIGHT = 50;
-const BOTH_ROW_HEIGHT = 62;
-const EMPTY_ROW_HEIGHT = 66;
-const FOOTER_PILL_HEIGHT = 37;
-const FOOTER_PILL_GAP = 5;
-const FOOTER_BRAND_HEIGHT = 24;
-const AXI_HERO_ROW_HEIGHT = 18;
-const AXI_HERO_COP_EXTRA = 12;
-const AXI_NOTE_LINE_HEIGHT = 11.5;
-const AXI_FOOTER_BADGE_TOP_OFFSET = 10;
-const AXI_FOOTER_GRID_TOP_OFFSET = 26;
-const AXI_FOOTER_ROW_HEIGHT = 26;
-const AXI_FOOTER_COP_EXTRA = 11;
-const AXI_FOOTER_NOTE_LINE_HEIGHT = 10.5;
-const AXI_FOOTER_BOTTOM_PADDING = 10;
-const TRM_NOTE_LINE_HEIGHT = 10;
+const MINUS = "\u2212";
+
 const AXI_HERO_LOSS_NOTE =
   "Las pérdidas solo afectan tu cuenta base. El Profit Share solo aplica sobre ganancias netas positivas.";
-const AXI_FOOTER_LOSS_NOTE =
-  "Pérdidas solo en tu cuenta base · Profit Share no aplica sobre resultados negativos";
 
 type FontFamily = "sans" | "mono";
 
@@ -71,11 +82,90 @@ type TextStyle = {
   tracking?: number;
 };
 
-type SignStyle = {
-  accent: string;
-  glow: string;
-  fill: string;
-  border: string;
+type PillLayout = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  textX: number;
+  textY: number;
+  fontSize: number;
+  color: string;
+};
+
+export type AxiSceneTone = "ink" | "mint" | "coral" | "mist";
+
+type ProgramRowDraft = {
+  label: string;
+  value: string;
+  tone: AxiSceneTone;
+  copValue?: string;
+};
+
+type ProgramDraft = {
+  badge: string;
+  rows: ProgramRowDraft[];
+  /** La fila destacada (ganancia neta retirable) usa un tamaño mayor. */
+  emphasisIndex: number;
+  noteText: string | null;
+};
+
+type ProgramCellLayout = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  labelLines: string[];
+  labelSize: number;
+  labelLineHeight: number;
+  value: string;
+  valueSize: number;
+  valueY: number;
+  tone: AxiSceneTone;
+  copValue?: string;
+  copSize?: number;
+  copY?: number;
+};
+
+export type ProgramSceneLayout = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+  badge: string;
+  badgeX: number;
+  badgeY: number;
+  badgeSize: number;
+  cells: ProgramCellLayout[];
+  noteY: number | null;
+  noteLines: string[];
+  noteSize: number;
+  noteLineHeight: number;
+};
+
+type ProgramSceneOptions = {
+  x: number;
+  y: number;
+  width: number;
+  radius: number;
+  paddingX: number;
+  paddingY: number;
+  badgeStart: number;
+  badgeMin: number;
+  badgeGap: number;
+  labelSize: number;
+  valueStart: number;
+  emphasisValueStart: number;
+  valueMin: number;
+  copStart: number;
+  copMin: number;
+  rowGap: number;
+  colGap: number;
+  noteSize: number;
+  noteLineHeight: number;
+  noteGap: number;
 };
 
 type KpiScene = {
@@ -87,97 +177,179 @@ type KpiScene = {
   subColor: string;
 };
 
-export type AxiSceneTone = "ink" | "mint" | "coral" | "mist";
-
-export type AxiSceneRow = {
-  label: string;
-  value: string;
-  tone: AxiSceneTone;
-  /** Equivalente en COP debajo del importe USD cuando la conversión está activa. */
-  copValue?: string;
-};
-
-export type AxiHeroLayout = {
-  dividerY: number;
-  badgeY: number;
-  badgeSize: number;
-  rowsTop: number;
-  rowHeight: number;
-  /** Top absoluto de cada fila (las filas con COP son más altas). */
-  rowTops: number[];
-  rows: AxiSceneRow[];
-  noteY: number | null;
-  noteLines: string[];
-};
-
-export type AxiFooterLayout = {
-  top: number;
-  height: number;
-  rowHeight: number;
-  badgeSize: number;
-  rows: AxiSceneRow[];
-  noteLines: string[];
-};
-
-export type ReportInfographicRowLayout = {
-  top: number;
+type PortraitRowLayout = {
+  x: number;
+  y: number;
+  width: number;
   height: number;
   row: PerformanceReportRow;
 };
 
-export type ReportInfographicLayout = {
+export type PortraitInfographicLayout = {
+  kind: "portrait";
+  period: "daily" | "weekly";
   width: number;
   height: number;
+  theme: ReportTheme;
+
   topRowTop: number;
+  brandMarkSize: number;
+  brandTextSize: number;
+  labelPill: PillLayout;
+
   titleY: number;
   titleFontSize: number;
-  dateText: string;
+
   dateLines: string[];
   dateY: number;
   dateFontSize: number;
-  metaTop: number;
-  metaHeight: number;
-  accountLines: string[];
+  dateLineHeight: number;
+
+  accountText: string;
+  accountX: number;
+  accountY: number;
+  accountFontSize: number;
+
   heroTop: number;
   heroHeight: number;
+  heroPadX: number;
+  heroEyebrowText: string;
   heroEyebrowY: number;
+  heroEyebrowSize: number;
+  heroLeftX: number;
+  heroLeftWidth: number;
   heroMainTop: number;
   heroMainSize: number;
   heroSecondaryTop: number | null;
   heroSecondarySize: number | null;
-  /** Línea «≈ $… COP» debajo del resultado neto (solo en USD o Ambos). */
   heroCopTop: number | null;
   heroCopSize: number | null;
   heroAssetsLabelY: number;
   heroAssetsY: number;
   heroAssetLines: string[];
   heroAssetLineHeight: number;
+  heroAssetFontSize: number;
+  program: ProgramSceneLayout | null;
+
   kpiTop: number;
+  kpiHeight: number;
+  kpiGap: number;
   kpiWidth: number;
   kpiItems: KpiScene[];
+
   sectionTitleY: number;
-  rows: ReportInfographicRowLayout[];
-  emptyTop: number;
-  emptyHeight: number;
+  rows: PortraitRowLayout[];
+  empty: { x: number; y: number; width: number; height: number } | null;
+
   footerTop: number;
-  efficiencyPillTop: number;
-  balancePillTop: number;
-  footerBrandTop: number;
+  footerSummaryText: string;
+  footerSummaryY: number;
+  footerSummarySize: number;
+  brandTop: number;
+  footerBrandMarkSize: number;
+  footerBrandTextSize: number;
+  statusPill: PillLayout;
+  trmNoteY: number | null;
   trmNoteLines: string[];
-  trmNoteTop: number | null;
-  /** Proyección Axi Select dentro de la tarjeta principal (hero). */
-  axiHero: AxiHeroLayout | null;
-  /** Resumen Prop Firm en etapa Fondeada dentro del hero; null si no aplica. */
-  propFirmHero: AxiHeroLayout | null;
-  /** Bloque Axi Select del pie; null si la cuenta no es del programa. */
-  axiFooter: AxiFooterLayout | null;
+  trmNoteFontSize: number;
+  trmNoteLineHeight: number;
 };
+
+type MonthlyTextCommand = {
+  text: string;
+  x: number;
+  y: number;
+  size: number;
+  weight: number;
+  family?: FontFamily;
+  color: string;
+  tracking?: number;
+  align?: CanvasTextAlign;
+};
+
+type MonthlyPanelCommand = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+  fill: string;
+  border?: string;
+  lineWidth?: number;
+};
+
+type MonthlyBarCommand = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  radius: number;
+  color: string;
+};
+
+type MonthlyDotCommand = {
+  cx: number;
+  cy: number;
+  r: number;
+  color: string;
+};
+
+type MonthlyLineCommand = {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  width: number;
+  dash?: number[];
+};
+
+type MonthlyChartScene = {
+  plotX: number;
+  plotY: number;
+  plotWidth: number;
+  plotHeight: number;
+  points: Array<{
+    x: number;
+    y: number;
+    day: number;
+    trades: number;
+    equityUsd: number;
+  }>;
+  yTicks: Array<{ value: number; y: number }>;
+  baselineY: number;
+  accent: string;
+  hasActivity: boolean;
+};
+
+type MonthlyScene = {
+  panels: MonthlyPanelCommand[];
+  bars: MonthlyBarCommand[];
+  dots: MonthlyDotCommand[];
+  texts: MonthlyTextCommand[];
+  lines: MonthlyLineCommand[];
+  chart: MonthlyChartScene | null;
+};
+
+export type MonthlyInfographicLayout = {
+  kind: "monthly";
+  period: "monthly";
+  width: number;
+  height: number;
+  theme: ReportTheme;
+  scene: MonthlyScene;
+  program: ProgramSceneLayout | null;
+};
+
+export type ReportInfographicLayout = PortraitInfographicLayout | MonthlyInfographicLayout;
 
 export type ReportInfographicRenderOptions = {
   displayMode: PerformanceReportDisplayMode;
   pixelRatio: number;
   /** Preferencia de conversión a COP; ausente/null = sin equivalentes. */
   cop?: CopConversion | null;
+  /** Tema de la infografía. Por defecto, noche (compatibilidad histórica). */
+  theme?: ReportTheme;
 };
 
 function fontFor(family: FontFamily): string {
@@ -317,7 +489,12 @@ function drawFill(
   ctx.fill();
 }
 
-function signStyle(sign: PerformanceReportSign): SignStyle {
+function signStyle(sign: PerformanceReportSign): {
+  accent: string;
+  glow: string;
+  fill: string;
+  border: string;
+} {
   if (sign === "positive") {
     return {
       accent: palette.mintBright,
@@ -363,6 +540,21 @@ function axiToneColor(tone: AxiSceneTone): string {
 function signOfValue(value: number): PerformanceReportSign {
   if (Math.abs(value) <= 1e-9) return "flat";
   return value > 0 ? "positive" : "negative";
+}
+
+/** Convierte un hex de la paleta en rgba para degradados y puntos suaves. */
+function colorWithAlpha(color: string, alpha: number): string {
+  const value = color.trim();
+  const short = /^#([0-9a-fA-F]{3})$/.exec(value);
+  const long = /^#([0-9a-fA-F]{6})$/.exec(value);
+  let hex: string | null = null;
+  if (long) hex = long[1];
+  else if (short) hex = short[1].split("").map((part) => part + part).join("");
+  if (!hex) return color;
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha))})`;
 }
 
 function drawBrandMark(
@@ -422,155 +614,383 @@ function drawTrackedText(
 }
 
 /* ========================================================================== */
-/*  Escena / medición                                                         */
+/*  Bloques de programa (Axi Select / Prop Firm) y resumen de cuenta           */
 /* ========================================================================== */
 
-/**
- * Calcula todos los puntos de la composición. Se usa tanto para reservar el
- * canvas como para pintar, de modo que la altura descargada coincide siempre
- * con el contenido real (incluida una lista diaria larga).
- */
-export function computeReportInfographicLayout(
+function resolveProgramDraft(report: PerformanceReport, cop: CopConversion | null): ProgramDraft | null {
+  const axi = report.axiSelect;
+  if (axi) {
+    const rows: ProgramRowDraft[] = [
+      {
+        label: "PNL DE LA CUENTA BASE",
+        value: formatReportMoney(axi.basePnlUsd, report.currency),
+        tone: axiToneForValue(axi.basePnlUsd),
+      },
+      {
+        label: "CAPITAL DE ASIGNACIÓN SIMULADO",
+        value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
+        tone: "ink",
+      },
+      {
+        label: "PNL DE ASIGNACIÓN",
+        value: formatReportMoney(axi.pnlAsignacion, report.currency),
+        tone: axiToneForValue(axi.pnlAsignacion),
+      },
+      {
+        label: "GANANCIA NETA RETIRABLE (PROFIT SHARE)",
+        value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
+        tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
+        copValue: cop ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm) : undefined,
+      },
+    ];
+    return {
+      badge: axi.badgeLabel,
+      rows,
+      emphasisIndex: 3,
+      noteText: axi.esNegativo ? AXI_HERO_LOSS_NOTE : null,
+    };
+  }
+
+  if (report.propFirm) {
+    const propFirm = report.propFirm;
+    const propFirmPayoutLabel =
+      propFirm.payoutFrequency === "monthly"
+        ? "Mensual"
+        : propFirm.payoutFrequency === "ondemand"
+          ? "A demanda"
+          : "Quincenal";
+    const propFirmHeroRows: ProgramRowDraft[] = [
+      {
+        label: "GANANCIA NETA RETIRABLE (PROFIT SPLIT)",
+        value: formatReportMoney(propFirm.netWithdrawableUsd, report.currency),
+        tone: propFirm.netWithdrawableUsd > 0 ? "mint" : "ink",
+        copValue: cop ? formatCopEquivalent(propFirm.netWithdrawableUsd, cop.trm) : undefined,
+      },
+      {
+        label: "GANANCIA DEL PERÍODO",
+        value: formatReportMoney(propFirm.pnlUsd, report.currency),
+        tone: axiToneForValue(propFirm.pnlUsd),
+      },
+      {
+        label: "PROFIT SPLIT",
+        value: formatReportPercent(propFirm.profitSplit * 100),
+        tone: "ink",
+      },
+      {
+        label: "FRECUENCIA DE PAGO",
+        value: propFirmPayoutLabel,
+        tone: "mist",
+      },
+    ];
+    return {
+      badge: report.propFirm.badgeLabel,
+      rows: propFirmHeroRows,
+      emphasisIndex: 0,
+      noteText: null,
+    };
+  }
+  return null;
+}
+
+function resolveAccountSummaryDraft(report: PerformanceReport): ProgramDraft {
+  const rows: ProgramRowDraft[] = [
+    {
+      label: "CUENTA",
+      value: report.accountName,
+      tone: "ink",
+    },
+    {
+      label: "CAPITAL BASE",
+      value: formatReportMoneyAmount(report.capitalBase, report.currency),
+      tone: "ink",
+    },
+    {
+      label: "RIESGO POR OPERACIÓN",
+      value: formatReportPercent(report.riskPerOperation * 100),
+      tone: "ink",
+    },
+    {
+      label: "MODALIDAD",
+      value: report.compounding ? "Interés compuesto" : "Riesgo fijo",
+      tone: "mist",
+    },
+  ];
+  return {
+    badge: "RESUMEN DE LA CUENTA",
+    rows,
+    emphasisIndex: -1,
+    noteText: null,
+  };
+}
+
+function buildProgramScene(
+  ctx: CanvasRenderingContext2D,
+  draft: ProgramDraft,
+  options: ProgramSceneOptions,
+): ProgramSceneLayout {
+  const innerX = options.x + options.paddingX;
+  const innerWidth = options.width - options.paddingX * 2;
+  const badgeSize = fitTextSize(
+    ctx,
+    draft.badge,
+    innerWidth,
+    options.badgeStart,
+    options.badgeMin,
+    600,
+    "mono",
+    0.45,
+  );
+  const badgeY = options.y + options.paddingY;
+  const rowsTop = badgeY + badgeSize * 1.3 + options.badgeGap;
+  const cellWidth = (innerWidth - options.colGap) / 2;
+  const labelLineHeight = options.labelSize * 1.35;
+
+  const rawCells = draft.rows.map((row, index) => {
+    const col = index % 2;
+    const gridRow = Math.floor(index / 2);
+    const emphasis = index === draft.emphasisIndex;
+    const valueSize = fitTextSize(
+      ctx,
+      row.value,
+      cellWidth,
+      emphasis ? options.emphasisValueStart : options.valueStart,
+      options.valueMin,
+      700,
+      "sans",
+      -0.2,
+    );
+    const labelLines = wrapText(ctx, row.label, cellWidth, {
+      size: options.labelSize,
+      weight: 600,
+      family: "mono",
+      color: palette.dim,
+      tracking: 0.3,
+    });
+    const copSize = row.copValue
+      ? fitTextSize(ctx, row.copValue, cellWidth, options.copStart, options.copMin, 600, "sans", -0.1)
+      : null;
+    const height =
+      labelLines.length * labelLineHeight +
+      2 +
+      valueSize * 1.15 +
+      (copSize !== null ? 2 + copSize * 1.2 : 0);
+    return { row, col, gridRow, valueSize, labelLines, copSize, height };
+  });
+
+  const rowHeights = [0, 0];
+  for (const cell of rawCells) {
+    rowHeights[cell.gridRow] = Math.max(rowHeights[cell.gridRow] ?? 0, cell.height);
+  }
+  const rowTops = [rowsTop, rowsTop + (rowHeights[0] ?? 0) + options.rowGap];
+  const rowsBottom = rowTops[1] + (rowHeights[1] ?? 0);
+
+  const cells: ProgramCellLayout[] = rawCells.map((cell) => {
+    const x = innerX + cell.col * (cellWidth + options.colGap);
+    const y = rowTops[cell.gridRow];
+    const valueY = y + cell.labelLines.length * labelLineHeight + 2;
+    return {
+      x,
+      y,
+      width: cellWidth,
+      height: cell.height,
+      labelLines: cell.labelLines,
+      labelSize: options.labelSize,
+      labelLineHeight,
+      value: cell.row.value,
+      valueSize: cell.valueSize,
+      valueY,
+      tone: cell.row.tone,
+      copValue: cell.row.copValue,
+      copSize: cell.copSize ?? undefined,
+      copY: cell.copSize !== null ? valueY + cell.valueSize * 1.15 + 2 : undefined,
+    };
+  });
+
+  let noteLines: string[] = [];
+  let noteY: number | null = null;
+  let bottom = rowsBottom;
+  if (draft.noteText) {
+    noteLines = wrapText(ctx, draft.noteText, innerWidth, {
+      size: options.noteSize,
+      weight: 550,
+      color: palette.mist,
+    });
+    noteY = rowsBottom + options.noteGap;
+    bottom = noteY + noteLines.length * options.noteLineHeight;
+  }
+
+  return {
+    x: options.x,
+    y: options.y,
+    width: options.width,
+    height: bottom + options.paddingY - options.y,
+    radius: options.radius,
+    badge: draft.badge,
+    badgeX: innerX,
+    badgeY,
+    badgeSize,
+    cells,
+    noteY,
+    noteLines,
+    noteSize: options.noteSize,
+    noteLineHeight: options.noteLineHeight,
+  };
+}
+
+function drawProgramScene(ctx: CanvasRenderingContext2D, scene: ProgramSceneLayout): void {
+  drawPanel(
+    ctx,
+    scene.x,
+    scene.y,
+    scene.width,
+    scene.height,
+    scene.radius,
+    palette.cardFill,
+    palette.cardBorder,
+  );
+  drawTrackedText(ctx, scene.badge, scene.badgeX, scene.badgeY, {
+    size: scene.badgeSize,
+    weight: 600,
+    family: "mono",
+    color: palette.mint,
+    tracking: 0.45,
+  });
+
+  for (const cell of scene.cells) {
+    cell.labelLines.forEach((line, index) => {
+      drawTrackedText(ctx, line, cell.x, cell.y + index * cell.labelLineHeight, {
+        size: cell.labelSize,
+        weight: 600,
+        family: "mono",
+        color: palette.dim,
+        tracking: 0.3,
+      });
+    });
+    drawTrackedText(ctx, cell.value, cell.x, cell.valueY, {
+      size: cell.valueSize,
+      weight: 700,
+      color: axiToneColor(cell.tone),
+      tracking: -0.2,
+    });
+    if (cell.copValue && cell.copSize && cell.copY !== undefined) {
+      drawTrackedText(ctx, cell.copValue, cell.x, cell.copY, {
+        size: cell.copSize,
+        weight: 600,
+        color: palette.mist,
+        tracking: -0.1,
+      });
+    }
+  }
+
+  if (scene.noteY !== null) {
+    scene.noteLines.forEach((line, index) => {
+      drawTrackedText(ctx, line, scene.badgeX, scene.noteY! + index * scene.noteLineHeight, {
+        size: scene.noteSize,
+        weight: 550,
+        color: palette.mist,
+      });
+    });
+  }
+}
+
+/* ========================================================================== */
+/*  Composición vertical compacta (Diaria / Semanal)                          */
+/* ========================================================================== */
+
+function computePortraitLayout(
   ctx: CanvasRenderingContext2D,
   report: PerformanceReport,
-  options: { displayMode: PerformanceReportDisplayMode; cop?: CopConversion | null },
-): ReportInfographicLayout {
+  options: { displayMode: PerformanceReportDisplayMode; cop?: CopConversion | null; theme?: ReportTheme },
+): PortraitInfographicLayout {
   const { displayMode } = options;
+  const theme: ReportTheme = options.theme ?? "dark";
   const cop = resolveCopConversion(options.cop, report.currency);
   const summary = report.summary;
-  const axi = report.axiSelect;
-  const axiHeroRows: AxiSceneRow[] = axi
-    ? [
-        {
-          label: "PNL DE LA CUENTA BASE",
-          value: formatReportMoney(axi.basePnlUsd, report.currency),
-          tone: axiToneForValue(axi.basePnlUsd),
-        },
-        {
-          label: "CAPITAL DE ASIGNACIÓN SIMULADO",
-          value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
-          tone: "ink",
-        },
-        {
-          label: "PNL DE ASIGNACIÓN",
-          value: formatReportMoney(axi.pnlAsignacion, report.currency),
-          tone: axiToneForValue(axi.pnlAsignacion),
-        },
-        {
-          label: "GANANCIA NETA RETIRABLE (PROFIT SHARE)",
-          value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
-          tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
-          copValue: cop
-            ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm)
-            : undefined,
-        },
-      ]
-    : [];
-  const axiFooterRows: AxiSceneRow[] = axi
-    ? [
-        {
-          label: "PNL CUENTA BASE",
-          value: formatReportMoney(axi.basePnlUsd, report.currency),
-          tone: axiToneForValue(axi.basePnlUsd),
-        },
-        {
-          label: "CAPITAL DE ASIGNACIÓN",
-          value: formatReportMoneyAmount(axi.capitalAsignacion, report.currency),
-          tone: "ink",
-        },
-        {
-          label: "PNL DE ASIGNACIÓN",
-          value: formatReportMoney(axi.pnlAsignacion, report.currency),
-          tone: axiToneForValue(axi.pnlAsignacion),
-        },
-        {
-          label: "GANANCIA NETA RETIRABLE",
-          value: formatReportMoney(axi.gananciaNetaRetirable, report.currency),
-          tone: axi.gananciaNetaRetirable > 0 ? "mint" : "ink",
-          copValue: cop
-            ? formatCopEquivalent(axi.gananciaNetaRetirable, cop.trm)
-            : undefined,
-        },
-      ]
-    : [];
-  const propFirm = report.propFirm;
-  const propFirmPayoutLabel = propFirm
-    ? propFirm.payoutFrequency === "monthly"
-      ? "Mensual"
-      : propFirm.payoutFrequency === "ondemand"
-        ? "A demanda"
-        : "Quincenal"
-    : "";
-  const propFirmHeroRows: AxiSceneRow[] = propFirm
-    ? [
-        {
-          label: "GANANCIA NETA RETIRABLE (PROFIT SPLIT)",
-          value: formatReportMoney(propFirm.netWithdrawableUsd, report.currency),
-          tone: propFirm.netWithdrawableUsd > 0 ? "mint" : "ink",
-          copValue: cop
-            ? formatCopEquivalent(propFirm.netWithdrawableUsd, cop.trm)
-            : undefined,
-        },
-        {
-          label: "GANANCIA DEL PERÍODO",
-          value: formatReportMoney(propFirm.pnlUsd, report.currency),
-          tone: axiToneForValue(propFirm.pnlUsd),
-        },
-        {
-          label: "PROFIT SPLIT",
-          value: formatReportPercent(propFirm.profitSplit * 100),
-          tone: "ink",
-        },
-        {
-          label: "FRECUENCIA DE PAGO",
-          value: propFirmPayoutLabel,
-          tone: "mist",
-        },
-      ]
-    : [];
-  const trmNoteLines = cop
-    ? wrapText(
-        ctx,
-        `TRM aplicada: ${formatCop(cop.trm)} por USD · conversión referencial`,
-        CONTENT_WIDTH,
-        { size: 7.8, weight: 550, color: palette.mist },
-      )
-    : [];
-  let cursor = 22;
+  const width = REPORT_INFOGRAPHIC_WIDTH;
+  const pad = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
+  const contentWidth = width - pad * 2;
 
   /* Cabecera --------------------------------------------------------------- */
-  const topRowTop = cursor;
-  cursor += 24 + 17;
+  const topRowTop = 10;
+  const brandMarkSize = 18;
+  const brandTextSize = 15.2;
 
+  const labelStyle: TextStyle = {
+    size: 7.2,
+    weight: 600,
+    family: "mono",
+    color: palette.mint,
+    tracking: 0.7,
+  };
+  const labelWidth = measureWithStyle(ctx, report.reportLabel, labelStyle);
+  const labelPill: PillLayout = {
+    x: width - pad - (labelWidth + 18),
+    y: topRowTop,
+    width: labelWidth + 18,
+    height: 18,
+    text: report.reportLabel,
+    textX: 0,
+    textY: topRowTop + 5.4,
+    fontSize: 7.2,
+    color: palette.mint,
+  };
+  labelPill.textX = labelPill.x + 9;
+
+  // La cuenta comparte la fila de marca e informe: así la cabecera ocupa una
+  // línea menos sin perder la identificación de la cuenta.
+  const accountFontSize = 8.5;
+  const brandLockupWidth =
+    brandMarkSize +
+    8 +
+    measureWithStyle(ctx, "racha.", {
+      size: brandTextSize,
+      weight: 800,
+      tracking: -brandTextSize * 0.045,
+    });
+  const accountX = pad + brandLockupWidth + 10;
+  const accountAvailableWidth = Math.max(0, labelPill.x - accountX - 8);
+  const accountText = truncateText(
+    ctx,
+    `Cuenta · ${report.accountName}`,
+    accountAvailableWidth,
+    { size: accountFontSize, weight: 650, color: palette.ink },
+  );
+  const accountY = topRowTop + (brandMarkSize - accountFontSize * 1.16) / 2;
+
+  let cursor = topRowTop + brandMarkSize + 4;
   const titleY = cursor;
-  const titleFontSize = fitTextSize(ctx, report.title, CONTENT_WIDTH, 29, 23, 700, "sans", -0.9);
-  cursor += titleFontSize * 1.16 + 6;
+  const titleFontSize = fitTextSize(ctx, report.title, contentWidth, 25, 18, 700, "sans", -0.8);
+  cursor += titleFontSize * 1.12 + 2;
 
   const dateText = `${report.periodLabel} · Hora Bogotá (UTC−5)`;
-  const dateFontSize = 12.3;
-  const dateStyle: TextStyle = { size: dateFontSize, weight: 500, color: palette.mist };
-  const dateLines = wrapText(ctx, dateText, CONTENT_WIDTH, dateStyle);
+  const dateFontSize = 10.1;
+  const dateLineHeight = 13;
+  const dateLines = wrapText(ctx, dateText, contentWidth, {
+    size: dateFontSize,
+    weight: 500,
+    color: palette.mist,
+  });
   const dateY = cursor;
-  cursor += dateLines.length * DATE_LINE_HEIGHT + 11;
+  cursor += dateLines.length * dateLineHeight + 4;
 
-  const accountStyle: TextStyle = { size: 10.2, weight: 650, color: palette.ink };
-  const wrappedAccount = wrapText(ctx, report.accountName, 208, accountStyle);
-  const accountLines = wrappedAccount.slice(0, 3);
-  if (wrappedAccount.length > 3) {
-    accountLines[2] = truncateText(ctx, wrappedAccount.slice(2).join(" "), 208, accountStyle);
-  }
-  const metaTop = cursor;
-  const metaHeight = 42 + (accountLines.length - 1) * 13;
-  cursor += metaHeight + 16;
-
-  /* Hero ------------------------------------------------------------------ */
+  /* Hero + programa -------------------------------------------------------- */
   const heroTop = cursor;
-  const heroInnerX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING + 18;
-  const heroInnerWidth = CONTENT_WIDTH - 36;
-  let heroY = heroTop + 15;
+  const heroPadX = 13;
+  const heroInnerX = pad + heroPadX;
+  const heroInnerWidth = contentWidth - heroPadX * 2;
+  const hasProgram = Boolean(report.axiSelect || report.propFirm);
+  const heroLeftX = heroInnerX;
+  const heroLeftWidth = hasProgram ? 144 : heroInnerWidth;
+  const programWidth = hasProgram ? heroInnerWidth - heroLeftWidth - 10 : 0;
+  const programX = hasProgram ? heroInnerX + heroLeftWidth + 10 : 0;
 
+  let heroY = heroTop + 10;
+  const heroEyebrowText = report.axiSelect
+    ? "PNL DE LA CUENTA BASE · PERÍODO"
+    : "RESULTADO NETO DEL PERÍODO";
+  const heroEyebrowSize = 7.2;
   const heroEyebrowY = heroY;
-  heroY += 11 + 5;
+  heroY += 8.5 + 3.5;
 
   const heroMainTop = heroY;
   let heroMainSize: number;
@@ -583,193 +1003,119 @@ export function computeReportInfographicLayout(
     heroMainSize = fitTextSize(
       ctx,
       formatReportR(summary.totalR),
-      heroInnerWidth,
-      48,
-      31,
+      heroLeftWidth,
+      34,
+      16,
       750,
       "sans",
-      -1.3,
+      -1.0,
     );
-    heroY += heroMainSize * 1.04 + 2;
+    heroY += heroMainSize * 1.05 + 1;
     heroSecondaryTop = heroY;
-
-    const secondaryText = formatReportMoney(summary.totalUsd, report.currency);
     heroSecondarySize = fitTextSize(
       ctx,
-      secondaryText,
-      heroInnerWidth,
-      25,
-      17,
+      formatReportMoney(summary.totalUsd, report.currency),
+      heroLeftWidth,
+      18,
+      10,
       650,
       "sans",
-      -0.35,
+      -0.3,
     );
-    heroY += heroSecondarySize * 1.14;
+    heroY += heroSecondarySize * 1.12;
   } else {
     const primaryText =
       displayMode === "R"
         ? formatReportR(summary.totalR)
         : formatReportMoney(summary.totalUsd, report.currency);
-    heroMainSize = fitTextSize(ctx, primaryText, heroInnerWidth, 60, 36, 750, "sans", -1.8);
+    heroMainSize = fitTextSize(
+      ctx,
+      primaryText,
+      heroLeftWidth,
+      42,
+      16,
+      750,
+      "sans",
+      displayMode === "R" ? -1.4 : -0.9,
+    );
     heroY += heroMainSize * 1.04;
   }
 
   if (cop && (displayMode === "USD" || displayMode === "BOTH")) {
-    heroY += 5;
+    heroY += 3;
     heroCopTop = heroY;
     heroCopSize = fitTextSize(
       ctx,
       formatCopEquivalent(summary.totalUsd, cop.trm),
-      heroInnerWidth,
-      14,
-      10.5,
+      heroLeftWidth,
+      11.5,
+      8,
       650,
       "sans",
-      -0.15,
+      -0.1,
     );
     heroY += heroCopSize * 1.2;
   }
 
-  heroY += 12;
+  heroY += 5;
   const heroAssetsLabelY = heroY;
-  heroY += 10 + 5;
-
+  heroY += 7.6 + 2.5;
   const assetText =
     report.operatedAssets.length > 0
       ? report.operatedAssets.join(" · ")
       : "Sin activos operados";
-  const heroAssetLineHeight = 14;
-  const heroAssetLines = wrapText(ctx, assetText, heroInnerWidth, {
-    size: 10.2,
+  const heroAssetFontSize = 8.9;
+  const heroAssetLineHeight = 10.8;
+  const heroAssetLines = wrapText(ctx, assetText, heroLeftWidth, {
+    size: heroAssetFontSize,
     weight: 600,
     color: palette.ink,
   });
   const heroAssetsY = heroY;
-  const heroAssetsBottom = heroY + heroAssetLines.length * heroAssetLineHeight;
-  let axiHero: AxiHeroLayout | null = null;
-  let propFirmHero: AxiHeroLayout | null = null;
-  const measureHeroRows = (rows: AxiSceneRow[], rowsTop: number) => {
-    const rowTops: number[] = [];
-    let bottom = rowsTop;
-    for (const row of rows) {
-      rowTops.push(bottom);
-      bottom += AXI_HERO_ROW_HEIGHT + (row.copValue ? AXI_HERO_COP_EXTRA : 0);
-    }
-    return { rowTops, bottom };
-  };
-  if (axi) {
-    const dividerY = heroAssetsBottom + 5;
-    const badgeY = dividerY + 11;
-    const badgeSize = fitTextSize(
-      ctx,
-      axi.badgeLabel,
-      heroInnerWidth,
-      8,
-      6.4,
-      600,
-      "mono",
-      0.45,
-    );
-    const rowsTop = badgeY + 10 + 7;
-    const measuredRows = measureHeroRows(axiHeroRows, rowsTop);
-    let noteY: number | null = null;
-    let noteLines: string[] = [];
-    let bottom = measuredRows.bottom;
-    if (axi.esNegativo) {
-      noteY = bottom + 4;
-      noteLines = wrapText(ctx, AXI_HERO_LOSS_NOTE, heroInnerWidth, {
-        size: 8.2,
-        weight: 550,
-        color: palette.mist,
+  heroY += heroAssetLines.length * heroAssetLineHeight;
+  const heroLeftBottom = heroY;
+
+  let program: ProgramSceneLayout | null = null;
+  if (hasProgram) {
+    const draft = resolveProgramDraft(report, cop);
+    if (draft) {
+      program = buildProgramScene(ctx, draft, {
+        x: programX,
+        y: heroTop + 10,
+        width: programWidth,
+        radius: 11,
+        paddingX: 8,
+        paddingY: 8,
+        badgeStart: 6.6,
+        badgeMin: 5.2,
+        badgeGap: 5,
+        labelSize: 5.8,
+        valueStart: 9.4,
+        emphasisValueStart: 10.8,
+        valueMin: 6.2,
+        copStart: 7.6,
+        copMin: 5.6,
+        rowGap: 3,
+        colGap: 7,
+        noteSize: 6.8,
+        noteLineHeight: 8.8,
+        noteGap: 3,
       });
-      bottom = noteY + noteLines.length * AXI_NOTE_LINE_HEIGHT;
     }
-    heroY = bottom + 15;
-    axiHero = {
-      dividerY,
-      badgeY,
-      badgeSize,
-      rowsTop,
-      rowHeight: AXI_HERO_ROW_HEIGHT,
-      rowTops: measuredRows.rowTops,
-      rows: axiHeroRows,
-      noteY,
-      noteLines,
-    };
-  } else if (propFirm) {
-    const dividerY = heroAssetsBottom + 5;
-    const badgeY = dividerY + 11;
-    const badgeSize = fitTextSize(
-      ctx,
-      propFirm.badgeLabel,
-      heroInnerWidth,
-      8,
-      6.4,
-      600,
-      "mono",
-      0.45,
-    );
-    const rowsTop = badgeY + 10 + 7;
-    const measuredRows = measureHeroRows(propFirmHeroRows, rowsTop);
-    const bottom = measuredRows.bottom;
-    heroY = bottom + 15;
-    propFirmHero = {
-      dividerY,
-      badgeY,
-      badgeSize,
-      rowsTop,
-      rowHeight: AXI_HERO_ROW_HEIGHT,
-      rowTops: measuredRows.rowTops,
-      rows: propFirmHeroRows,
-      noteY: null,
-      noteLines: [],
-    };
-  } else {
-    heroY = heroAssetsBottom + 15;
   }
-  const heroHeight = heroY - heroTop;
-  cursor = heroTop + heroHeight + 14;
+  const heroContentBottom = Math.max(
+    heroLeftBottom,
+    program ? program.y + program.height : heroTop,
+  );
+  const heroHeight = heroContentBottom + 8 - heroTop;
+  cursor = heroTop + heroHeight + 6;
 
-  const axiFooterNoteLines =
-    axi && axi.esNegativo
-      ? wrapText(ctx, AXI_FOOTER_LOSS_NOTE, CONTENT_WIDTH - 28, {
-          size: 7.5,
-          weight: 550,
-          color: palette.mist,
-        })
-      : [];
-  const axiFooterRowHeight =
-    AXI_FOOTER_ROW_HEIGHT +
-    (axiFooterRows.some((row) => Boolean(row.copValue)) ? AXI_FOOTER_COP_EXTRA : 0);
-  const axiFooterDraft: Omit<AxiFooterLayout, "top"> | null = axi
-    ? {
-        height:
-          AXI_FOOTER_GRID_TOP_OFFSET +
-          axiFooterRowHeight * 2 +
-          (axiFooterNoteLines.length > 0
-            ? 4 + axiFooterNoteLines.length * AXI_FOOTER_NOTE_LINE_HEIGHT
-            : 0) +
-          AXI_FOOTER_BOTTOM_PADDING,
-        rowHeight: axiFooterRowHeight,
-        badgeSize: fitTextSize(
-          ctx,
-          axi.badgeLabel,
-          CONTENT_WIDTH - 28,
-          7.6,
-          6.4,
-          600,
-          "mono",
-          0.45,
-        ),
-        rows: axiFooterRows,
-        noteLines: axiFooterNoteLines,
-      }
-    : null;
-
-  /* KPI ------------------------------------------------------------------- */
+  /* KPIs ------------------------------------------------------------------- */
   const kpiTop = cursor;
-  const kpiWidth = (CONTENT_WIDTH - KPI_GAP * 3) / 4;
-  const kpiInnerWidth = kpiWidth - 18;
+  const kpiGap = 6;
+  const kpiHeight = 50;
+  const kpiWidth = (contentWidth - kpiGap * 3) / 4;
+  const kpiInnerWidth = kpiWidth - 16;
 
   const kpiRaw: Array<{
     label: string;
@@ -782,28 +1128,28 @@ export function computeReportInfographicLayout(
       label: "TRADES",
       value: String(summary.totalTrades),
       sub: summary.totalTrades === 1 ? "operación" : "operaciones",
-      valueStart: 21,
+      valueStart: 20,
       subColor: palette.mist,
     },
     {
       label: "GANADOS",
       value: String(summary.wins),
       sub: formatReportR(summary.grossProfitR),
-      valueStart: 21,
+      valueStart: 20,
       subColor: summary.wins > 0 ? palette.mint : palette.dim,
     },
     {
       label: "PERDIDOS",
       value: String(summary.losses),
       sub: formatReportR(-summary.grossLossR),
-      valueStart: 21,
+      valueStart: 20,
       subColor: summary.losses > 0 ? palette.coral : palette.dim,
     },
     {
       label: "WIN RATE",
       value: summary.winRateLabel,
       sub: summary.proportionLabel,
-      valueStart: 17.5,
+      valueStart: 18.5,
       subColor: palette.dim,
     },
   ];
@@ -812,85 +1158,142 @@ export function computeReportInfographicLayout(
     value: item.value,
     sub: item.sub,
     valueSize: fitTextSize(ctx, item.value, kpiInnerWidth, item.valueStart, 11.5, 700, "sans", -0.45),
-    subSize: fitTextSize(ctx, item.sub, kpiInnerWidth, 8.6, 6.8, 600, "sans"),
+    subSize: fitTextSize(ctx, item.sub, kpiInnerWidth, 7.9, 6.4, 600, "sans"),
     subColor: item.subColor,
   }));
-  cursor += KPI_HEIGHT + 21;
+  cursor += kpiHeight + 6;
 
-  /* Desglose -------------------------------------------------------------- */
+  /* Desglose en rejilla de 2 columnas -------------------------------------- */
   const sectionTitleY = cursor;
-  cursor += 12 + 9;
+  cursor += 9 + 4;
 
-  const rowHeight = displayMode === "BOTH" ? BOTH_ROW_HEIGHT : SINGLE_ROW_HEIGHT;
-  const rows: ReportInfographicRowLayout[] = [];
+  const rowHeight = displayMode === "BOTH" ? 39 : 35;
+  const gridGap = 5;
+  const cellWidth = (contentWidth - gridGap) / 2;
+  const rows: PortraitRowLayout[] = [];
   for (let index = 0; index < report.breakdown.length; index += 1) {
+    const col = index % 2;
+    const gridRow = Math.floor(index / 2);
     rows.push({
-      top: cursor,
+      x: pad + col * (cellWidth + gridGap),
+      y: cursor + gridRow * (rowHeight + gridGap),
+      width: cellWidth,
       height: rowHeight,
       row: report.breakdown[index],
     });
-    cursor += rowHeight;
-    if (index < report.breakdown.length - 1) cursor += ROW_GAP;
   }
 
+  let empty: { x: number; y: number; width: number; height: number } | null = null;
+  let contentBottom: number;
   if (rows.length > 0) {
-    cursor += 17;
+    const last = rows[rows.length - 1];
+    contentBottom = last.y + last.height;
   } else {
-    const emptyTop = cursor;
-    cursor += EMPTY_ROW_HEIGHT + 17;
-    return finishLayout({
-      topRowTop,
-      titleY,
-      titleFontSize,
-      dateText,
-      dateLines,
-      dateY,
-      dateFontSize,
-      metaTop,
-      metaHeight,
-      accountLines,
-      heroTop,
-      heroHeight,
-      heroEyebrowY,
-      heroMainTop,
-      heroMainSize,
-      heroSecondaryTop,
-      heroSecondarySize,
-      heroCopTop,
-      heroCopSize,
-      heroAssetsLabelY,
-      heroAssetsY,
-      heroAssetLines,
-      heroAssetLineHeight,
-      kpiTop,
-      kpiWidth,
-      kpiItems,
-      sectionTitleY,
-      rows,
-      emptyTop,
-      emptyHeight: EMPTY_ROW_HEIGHT,
-      axiHero,
-      propFirmHero,
-      axiFooter: axiFooterDraft,
-      trmNoteLines,
-      contentBottom: cursor,
-    });
+    empty = { x: pad, y: cursor, width: contentWidth, height: 54 };
+    contentBottom = empty.y + empty.height;
   }
 
-  return finishLayout({
+  /* Pie -------------------------------------------------------------------- */
+  const efficiencyText =
+    summary.totalTrades > 0
+      ? `${summary.wins} de ${summary.totalTrades} ganados (${formatReportPercent(summary.winRatePct)})`
+      : "0 de 0 ganados (—)";
+  const balanceText = `Ganado ${formatReportR(summary.grossProfitR)} · Perdido ${formatReportR(-summary.grossLossR)}`;
+
+  // Resumen del pie en una sola línea: conserva eficiencia y balance y ahorra
+  // el alto de dos tarjetas completas.
+  const footerSummaryText = `EFICIENCIA ${efficiencyText}   ·   BALANCE ${balanceText}`;
+  const footerSummarySize = fitTextSize(
+    ctx,
+    footerSummaryText,
+    contentWidth,
+    8.8,
+    6.8,
+    600,
+    "sans",
+  );
+  const footerSummaryLineHeight = 9.8;
+
+  const footerBrandMarkSize = 16;
+  const footerBrandTextSize = 12.8;
+  const statusStyle: TextStyle = {
+    size: 7.2,
+    weight: 650,
+    color:
+      report.status === "current"
+        ? palette.mint
+        : report.status === "future"
+          ? palette.gold
+          : palette.mist,
+  };
+  const statusTextWidth = measureWithStyle(ctx, report.statusLabel, statusStyle);
+  const statusPillHeight = 18;
+  const trmNoteFontSize = 7.2;
+  const trmNoteLineHeight = 9;
+  const trmNoteLines = cop
+    ? wrapText(
+        ctx,
+        `TRM aplicada: ${formatCop(cop.trm)} por USD · conversión referencial`,
+        contentWidth,
+        { size: trmNoteFontSize, weight: 550, color: palette.mist },
+      )
+    : [];
+
+  const footerHeight =
+    footerSummaryLineHeight +
+    5 +
+    Math.max(footerBrandMarkSize, statusPillHeight) +
+    (trmNoteLines.length > 0 ? 4 + trmNoteLines.length * trmNoteLineHeight : 0);
+  const height = Math.max(
+    REPORT_INFOGRAPHIC_MIN_HEIGHT,
+    contentBottom + 8 + footerHeight + 8,
+  );
+  const footerTop = height - 8 - footerHeight;
+  const footerSummaryY = footerTop;
+  const brandTop = footerTop + footerSummaryLineHeight + 5;
+  const statusPill: PillLayout = {
+    x: width - pad - (statusTextWidth + 30),
+    y: brandTop,
+    width: statusTextWidth + 30,
+    height: statusPillHeight,
+    text: report.statusLabel,
+    textX: 0,
+    textY: brandTop + 5.6,
+    fontSize: 7.2,
+    color: statusStyle.color ?? palette.mist,
+  };
+  statusPill.textX = statusPill.x + 18;
+  const trmNoteY =
+    trmNoteLines.length > 0 ? brandTop + Math.max(footerBrandMarkSize, statusPillHeight) + 4 : null;
+
+  return {
+    kind: "portrait",
+    period: report.period === "daily" ? "daily" : "weekly",
+    width,
+    height,
+    theme,
     topRowTop,
+    brandMarkSize,
+    brandTextSize,
+    labelPill,
     titleY,
     titleFontSize,
-    dateText,
     dateLines,
     dateY,
     dateFontSize,
-    metaTop,
-    metaHeight,
-    accountLines,
+    dateLineHeight,
+    accountText,
+    accountX,
+    accountY,
+    accountFontSize,
     heroTop,
     heroHeight,
+    heroPadX,
+    heroEyebrowText,
     heroEyebrowY,
+    heroEyebrowSize,
+    heroLeftX,
+    heroLeftWidth,
     heroMainTop,
     heroMainSize,
     heroSecondaryTop,
@@ -901,218 +1304,37 @@ export function computeReportInfographicLayout(
     heroAssetsY,
     heroAssetLines,
     heroAssetLineHeight,
+    heroAssetFontSize,
+    program,
     kpiTop,
+    kpiHeight,
+    kpiGap,
     kpiWidth,
     kpiItems,
     sectionTitleY,
     rows,
-    emptyTop: cursor,
-    emptyHeight: 0,
-    axiHero,
-    propFirmHero,
-    axiFooter: axiFooterDraft,
-    trmNoteLines,
-    contentBottom: cursor,
-  });
-}
-
-type ReportInfographicLayoutDraft = Omit<
-  ReportInfographicLayout,
-  | "width"
-  | "height"
-  | "footerTop"
-  | "efficiencyPillTop"
-  | "balancePillTop"
-  | "footerBrandTop"
-  | "trmNoteTop"
-  | "axiFooter"
-> & {
-  contentBottom: number;
-  axiFooter: Omit<AxiFooterLayout, "top"> | null;
-};
-
-function finishLayout(
-  partial: ReportInfographicLayoutDraft,
-): ReportInfographicLayout {
-  const footerBaseHeight =
-    FOOTER_PILL_HEIGHT * 2 +
-    FOOTER_PILL_GAP +
-    14 +
-    FOOTER_BRAND_HEIGHT +
-    (partial.trmNoteLines.length > 0
-      ? partial.trmNoteLines.length * TRM_NOTE_LINE_HEIGHT + 7
-      : 0);
-  const axiFooterExtraHeight = partial.axiFooter
-    ? partial.axiFooter.height + FOOTER_PILL_GAP
-    : 0;
-  const footerHeight = footerBaseHeight + axiFooterExtraHeight;
-  const height = Math.max(
-    REPORT_INFOGRAPHIC_MIN_HEIGHT,
-    partial.contentBottom + footerHeight + 20,
-  );
-  const footerTop = Math.max(partial.contentBottom, height - 20 - footerHeight);
-  const axiFooter = partial.axiFooter
-    ? { ...partial.axiFooter, top: footerTop }
-    : null;
-  const efficiencyPillTop = footerTop + axiFooterExtraHeight;
-  const balancePillTop = efficiencyPillTop + FOOTER_PILL_HEIGHT + FOOTER_PILL_GAP;
-  const footerBrandTop = balancePillTop + FOOTER_PILL_HEIGHT + 14;
-  const trmNoteTop =
-    partial.trmNoteLines.length > 0 ? footerBrandTop + FOOTER_BRAND_HEIGHT + 7 : null;
-
-  const { contentBottom: _contentBottom, axiFooter: _axiFooter, ...rest } = partial;
-  void _contentBottom;
-  void _axiFooter;
-
-  return {
-    width: REPORT_INFOGRAPHIC_WIDTH,
-    height,
-    ...rest,
-    axiFooter,
+    empty,
     footerTop,
-    efficiencyPillTop,
-    balancePillTop,
-    footerBrandTop,
-    trmNoteTop,
+    footerSummaryText,
+    footerSummaryY,
+    footerSummarySize,
+    brandTop,
+    footerBrandMarkSize,
+    footerBrandTextSize,
+    statusPill,
+    trmNoteY,
+    trmNoteLines,
+    trmNoteFontSize,
+    trmNoteLineHeight,
   };
 }
 
-/** Única fuente de verdad de la altura: útil también para reservar el canvas. */
-export function measurePerformanceReportInfographic(
+function drawPortraitBackground(
   ctx: CanvasRenderingContext2D,
-  report: PerformanceReport,
-  displayMode: PerformanceReportDisplayMode,
-  cop?: CopConversion | null,
-): ReportInfographicLayout {
-  return computeReportInfographicLayout(ctx, report, { displayMode, cop });
-}
-
-/* ========================================================================== */
-/*  Pintura                                                                   */
-/* ========================================================================== */
-
-/** Bloque de programa (Axi Select o Prop Firm) dentro del hero. */
-function drawProgramHero(
-  ctx: CanvasRenderingContext2D,
-  scene: AxiHeroLayout,
-  badgeLabel: string,
-  innerX: number,
-  innerWidth: number,
+  width: number,
+  height: number,
+  style: ReturnType<typeof signStyle>,
 ): void {
-  ctx.save();
-  ctx.strokeStyle = palette.cardBorderStrong;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(innerX, scene.dividerY + 0.5);
-  ctx.lineTo(innerX + innerWidth, scene.dividerY + 0.5);
-  ctx.stroke();
-  ctx.restore();
-
-  drawTrackedText(ctx, badgeLabel, innerX, scene.badgeY, {
-    size: scene.badgeSize,
-    weight: 600,
-    family: "mono",
-    color: palette.mint,
-    tracking: 0.45,
-  });
-
-  scene.rows.forEach((row, index) => {
-    const y = scene.rowTops[index] ?? scene.rowsTop + index * scene.rowHeight;
-    drawTrackedText(ctx, row.label, innerX, y + 2.4, {
-      size: 6.85,
-      weight: 600,
-      family: "mono",
-      color: palette.dim,
-      tracking: 0.4,
-    });
-    const valueSize = fitTextSize(
-      ctx,
-      row.value,
-      innerWidth * 0.46,
-      10.7,
-      7.4,
-      700,
-      "sans",
-      -0.25,
-    );
-    drawTrackedText(
-      ctx,
-      row.value,
-      innerX + innerWidth,
-      y,
-      {
-        size: valueSize,
-        weight: 700,
-        color: axiToneColor(row.tone),
-        tracking: -0.25,
-      },
-      "right",
-    );
-    if (row.copValue) {
-      const copSize = fitTextSize(
-        ctx,
-        row.copValue,
-        innerWidth * 0.58,
-        8.5,
-        6.3,
-        650,
-        "sans",
-        -0.1,
-      );
-      drawTrackedText(
-        ctx,
-        row.copValue,
-        innerX + innerWidth,
-        y + 12.4,
-        {
-          size: copSize,
-          weight: 650,
-          color: palette.mist,
-          tracking: -0.1,
-        },
-        "right",
-      );
-    }
-  });
-
-  if (scene.noteY !== null) {
-    scene.noteLines.forEach((line, index) => {
-      drawTrackedText(
-        ctx,
-        line,
-        innerX,
-        scene.noteY! + index * AXI_NOTE_LINE_HEIGHT,
-        { size: 8.2, weight: 550, color: palette.mist },
-      );
-    });
-  }
-}
-
-/** Pinta la infografía completa. El canvas debe medir width×ratio por height×ratio. */
-export function drawPerformanceReportInfographic(
-  ctx: CanvasRenderingContext2D,
-  report: PerformanceReport,
-  options: ReportInfographicRenderOptions,
-): ReportInfographicLayout {
-  const { displayMode, pixelRatio } = options;
-  const cop = resolveCopConversion(options.cop, report.currency);
-  const layout = computeReportInfographicLayout(ctx, report, {
-    displayMode,
-    cop: options.cop,
-  });
-  const width = layout.width;
-  const height = layout.height;
-  const summary = report.summary;
-  // En modo USD el color y el brillo siguen al importe mostrado; con interés
-  // compuesto puede existir una diferencia mínima respecto al signo en R.
-  const style = signStyle(displayMode === "USD" ? signOfValue(summary.totalUsd) : report.sign);
-
-  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  ctx.globalAlpha = 1;
-  ctx.globalCompositeOperation = "source-over";
-
-  /* Fondo abisal + brillo radial según el resultado ----------------------- */
   ctx.fillStyle = palette.background;
   ctx.fillRect(0, 0, width, height);
 
@@ -1135,204 +1357,156 @@ export function drawPerformanceReportInfographic(
   glowSecondary.addColorStop(1, palette.transparent);
   ctx.fillStyle = glowSecondary;
   ctx.fillRect(0, Math.max(0, height * 0.73 - 380), width, 760);
+}
+
+function drawPortraitInfographic(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  layout: PortraitInfographicLayout,
+  options: ReportInfographicRenderOptions,
+): void {
+  const { displayMode, pixelRatio } = options;
+  const cop = resolveCopConversion(options.cop, report.currency);
+  const width = layout.width;
+  const height = layout.height;
+  const pad = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
+  const contentWidth = width - pad * 2;
+  const summary = report.summary;
+  const style = signStyle(displayMode === "USD" ? signOfValue(summary.totalUsd) : report.sign);
+
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+
+  drawPortraitBackground(ctx, width, height, style);
 
   /* Cabecera -------------------------------------------------------------- */
-  drawBrandLockup(ctx, REPORT_INFOGRAPHIC_HORIZONTAL_PADDING, layout.topRowTop, 24, 19);
+  drawBrandLockup(ctx, pad, layout.topRowTop, layout.brandMarkSize, layout.brandTextSize);
 
-  const labelStyle: TextStyle = {
-    size: 8.5,
-    weight: 600,
-    family: "mono",
-    color: palette.mint,
-    tracking: 0.8,
-  };
-  setText(ctx, labelStyle);
-  const labelWidth = ctx.measureText(report.reportLabel).width;
-  const labelPillWidth = labelWidth + 18;
-  const labelPillX = width - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING - labelPillWidth;
   drawPanel(
     ctx,
-    labelPillX,
-    layout.topRowTop,
-    labelPillWidth,
-    24,
-    12,
+    layout.labelPill.x,
+    layout.labelPill.y,
+    layout.labelPill.width,
+    layout.labelPill.height,
+    layout.labelPill.height / 2,
     palette.pillFill,
     palette.cardBorderStrong,
   );
-  drawTrackedText(ctx, report.reportLabel, labelPillX + 9, layout.topRowTop + 7, labelStyle);
+  drawTrackedText(ctx, layout.labelPill.text, layout.labelPill.textX, layout.labelPill.textY, {
+    size: layout.labelPill.fontSize,
+    weight: 600,
+    family: "mono",
+    color: layout.labelPill.color,
+    tracking: 0.7,
+  });
 
-  drawTrackedText(ctx, report.title, REPORT_INFOGRAPHIC_HORIZONTAL_PADDING, layout.titleY, {
+  drawTrackedText(ctx, report.title, pad, layout.titleY, {
     size: layout.titleFontSize,
     weight: 700,
     color: palette.ink,
-    tracking: -0.9,
+    tracking: -0.8,
   });
 
   layout.dateLines.forEach((line, index) => {
-    drawTrackedText(
-      ctx,
-      line,
-      REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
-      layout.dateY + index * DATE_LINE_HEIGHT,
-      { size: layout.dateFontSize, weight: 500, color: palette.mist },
-    );
-  });
-
-  const metaX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
-  drawPanel(ctx, metaX, layout.metaTop, CONTENT_WIDTH, layout.metaHeight, 12, palette.cardFill, palette.cardBorder);
-  drawTrackedText(ctx, "CUENTA", metaX + 12, layout.metaTop + 7, {
-    size: 7.2,
-    weight: 600,
-    family: "mono",
-    color: palette.dim,
-    tracking: 0.7,
-  });
-  layout.accountLines.forEach((line, index) => {
-    drawTrackedText(ctx, line, metaX + 12, layout.metaTop + 20 + index * 13, {
-      size: 10.2,
-      weight: 650,
-      color: palette.ink,
+    drawTrackedText(ctx, line, pad, layout.dateY + index * layout.dateLineHeight, {
+      size: layout.dateFontSize,
+      weight: 500,
+      color: palette.mist,
     });
   });
-
-  const operationsCount = `${summary.totalTrades} ${summary.totalTrades === 1 ? "operación" : "operaciones"}`;
-  drawTrackedText(ctx, "OPERACIONES", metaX + CONTENT_WIDTH - 12, layout.metaTop + 7, {
-    size: 7.2,
-    weight: 600,
-    family: "mono",
-    color: palette.dim,
-    tracking: 0.7,
-  }, "right");
-  drawTrackedText(ctx, operationsCount, metaX + CONTENT_WIDTH - 12, layout.metaTop + 20, {
-    size: 10.2,
+  drawTrackedText(ctx, layout.accountText, layout.accountX, layout.accountY, {
+    size: layout.accountFontSize,
     weight: 650,
-    color: palette.ink,
-  }, "right");
+    color: palette.mist,
+  });
 
   /* Hero ------------------------------------------------------------------ */
-  const heroX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
-  drawPanel(ctx, heroX, layout.heroTop, CONTENT_WIDTH, layout.heroHeight, 20, style.fill, style.border, 1.1);
-
-  const heroInnerX = heroX + 18;
-  const heroInnerWidth = CONTENT_WIDTH - 36;
-  drawTrackedText(
-    ctx,
-    report.axiSelect ? "PNL DE LA CUENTA BASE · PERÍODO" : "RESULTADO NETO DEL PERÍODO",
-    heroInnerX,
-    layout.heroEyebrowY,
-    {
-      size: 8.4,
-      weight: 600,
-      family: "mono",
-      color: palette.mist,
-      tracking: 0.75,
-    },
-  );
+  drawPanel(ctx, pad, layout.heroTop, contentWidth, layout.heroHeight, 19, style.fill, style.border, 1.1);
+  drawTrackedText(ctx, layout.heroEyebrowText, layout.heroLeftX, layout.heroEyebrowY, {
+    size: layout.heroEyebrowSize,
+    weight: 600,
+    family: "mono",
+    color: palette.mist,
+    tracking: 0.7,
+  });
 
   if (displayMode === "BOTH" && layout.heroSecondaryTop !== null && layout.heroSecondarySize !== null) {
-    drawTrackedText(ctx, formatReportR(summary.totalR), heroInnerX, layout.heroMainTop, {
+    drawTrackedText(ctx, formatReportR(summary.totalR), layout.heroLeftX, layout.heroMainTop, {
       size: layout.heroMainSize,
       weight: 750,
       color: style.accent,
-      tracking: -1.3,
+      tracking: -1.0,
     });
     drawTrackedText(
       ctx,
       formatReportMoney(summary.totalUsd, report.currency),
-      heroInnerX,
+      layout.heroLeftX,
       layout.heroSecondaryTop,
-      { size: layout.heroSecondarySize, weight: 650, color: palette.ink, tracking: -0.35 },
+      { size: layout.heroSecondarySize, weight: 650, color: palette.ink, tracking: -0.3 },
     );
   } else {
     const primaryText =
       displayMode === "R"
         ? formatReportR(summary.totalR)
         : formatReportMoney(summary.totalUsd, report.currency);
-    drawTrackedText(ctx, primaryText, heroInnerX, layout.heroMainTop, {
+    drawTrackedText(ctx, primaryText, layout.heroLeftX, layout.heroMainTop, {
       size: layout.heroMainSize,
       weight: 750,
       color: style.accent,
-      tracking: displayMode === "R" ? -1.8 : -1.1,
+      tracking: displayMode === "R" ? -1.4 : -0.9,
     });
   }
 
-  if (
-    cop &&
-    layout.heroCopTop !== null &&
-    layout.heroCopSize !== null
-  ) {
+  if (cop && layout.heroCopTop !== null && layout.heroCopSize !== null) {
     drawTrackedText(
       ctx,
       formatCopEquivalent(summary.totalUsd, cop.trm),
-      heroInnerX,
+      layout.heroLeftX,
       layout.heroCopTop,
-      {
-        size: layout.heroCopSize,
-        weight: 650,
-        color: palette.mist,
-        tracking: -0.15,
-      },
+      { size: layout.heroCopSize, weight: 650, color: palette.mist, tracking: -0.1 },
     );
   }
 
-  drawTrackedText(ctx, "ACTIVOS OPERADOS", heroInnerX, layout.heroAssetsLabelY, {
-    size: 7.4,
+  drawTrackedText(ctx, "ACTIVOS OPERADOS", layout.heroLeftX, layout.heroAssetsLabelY, {
+    size: 7.1,
     weight: 600,
     family: "mono",
     color: palette.dim,
-    tracking: 0.7,
+    tracking: 0.6,
   });
   layout.heroAssetLines.forEach((line, index) => {
     drawTrackedText(
       ctx,
       line,
-      heroInnerX,
+      layout.heroLeftX,
       layout.heroAssetsY + index * layout.heroAssetLineHeight,
-      { size: 10.2, weight: 600, color: palette.ink },
+      { size: layout.heroAssetFontSize, weight: 600, color: palette.ink },
     );
   });
 
-  if (layout.axiHero && report.axiSelect) {
-    drawProgramHero(
-      ctx,
-      layout.axiHero,
-      report.axiSelect.badgeLabel,
-      heroInnerX,
-      heroInnerWidth,
-    );
-  }
-  if (layout.propFirmHero && report.propFirm) {
-    drawProgramHero(
-      ctx,
-      layout.propFirmHero,
-      report.propFirm.badgeLabel,
-      heroInnerX,
-      heroInnerWidth,
-    );
-  }
+  if (layout.program) drawProgramScene(ctx, layout.program);
 
-  /* KPI ------------------------------------------------------------------- */
+  /* KPIs ------------------------------------------------------------------ */
   layout.kpiItems.forEach((item, index) => {
-    const x = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING + index * (layout.kpiWidth + KPI_GAP);
+    const x = pad + index * (layout.kpiWidth + layout.kpiGap);
     const y = layout.kpiTop;
-    drawPanel(ctx, x, y, layout.kpiWidth, KPI_HEIGHT, 14, palette.cardFill, palette.cardBorder);
-    const innerX = x + 9;
-
-    drawTrackedText(ctx, item.label, innerX, y + 10, {
-      size: 7.5,
+    drawPanel(ctx, x, y, layout.kpiWidth, layout.kpiHeight, 13, palette.cardFill, palette.cardBorder);
+    drawTrackedText(ctx, item.label, x + 8, y + 7, {
+      size: 7.1,
       weight: 600,
       family: "mono",
       color: palette.dim,
-      tracking: 0.5,
+      tracking: 0.45,
     });
-    drawTrackedText(ctx, item.value, innerX, y + 25, {
+    drawTrackedText(ctx, item.value, x + 8, y + 18, {
       size: item.valueSize,
       weight: 700,
       color: palette.ink,
       tracking: -0.45,
     });
-    drawTrackedText(ctx, item.sub, innerX, y + 57, {
+    drawTrackedText(ctx, item.sub, x + 8, y + 39, {
       size: item.subSize,
       weight: 600,
       color: item.subColor,
@@ -1340,30 +1514,30 @@ export function drawPerformanceReportInfographic(
   });
 
   /* Desglose -------------------------------------------------------------- */
-  drawTrackedText(
-    ctx,
-    "DESGLOSE OPERATIVO",
-    REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
-    layout.sectionTitleY,
-    { size: 8.6, weight: 600, family: "mono", color: palette.mist, tracking: 0.9 },
-  );
+  drawTrackedText(ctx, "DESGLOSE OPERATIVO", pad, layout.sectionTitleY, {
+    size: 8.4,
+    weight: 600,
+    family: "mono",
+    color: palette.mist,
+    tracking: 0.85,
+  });
   drawTrackedText(
     ctx,
     report.breakdownLabel,
-    width - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
+    width - pad,
     layout.sectionTitleY + 0.3,
-    { size: 8.5, weight: 500, color: palette.dim },
+    { size: 8.2, weight: 500, color: palette.dim },
     "right",
   );
 
-  if (layout.rows.length === 0) {
+  if (layout.empty) {
     drawPanel(
       ctx,
-      REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
-      layout.emptyTop,
-      CONTENT_WIDTH,
-      layout.emptyHeight,
-      16,
+      layout.empty.x,
+      layout.empty.y,
+      layout.empty.width,
+      layout.empty.height,
+      14,
       palette.cardFill,
       palette.cardBorder,
     );
@@ -1371,16 +1545,16 @@ export function drawPerformanceReportInfographic(
       ctx,
       "Sin operaciones registradas",
       width / 2,
-      layout.emptyTop + 17,
-      { size: 11.5, weight: 650, color: palette.mist },
+      layout.empty.y + 13,
+      { size: 11, weight: 650, color: palette.mist },
       "center",
     );
     drawTrackedText(
       ctx,
       "No hay actividad para este período.",
       width / 2,
-      layout.emptyTop + 37,
-      { size: 8.8, weight: 500, color: palette.dim },
+      layout.empty.y + 32,
+      { size: 8.4, weight: 500, color: palette.dim },
       "center",
     );
   } else {
@@ -1391,207 +1565,245 @@ export function drawPerformanceReportInfographic(
       0,
     );
 
-    layout.rows.forEach(({ top, height, row }) => {
-      const x = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
-      const innerX = x + 11;
-      const innerWidth = CONTENT_WIDTH - 22;
-      const rightWidth = displayMode === "BOTH" ? 103 : 91;
-      const leftWidth = innerWidth - rightWidth - 8;
-      const displayedSign =
-        displayMode === "USD" ? signOfValue(row.resultUsd) : row.sign;
+    layout.rows.forEach(({ x, y, width: rowWidth, height: rowHeight, row }) => {
+      const innerX = x + 9;
+      const innerWidth = rowWidth - 18;
+      const rightWidth = displayMode === "BOTH" ? 65 : 61;
+      const leftWidth = innerWidth - rightWidth - 5;
+      const displayedSign = displayMode === "USD" ? signOfValue(row.resultUsd) : row.sign;
       const accent = rowColor(displayedSign);
 
-      drawPanel(ctx, x, top, CONTENT_WIDTH, height, 12, palette.rowFill, palette.rowBorder);
+      drawPanel(ctx, x, y, rowWidth, rowHeight, 11, palette.rowFill, palette.rowBorder);
       const title = truncateText(ctx, row.label, leftWidth, {
-        size: 10.7,
+        size: 9.6,
         weight: 650,
         color: palette.ink,
       });
-      drawTrackedText(ctx, title, innerX, top + 9, {
-        size: 10.7,
+      drawTrackedText(ctx, title, innerX, y + 6, {
+        size: 9.6,
         weight: 650,
         color: palette.ink,
       });
-      drawTrackedText(
-        ctx,
-        row.detailLabel,
-        innerX,
-        top + 24,
-        { size: 8.4, weight: 550, color: report.period === "daily" ? accent : palette.dim },
-      );
+      drawTrackedText(ctx, row.detailLabel, innerX, y + 19, {
+        size: 7.6,
+        weight: 550,
+        color: report.period === "daily" ? accent : palette.dim,
+      });
 
-      const rightX = x + CONTENT_WIDTH - 11;
+      const rightX = x + rowWidth - 9;
       if (displayMode === "BOTH") {
         const rText = formatReportR(row.resultR);
         const usdText = formatReportMoney(row.resultUsd, report.currency);
-        const rSize = fitTextSize(ctx, rText, rightWidth, 10.8, 8.7, 700, "sans", -0.2);
-        const usdSize = fitTextSize(ctx, usdText, rightWidth, 9.6, 8, 650, "sans", -0.1);
-        drawTrackedText(ctx, rText, rightX, top + 8, {
-          size: rSize,
-          weight: 700,
-          color: accent,
-          tracking: -0.2,
-        }, "right");
-        drawTrackedText(ctx, usdText, rightX, top + 23, {
-          size: usdSize,
-          weight: 650,
-          color: accent,
-          tracking: -0.1,
-        }, "right");
+        const rSize = fitTextSize(ctx, rText, rightWidth, 9.8, 8, 700, "sans", -0.2);
+        const usdSize = fitTextSize(ctx, usdText, rightWidth, 8.8, 7.4, 650, "sans", -0.1);
+        drawTrackedText(
+          ctx,
+          rText,
+          rightX,
+          y + 5,
+          { size: rSize, weight: 700, color: accent, tracking: -0.2 },
+          "right",
+        );
+        drawTrackedText(
+          ctx,
+          usdText,
+          rightX,
+          y + 18,
+          { size: usdSize, weight: 650, color: accent, tracking: -0.1 },
+          "right",
+        );
       } else {
         const valueText =
           displayMode === "R"
             ? formatReportR(row.resultR)
             : formatReportMoney(row.resultUsd, report.currency);
-        const valueSize = fitTextSize(ctx, valueText, rightWidth, 11.8, 9, 700, "sans", -0.25);
-        drawTrackedText(ctx, valueText, rightX, top + 11, {
-          size: valueSize,
-          weight: 700,
-          color: accent,
-          tracking: -0.25,
-        }, "right");
+        const valueSize = fitTextSize(ctx, valueText, rightWidth, 10.4, 8.2, 700, "sans", -0.25);
+        drawTrackedText(
+          ctx,
+          valueText,
+          rightX,
+          y + 11,
+          { size: valueSize, weight: 700, color: accent, tracking: -0.25 },
+          "right",
+        );
       }
 
       const trackX = innerX;
-      const trackY = top + height - 12;
-      drawFill(ctx, trackX, trackY, innerWidth, 4, 2, palette.track);
+      const trackY = y + rowHeight - 6;
+      drawFill(ctx, trackX, trackY, innerWidth, 2.8, 1.4, palette.track);
       if (maxAbs > 0) {
         const ratio = Math.min(1, Math.abs(basisForRow(row)) / maxAbs);
-        if (ratio > 0) drawFill(ctx, trackX, trackY, innerWidth * ratio, 4, 2, accent);
+        if (ratio > 0) {
+          drawFill(ctx, trackX, trackY, innerWidth * ratio, 2.8, 1.4, accent);
+        }
       }
     });
   }
 
   /* Pie ------------------------------------------------------------------- */
-  if (layout.axiFooter && report.axiSelect) {
-    const axiFooter = layout.axiFooter;
-    const axiFooterX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
-    const axiFooterTop = axiFooter.top;
-    drawPanel(
-      ctx,
-      axiFooterX,
-      axiFooterTop,
-      CONTENT_WIDTH,
-      axiFooter.height,
-      18,
-      palette.pillFill,
-      palette.cardBorder,
-    );
-    const axiInnerX = axiFooterX + 14;
-    const axiInnerWidth = CONTENT_WIDTH - 28;
-    drawTrackedText(
-      ctx,
-      report.axiSelect.badgeLabel,
-      axiInnerX,
-      axiFooterTop + AXI_FOOTER_BADGE_TOP_OFFSET,
-      {
-        size: axiFooter.badgeSize,
-        weight: 600,
-        family: "mono",
-        color: palette.mint,
-        tracking: 0.45,
-      },
-    );
-    const gridTop = axiFooterTop + AXI_FOOTER_GRID_TOP_OFFSET;
-    const columnGap = 16;
-    const cellWidth = (axiInnerWidth - columnGap) / 2;
-    axiFooter.rows.forEach((row, index) => {
-      const column = index % 2;
-      const rowIndex = Math.floor(index / 2);
-      const cellX = axiInnerX + column * (cellWidth + columnGap);
-      const cellY = gridTop + rowIndex * axiFooter.rowHeight;
-      drawTrackedText(ctx, row.label, cellX, cellY, {
-        size: 6.8,
-        weight: 600,
-        family: "mono",
-        color: palette.dim,
-        tracking: 0.45,
-      });
-      const valueSize = fitTextSize(
+  drawTrackedText(ctx, layout.footerSummaryText, pad, layout.footerSummaryY, {
+    size: layout.footerSummarySize,
+    weight: 600,
+    color: palette.mist,
+  });
+
+  drawBrandLockup(
+    ctx,
+    pad,
+    layout.brandTop,
+    layout.footerBrandMarkSize,
+    layout.footerBrandTextSize,
+  );
+
+  drawPanel(
+    ctx,
+    layout.statusPill.x,
+    layout.statusPill.y,
+    layout.statusPill.width,
+    layout.statusPill.height,
+    layout.statusPill.height / 2,
+    palette.pillFill,
+    palette.cardBorder,
+  );
+  ctx.beginPath();
+  ctx.arc(layout.statusPill.x + 11, layout.statusPill.y + layout.statusPill.height / 2, 2.3, 0, Math.PI * 2);
+  ctx.fillStyle = layout.statusPill.color;
+  ctx.fill();
+  drawTrackedText(ctx, layout.statusPill.text, layout.statusPill.textX, layout.statusPill.textY, {
+    size: layout.statusPill.fontSize,
+    weight: 650,
+    color: layout.statusPill.color,
+  });
+
+  if (layout.trmNoteY !== null) {
+    layout.trmNoteLines.forEach((line, index) => {
+      drawTrackedText(
         ctx,
-        row.value,
-        cellWidth,
-        10.3,
-        7.2,
-        700,
-        "sans",
-        -0.2,
+        line,
+        pad,
+        layout.trmNoteY! + index * layout.trmNoteLineHeight,
+        { size: layout.trmNoteFontSize, weight: 550, color: palette.mist },
       );
-      drawTrackedText(ctx, row.value, cellX, cellY + 11, {
-        size: valueSize,
-        weight: 700,
-        color: axiToneColor(row.tone),
-        tracking: -0.2,
-      });
-      if (row.copValue) {
-        const copSize = fitTextSize(ctx, row.copValue, cellWidth, 8.3, 6.1, 600);
-        drawTrackedText(ctx, row.copValue, cellX, cellY + 23, {
-          size: copSize,
-          weight: 600,
-          color: palette.mist,
-          tracking: -0.1,
-        });
-      }
     });
-    if (axiFooter.noteLines.length > 0) {
-      const noteTop = gridTop + axiFooter.rowHeight * 2 + 4;
-      axiFooter.noteLines.forEach((line, index) => {
-        drawTrackedText(
-          ctx,
-          line,
-          axiInnerX,
-          noteTop + index * AXI_FOOTER_NOTE_LINE_HEIGHT,
-          { size: 7.5, weight: 550, color: palette.mist },
-        );
-      });
-    }
   }
+}
 
-  const efficiencyText =
-    summary.totalTrades > 0
-      ? `${summary.wins} de ${summary.totalTrades} ganados (${formatReportPercent(summary.winRatePct)})`
-      : "0 de 0 ganados (—)";
-  const balanceText = `Ganado ${formatReportR(summary.grossProfitR)}  |  Perdido ${formatReportR(-summary.grossLossR)}`;
+/* ========================================================================== */
+/*  Composición panorámica enriquecida (Mensual, 1600 × 900)                   */
+/* ========================================================================== */
 
-  const drawSummaryPill = (
-    top: number,
-    label: string,
-    value: string,
-    maxValueWidth: number,
+type MonthlyBuilder = {
+  panels: MonthlyPanelCommand[];
+  bars: MonthlyBarCommand[];
+  dots: MonthlyDotCommand[];
+  texts: MonthlyTextCommand[];
+  lines: MonthlyLineCommand[];
+};
+
+function monthShortFromName(monthName: string): string {
+  return monthName.slice(0, 3).toLowerCase();
+}
+
+function weekdayShortOfIso(date: string): string {
+  const [year, month, day] = date.split("-").map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return WEEKDAY_SHORT_ES[(weekday + 6) % 7] ?? "";
+}
+
+function computeMonthlyLayout(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  options: { displayMode: PerformanceReportDisplayMode; cop?: CopConversion | null; theme?: ReportTheme },
+): MonthlyInfographicLayout {
+  const { displayMode } = options;
+  const theme: ReportTheme = options.theme ?? "dark";
+  const cop = resolveCopConversion(options.cop, report.currency);
+  const summary = report.summary;
+  const monthly = report.monthly;
+  const width = REPORT_INFOGRAPHIC_MONTHLY_WIDTH;
+  const height = REPORT_INFOGRAPHIC_MONTHLY_HEIGHT;
+
+  const padX = 40;
+  const colTop = 84;
+  const colBottom = 858;
+  const leftX = padX;
+  const leftW = 384;
+  const colGap = 24;
+  const centerX = leftX + leftW + colGap;
+  const centerW = 630;
+  const rightX = centerX + centerW + colGap;
+  const rightW = width - padX - rightX;
+
+  const builder: MonthlyBuilder = { panels: [], bars: [], dots: [], texts: [], lines: [] };
+  const addText = (
+    text: string,
+    x: number,
+    y: number,
+    size: number,
+    weight: number,
+    color: string,
+    extra?: { family?: FontFamily; tracking?: number; align?: CanvasTextAlign },
   ): void => {
-    drawPanel(
-      ctx,
-      REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
-      top,
-      CONTENT_WIDTH,
-      FOOTER_PILL_HEIGHT,
-      18.5,
-      palette.pillFill,
-      palette.cardBorder,
-    );
-    const labelX = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING + 14;
-    const valueX = labelX + 65;
-    drawTrackedText(ctx, label, labelX, top + 13, {
-      size: 7.2,
-      weight: 600,
-      family: "mono",
-      color: palette.dim,
-      tracking: 0.65,
-    });
-    const valueSize = fitTextSize(ctx, value, maxValueWidth, 9.35, 7.2, 600);
-    drawTrackedText(ctx, value, valueX, top + 12.5, {
-      size: valueSize,
-      weight: 600,
-      color: palette.ink,
+    builder.texts.push({
+      text,
+      x,
+      y,
+      size,
+      weight,
+      color,
+      family: extra?.family,
+      tracking: extra?.tracking,
+      align: extra?.align,
     });
   };
+  const addPanel = (
+    x: number,
+    y: number,
+    panelWidth: number,
+    panelHeight: number,
+    radius: number,
+    fill: string,
+    border?: string,
+    lineWidth?: number,
+  ): void => {
+    builder.panels.push({ x, y, width: panelWidth, height: panelHeight, radius, fill, border, lineWidth });
+  };
+  const addBar = (
+    x: number,
+    y: number,
+    barWidth: number,
+    barHeight: number,
+    radius: number,
+    color: string,
+  ): void => {
+    if (barWidth <= 0 || barHeight <= 0) return;
+    builder.bars.push({ x, y, width: barWidth, height: barHeight, radius, color });
+  };
+  const addDot = (cx: number, cy: number, r: number, color: string): void => {
+    builder.dots.push({ cx, cy, r, color });
+  };
 
-  const summaryValueWidth =
-    CONTENT_WIDTH - 14 - 65 - 14;
-  drawSummaryPill(layout.efficiencyPillTop, "EFICIENCIA", efficiencyText, summaryValueWidth);
-  drawSummaryPill(layout.balancePillTop, "BALANCE", balanceText, summaryValueWidth);
+  const monthName = monthly?.monthName ?? MONTH_NAMES_ES[Number(report.startDate.slice(5, 7)) - 1] ?? "";
+  const monthShort = monthShortFromName(monthName);
+  const year = monthly?.year ?? Number(report.startDate.slice(0, 4));
+  const lastDay = Number(report.endDate.slice(8, 10));
 
-  drawBrandLockup(ctx, REPORT_INFOGRAPHIC_HORIZONTAL_PADDING, layout.footerBrandTop, 21, 15.5);
+  /* Cabecera global -------------------------------------------------------- */
+  const style = signStyle(report.sign);
+  const labelStyle: TextStyle = {
+    size: 8.6,
+    weight: 600,
+    family: "mono",
+    color: palette.mint,
+    tracking: 0.8,
+  };
+  const labelWidth = measureWithStyle(ctx, report.reportLabel, labelStyle) + 20;
+  const labelPillX = width - padX - labelWidth;
+  addPanel(labelPillX, 26, labelWidth, 24, 12, palette.pillFill, palette.cardBorderStrong);
+  addText(report.reportLabel, labelPillX + 10, 32.6, 8.6, 600, palette.mint, {
+    family: "mono",
+    tracking: 0.8,
+  });
 
   const statusColor =
     report.status === "current"
@@ -1599,45 +1811,966 @@ export function drawPerformanceReportInfographic(
       : report.status === "future"
         ? palette.gold
         : palette.mist;
-  const statusStyle: TextStyle = { size: 8.5, weight: 650, color: statusColor };
-  setText(ctx, statusStyle);
-  const statusWidth = ctx.measureText(report.statusLabel).width;
-  const statusPillWidth = statusWidth + 30;
-  const statusPillX = width - REPORT_INFOGRAPHIC_HORIZONTAL_PADDING - statusPillWidth;
-  drawPanel(
-    ctx,
-    statusPillX,
-    layout.footerBrandTop,
-    statusPillWidth,
-    24,
-    12,
-    palette.pillFill,
-    palette.cardBorder,
-  );
-  ctx.beginPath();
-  ctx.arc(statusPillX + 12, layout.footerBrandTop + 12, 2.6, 0, Math.PI * 2);
-  ctx.fillStyle = statusColor;
-  ctx.fill();
-  drawTrackedText(ctx, report.statusLabel, statusPillX + 19, layout.footerBrandTop + 7, statusStyle);
+  const statusStyle: TextStyle = { size: 8.8, weight: 650, color: statusColor };
+  const statusWidth = measureWithStyle(ctx, report.statusLabel, statusStyle) + 36;
+  const statusX = labelPillX - 8 - statusWidth;
+  addPanel(statusX, 26, statusWidth, 24, 12, palette.pillFill, palette.cardBorder);
+  addDot(statusX + 13, 38, 2.6, statusColor);
+  addText(report.statusLabel, statusX + 21, 32.5, 8.8, 650, statusColor);
 
-  if (layout.trmNoteTop !== null) {
-    layout.trmNoteLines.forEach((line, index) => {
-      drawTrackedText(
-        ctx,
-        line,
-        REPORT_INFOGRAPHIC_HORIZONTAL_PADDING,
-        layout.trmNoteTop! + index * TRM_NOTE_LINE_HEIGHT,
-        { size: 7.8, weight: 550, color: palette.mist },
-      );
+  // Líneas verticales muy sutiles para separar las tres columnas.
+  builder.lines.push({
+    x1: centerX - colGap / 2,
+    y1: colTop,
+    x2: centerX - colGap / 2,
+    y2: colBottom,
+    color: palette.line,
+    width: 1,
+  });
+  builder.lines.push({
+    x1: rightX - colGap / 2,
+    y1: colTop,
+    x2: rightX - colGap / 2,
+    y2: colBottom,
+    color: palette.line,
+    width: 1,
+  });
+
+  /* ── Columna izquierda: resumen ejecutivo y financiero ─────────────────── */
+  let cursor = colTop;
+  addText("CIERRE MENSUAL", leftX, cursor, 8.8, 600, palette.mint, {
+    family: "mono",
+    tracking: 1.1,
+  });
+  cursor += 12;
+
+  const monthTitle = `${monthName} ${year}`;
+  const monthTitleSize = fitTextSize(ctx, monthTitle, leftW, 46, 32, 750, "sans", -1.2);
+  addText(monthTitle, leftX, cursor, monthTitleSize, 750, palette.ink, { tracking: -1.2 });
+  cursor += monthTitleSize * 1.08 + 2;
+
+  addText(
+    `1 – ${lastDay} de ${monthName.toLowerCase()} de ${year}`,
+    leftX,
+    cursor,
+    10.6,
+    550,
+    palette.mist,
+  );
+  cursor += 13 + 8;
+
+  const heroTop = cursor;
+  const heroX = leftX;
+  const heroW = leftW;
+  const heroInnerX = heroX + 18;
+  const heroInnerW = heroW - 36;
+  let hy = heroTop + 15;
+  addText("PNL NETO DEL MES", heroInnerX, hy, 8.8, 600, palette.mist, {
+    family: "mono",
+    tracking: 0.9,
+  });
+  hy += 13 + 5;
+
+  const rText = formatReportR(summary.totalR);
+  const usdText = formatReportMoney(summary.totalUsd, report.currency);
+  let rSize: number;
+  let usdSize: number;
+  let rY: number;
+  let usdY: number;
+  if (displayMode === "USD") {
+    usdSize = fitTextSize(ctx, usdText, heroInnerW, 39, 21, 750, "sans", -0.9);
+    usdY = hy;
+    hy += usdSize * 1.07 + 2;
+    rSize = fitTextSize(ctx, rText, heroInnerW, 25, 14, 650, "sans", -0.5);
+    rY = hy;
+    hy += rSize * 1.14 + 2;
+  } else if (displayMode === "BOTH") {
+    rSize = fitTextSize(ctx, rText, heroInnerW, 36, 19, 750, "sans", -1.2);
+    rY = hy;
+    hy += rSize * 1.07 + 1;
+    usdSize = fitTextSize(ctx, usdText, heroInnerW, 30, 16, 700, "sans", -0.7);
+    usdY = hy;
+    hy += usdSize * 1.12 + 2;
+  } else {
+    rSize = fitTextSize(ctx, rText, heroInnerW, 42, 21, 750, "sans", -1.2);
+    rY = hy;
+    hy += rSize * 1.07 + 2;
+    usdSize = fitTextSize(ctx, usdText, heroInnerW, 25, 14, 650, "sans", -0.4);
+    usdY = hy;
+    hy += usdSize * 1.14 + 2;
+  }
+
+  addText(rText, heroInnerX, rY, rSize, 750, displayMode === "USD" ? palette.ink : style.accent, {
+    tracking: -1.1,
+  });
+  addText(usdText, heroInnerX, usdY, usdSize, displayMode === "USD" || displayMode === "BOTH" ? 750 : 650, displayMode === "USD" || displayMode === "BOTH" ? style.accent : palette.ink, {
+    tracking: -0.5,
+  });
+
+  let copY: number | null = null;
+  let copSize: number | null = null;
+  let copColor = palette.mist;
+  let copText: string | null = null;
+  if (cop) {
+    copText = formatCopEquivalent(summary.totalUsd, cop.trm);
+    copSize = fitTextSize(ctx, copText, heroInnerW, 15.5, 10.5, 650, "sans", -0.15);
+    copY = hy;
+    hy += copSize * 1.2 + 2;
+  } else {
+    copText = "Activa la conversión a COP en Ajustes para ver el equivalente.";
+    copSize = fitTextSize(ctx, copText, heroInnerW, 10.6, 8.6, 550, "sans");
+    copY = hy;
+    copColor = palette.dim;
+    hy += copSize * 1.2 + 2;
+  }
+  if (copText && copSize !== null && copY !== null) {
+    addText(copText, heroInnerX, copY, copSize, 650, copColor, { tracking: -0.15 });
+  }
+
+  if (cop) {
+    addText(`TRM aplicada: ${formatCop(cop.trm)} por USD · conversión referencial`, heroInnerX, hy, 8.6, 550, palette.dim);
+    hy += 11;
+  }
+  const heroHeight = hy + 13 - heroTop;
+
+  addPanel(heroX, heroTop, heroW, heroHeight, 22, style.fill, style.border, 1.1);
+
+  cursor = heroTop + heroHeight + 12;
+
+  const draft = resolveProgramDraft(report, cop) ?? resolveAccountSummaryDraft(report);
+  const program = buildProgramScene(ctx, draft, {
+    x: leftX,
+    y: cursor,
+    width: leftW,
+    radius: 18,
+    paddingX: 16,
+    paddingY: 14,
+    badgeStart: 8.8,
+    badgeMin: 6.6,
+    badgeGap: 7,
+    labelSize: 7,
+    valueStart: 12.2,
+    emphasisValueStart: 14.6,
+    valueMin: 8.2,
+    copStart: 10.2,
+    copMin: 7.4,
+    rowGap: 8,
+    colGap: 16,
+    noteSize: 9,
+    noteLineHeight: 11.2,
+    noteGap: 4,
+  });
+  cursor += program.height + 14;
+
+  /* KPIs del mes ----------------------------------------------------------- */
+  addText("MÉTRICAS DEL MES", leftX, cursor, 8.9, 600, palette.mist, {
+    family: "mono",
+    tracking: 1.0,
+  });
+  cursor += 12 + 8;
+
+  const kpiGap = 10;
+  const kpiColW = (leftW - kpiGap) / 2;
+  const daysH = 92;
+  const availableKpi = colBottom - cursor;
+  const computedRowH = Math.floor((availableKpi - kpiGap * 2 - daysH) / 2);
+  const kpiRowH = Math.max(70, Math.min(124, computedRowH));
+  const daysTop = Math.max(cursor + kpiRowH * 2 + kpiGap * 2, colBottom - daysH);
+
+  type KpiDraft = {
+    label: string;
+    value: string;
+    sub: string;
+    valueColor: string;
+    subColor: string;
+    wide: boolean;
+    bar?: Array<{ ratio: number; color: string }>;
+  };
+  const profitFactor = monthly?.profitFactor ?? (summary.grossLossR > 0 ? summary.grossProfitR / summary.grossLossR : null);
+  const kpiDrafts: KpiDraft[] = [
+    {
+      label: "TOTAL OPERACIONES",
+      value: String(summary.totalTrades),
+      sub: `${summary.wins} ganadas · ${summary.losses} perdidas${summary.breakEven > 0 ? ` · ${summary.breakEven} BE` : ""}`,
+      valueColor: palette.ink,
+      subColor: palette.mist,
+      wide: false,
+    },
+    {
+      label: "WIN RATE",
+      value: summary.winRateLabel,
+      sub: summary.proportionLabel,
+      valueColor:
+        summary.winRatePct !== null && summary.winRatePct >= 50 ? palette.mint : palette.ink,
+      subColor: palette.mist,
+      wide: false,
+    },
+    {
+      label: "PROFIT FACTOR",
+      value: formatReportRatio(profitFactor),
+      sub: `Bruto ${formatReportR(summary.grossProfitR)} · Pérdida ${formatReportR(-summary.grossLossR)}`,
+      valueColor: palette.ink,
+      subColor: palette.mist,
+      wide: false,
+    },
+    {
+      label: "MAX DRAWDOWN DEL MES",
+      value:
+        monthly?.maxDrawdownPct !== null && monthly?.maxDrawdownPct !== undefined
+          ? formatReportPercent(monthly.maxDrawdownPct)
+          : "—",
+      sub:
+        monthly?.maxDrawdownPct !== null && monthly?.maxDrawdownPct !== undefined
+          ? `Caída máxima ${formatReportMoney(-monthly.maxDrawdownUsd, report.currency)}`
+          : "Sin actividad en el mes",
+      valueColor: palette.ink,
+      subColor: palette.mist,
+      wide: false,
+    },
+    {
+      label: "DÍAS OPERATIVOS",
+      value: `${monthly?.winningDays ?? 0} G  ·  ${monthly?.losingDays ?? 0} P`,
+      sub: `${monthly?.flatDays ? `${monthly.flatDays} neutros · ` : ""}${monthly?.tradingDays ?? 0} días con actividad`,
+      valueColor: palette.ink,
+      subColor: palette.mist,
+      wide: true,
+      bar:
+        (monthly?.tradingDays ?? 0) > 0
+          ? [
+              { ratio: (monthly?.winningDays ?? 0) / (monthly?.tradingDays ?? 1), color: palette.mint },
+              { ratio: (monthly?.losingDays ?? 0) / (monthly?.tradingDays ?? 1), color: palette.coral },
+              { ratio: (monthly?.flatDays ?? 0) / (monthly?.tradingDays ?? 1), color: palette.gold },
+            ]
+          : undefined,
+    },
+  ];
+
+  kpiDrafts.forEach((kpi, index) => {
+    const wide = kpi.wide;
+    const x = wide ? leftX : leftX + (index % 2) * (kpiColW + kpiGap);
+    const y = wide ? daysTop : cursor + Math.floor(index / 2) * (kpiRowH + kpiGap);
+    const cardW = wide ? leftW : kpiColW;
+    const cardH = wide ? daysH : kpiRowH;
+    addPanel(x, y, cardW, cardH, 16, palette.cardFill, palette.cardBorder);
+
+    const pad = 14;
+    const innerW = cardW - pad * 2;
+    addText(kpi.label, x + pad, y + (wide ? 12 : 13), 7.3, 600, palette.dim, {
+      family: "mono",
+      tracking: 0.65,
+    });
+    const valueStart = wide ? 32 : kpiRowH >= 100 ? 34 : 27;
+    const valueSize = fitTextSize(ctx, kpi.value, innerW, valueStart, 16, 750, "sans", -0.6);
+    const valueY = y + (wide ? 28 : kpiRowH >= 100 ? 32 : 27);
+    addText(kpi.value, x + pad, valueY, valueSize, 750, kpi.valueColor, { tracking: -0.6 });
+    const subSize = fitTextSize(ctx, kpi.sub, innerW, 9.1, 7, 550, "sans");
+    addText(kpi.sub, x + pad, y + cardH - 25, subSize, 550, kpi.subColor);
+
+    if (wide) {
+      const barX = x + pad;
+      const barW = innerW;
+      const barY = y + cardH - 13;
+      const barH = 4.5;
+      addBar(barX, barY, barW, barH, barH / 2, palette.track);
+      let segmentX = barX;
+      if (kpi.bar) {
+        for (const segment of kpi.bar) {
+          const segmentW = Math.max(0, barW * segment.ratio);
+          if (segmentW > 0) addBar(segmentX, barY, segmentW, barH, Math.min(2, segmentW / 2), segment.color);
+          segmentX += segmentW;
+        }
+      }
+    }
+  });
+
+  /* ── Columna central: evolución del mes y desglose semanal ──────────────── */
+  let cy = colTop;
+  addText("EVOLUCIÓN DEL MES", centerX, cy, 9.2, 600, palette.mint, {
+    family: "mono",
+    tracking: 1.1,
+  });
+  addText(`CURVA DE EQUITY · ${report.currency}`, centerX + centerW, cy + 0.4, 8.6, 500, palette.dim, {
+    align: "right",
+  });
+
+  const chartTop = cy + 14;
+  const chartH = 282;
+  addPanel(centerX, chartTop, centerW, chartH, 20, palette.cardFill, palette.cardBorder);
+
+  const chartInnerX = centerX + 18;
+  const chartInnerW = centerW - 36;
+  addText("EQUITY ACUMULADA", chartInnerX, chartTop + 15, 8.6, 600, palette.mist, {
+    family: "mono",
+    tracking: 0.9,
+  });
+  const initialEquity = monthly?.initialEquityUsd ?? report.capitalBase;
+  const finalEquity = monthly?.finalEquityUsd ?? report.capitalBase;
+  const rightHeader = `Inicio ${formatReportMoneyAmount(initialEquity, report.currency)}  →  Cierre ${formatReportMoneyAmount(finalEquity, report.currency)}`;
+  const rightHeaderSize = fitTextSize(ctx, rightHeader, chartInnerW - 140, 9.2, 7.5, 550, "sans");
+  addText(rightHeader, centerX + centerW - 18, chartTop + 15, rightHeaderSize, 550, palette.mist, {
+    align: "right",
+  });
+
+  const netReturn = monthly?.netReturnPct ?? null;
+  const returnText = formatReportSignedPercent(netReturn, 2);
+  const returnColor = netReturn !== null && netReturn < 0 ? palette.coral : netReturn !== null && netReturn > 0 ? palette.mint : palette.mist;
+  addText(returnText, chartInnerX, chartTop + 31, 24, 750, returnColor, { tracking: -0.6 });
+  const returnWidth = measureWithStyle(ctx, returnText, { size: 24, weight: 750, tracking: -0.6 });
+  addText("retorno del mes", chartInnerX + returnWidth + 8, chartTop + 43, 9, 550, palette.dim);
+
+  const plotX = chartInnerX + 48;
+  const plotWidth = chartInnerW - 48;
+  const plotY = chartTop + 76;
+  const plotBottom = chartTop + chartH - 30;
+  const plotHeight = plotBottom - plotY;
+
+  const equityData = monthly?.equity ?? [];
+  let minEquity = initialEquity;
+  let maxEquity = initialEquity;
+  for (const point of equityData) {
+    if (point.equityUsd < minEquity) minEquity = point.equityUsd;
+    if (point.equityUsd > maxEquity) maxEquity = point.equityUsd;
+  }
+  const equityRange = maxEquity - minEquity;
+  const equityPad =
+    equityRange > 1e-9 ? equityRange * 0.1 : Math.max(1, Math.abs(maxEquity) * 0.015);
+  const yMin = minEquity - equityPad;
+  const yMax = maxEquity + equityPad;
+  const equityToY = (value: number): number =>
+    plotY + ((yMax - value) / Math.max(1e-9, yMax - yMin)) * plotHeight;
+  const count = equityData.length;
+  const points = equityData.map((point, index) => ({
+    x: plotX + (count <= 1 ? 0 : (index / (count - 1)) * plotWidth),
+    y: equityToY(point.equityUsd),
+    day: point.day,
+    trades: point.trades,
+    equityUsd: point.equityUsd,
+  }));
+
+  const yTicks = [yMax, yMax - (yMax - yMin) / 3, yMax - ((yMax - yMin) * 2) / 3, yMin].map(
+    (value) => ({ value, y: equityToY(value) }),
+  );
+  for (const tick of yTicks) {
+    const tickText = formatReportMoneyAmount(tick.value, report.currency);
+    const tickSize = fitTextSize(ctx, tickText, 46, 8.3, 6.8, 550, "sans");
+    addText(tickText, plotX - 8, tick.y - 4.4, tickSize, 550, palette.dim, { align: "right" });
+  }
+  const tickDays = Array.from(new Set([1, 8, 15, 22, Math.max(1, lastDay)])).filter(
+    (day) => day >= 1 && day <= Math.max(1, lastDay),
+  );
+  for (const day of tickDays) {
+    const x = plotX + (lastDay <= 1 ? 0 : ((day - 1) / (lastDay - 1)) * plotWidth);
+    addText(String(day), x, plotBottom + 9, 8.3, 550, palette.dim, { align: "center" });
+  }
+
+  const chartScene: MonthlyChartScene = {
+    plotX,
+    plotY,
+    plotWidth,
+    plotHeight,
+    points,
+    yTicks,
+    baselineY: equityToY(initialEquity),
+    accent: style.accent,
+    hasActivity: summary.totalTrades > 0,
+  };
+
+  if (summary.totalTrades === 0) {
+    addText("Sin operaciones en el mes", plotX + plotWidth / 2, plotY + plotHeight / 2 - 26, 12, 600, palette.mist, {
+      align: "center",
     });
   }
 
-  return layout;
+  const weeksTopBase = chartTop + chartH + 14;
+  addText("DESGLOSE SEMANAL", centerX, weeksTopBase, 9.2, 600, palette.mist, {
+    family: "mono",
+    tracking: 1.1,
+  });
+  addText("OPERACIONES Y PNL NETO POR SEMANA", centerX + centerW, weeksTopBase + 0.4, 8.3, 500, palette.dim, {
+    align: "right",
+  });
+
+  const weeksTop = weeksTopBase + 12 + 8;
+  const weeks = monthly?.weeks ?? [];
+  const weekGap = 8;
+  const weekRowH = Math.max(
+    54,
+    Math.min(82, Math.floor((colBottom - weeksTop - weekGap * 4) / 5)),
+  );
+  const maxWeekAbs = weeks.reduce((max, week) => Math.max(max, Math.abs(week.resultR)), 0);
+  weeks.forEach((week, index) => {
+    const y = weeksTop + index * (weekRowH + weekGap);
+    const accent = rowColor(signOfValue(week.resultR));
+    addPanel(centerX, y, centerW, weekRowH, 14, palette.rowFill, palette.rowBorder);
+    addBar(centerX, y + 13, 3, weekRowH - 26, 1.5, week.trades > 0 ? accent : palette.line);
+    addText(week.label, centerX + 18, y + 12, 15.5, 700, week.trades > 0 ? palette.ink : palette.mist);
+    addText(week.rangeLabel, centerX + 18, y + 35, 9.3, 550, palette.dim);
+
+    addText("OPERACIONES", centerX + 160, y + 13, 6.9, 600, palette.dim, {
+      family: "mono",
+      tracking: 0.6,
+    });
+    addText(
+      String(week.trades),
+      centerX + 160,
+      y + 25,
+      21,
+      700,
+      week.trades > 0 ? palette.ink : palette.dim,
+    );
+    addText(
+      `${week.wins}G · ${week.losses}P · ${week.breakEven}BE`,
+      centerX + 160,
+      y + 53,
+      8.2,
+      550,
+      palette.dim,
+    );
+
+    const rValueX = centerX + 452;
+    addText("PNL NETO · R", rValueX, y + 13, 6.9, 600, palette.dim, {
+      family: "mono",
+      tracking: 0.6,
+      align: "right",
+    });
+    const weekRText = formatReportR(week.resultR);
+    const weekRSize = fitTextSize(ctx, weekRText, 150, 19, 12, 700, "sans", -0.4);
+    addText(weekRText, rValueX, y + 25, weekRSize, 700, accent, { tracking: -0.4, align: "right" });
+
+    const usdValueX = centerX + centerW - 18;
+    addText("PNL NETO · USD", usdValueX, y + 13, 6.9, 600, palette.dim, {
+      family: "mono",
+      tracking: 0.6,
+      align: "right",
+    });
+    const weekUsdText = formatReportMoney(week.resultUsd, report.currency);
+    const weekUsdSize = fitTextSize(ctx, weekUsdText, 135, 13.6, 9.5, 650, "sans", -0.2);
+    addText(weekUsdText, usdValueX, y + 27, weekUsdSize, 650, accent, {
+      tracking: -0.2,
+      align: "right",
+    });
+
+    const barX = centerX + 18;
+    const barW = centerW - 36;
+    const barY = y + weekRowH - 8;
+    addBar(barX, barY, barW, 3.4, 1.7, palette.track);
+    if (maxWeekAbs > 0 && week.trades > 0 && Math.abs(week.resultR) > 0) {
+      addBar(barX, barY, barW * Math.min(1, Math.abs(week.resultR) / maxWeekAbs), 3.4, 1.7, accent);
+    }
+  });
+
+  /* ── Columna derecha: activos/sesiones y extremos ───────────────────────── */
+  let ry = colTop;
+  addText("RENDIMIENTO POR ACTIVO / SESIÓN", rightX, ry, 9.1, 600, palette.mint, {
+    family: "mono",
+    tracking: 1.0,
+  });
+  addText(
+    `${report.breakdown.length} ${report.breakdown.length === 1 ? "grupo" : "grupos"}`,
+    rightX + rightW,
+    ry + 0.4,
+    8.4,
+    500,
+    palette.dim,
+    { align: "right" },
+  );
+
+  const assetsTop = ry + 14;
+  const extremeCardH = 140;
+  const extremesTop = colBottom - extremeCardH;
+  const extremesTitleY = extremesTop - 24;
+  const assetsBottom = extremesTitleY - 8;
+  const assets = report.breakdown;
+
+  if (assets.length > 0) {
+    const n = assets.length;
+    const cols = n > 32 ? 3 : n > 16 ? 2 : 1;
+    const perCol = Math.ceil(n / cols);
+    const gapX = cols === 1 ? 0 : cols === 2 ? 8 : 6;
+    const colW = (rightW - gapX * (cols - 1)) / cols;
+    const listHeight = assetsBottom - assetsTop;
+    let gapY = perCol > 12 ? 3 : 5;
+    let rowH = Math.floor((listHeight - gapY * (perCol - 1)) / perCol);
+    if (rowH > 74) rowH = 74;
+    if (rowH < 22) rowH = 22;
+    if (perCol > 1) {
+      const leftover = listHeight - perCol * rowH;
+      gapY = Math.max(gapY, Math.min(12, Math.floor(leftover / (perCol - 1))));
+    }
+    const comfortable = rowH >= 42;
+    const maxAbs = assets.reduce((max, row) => Math.max(max, Math.abs(row.resultR)), 0);
+    const rightWidth = cols === 1 ? (comfortable ? 118 : 88) : comfortable ? 74 : 60;
+    const rankWidth = cols === 1 ? 24 : 18;
+    const leftPad = cols === 1 ? 12 : 8;
+    const rightPad = cols === 1 ? 12 : 7;
+
+    assets.forEach((row, index) => {
+      const col = Math.floor(index / perCol);
+      const rowIndex = index - col * perCol;
+      const x = rightX + col * (colW + gapX);
+      const y = assetsTop + rowIndex * (rowH + gapY);
+      const accent = rowColor(row.sign);
+      addPanel(x, y, colW, rowH, comfortable ? 12 : 8, palette.rowFill, palette.rowBorder);
+
+      const labelX = x + leftPad + rankWidth;
+      const valueRightX = x + colW - rightPad;
+      const labelSize = comfortable
+        ? Math.min(13.2, Math.max(10.5, rowH * 0.21))
+        : Math.max(8.6, Math.min(11.2, rowH * 0.37));
+      const subSize = comfortable ? Math.min(9.2, Math.max(8, rowH * 0.15)) : Math.max(6.9, Math.min(8.3, rowH * 0.26));
+      const valueSize = comfortable
+        ? Math.min(14, Math.max(10.8, rowH * 0.22))
+        : Math.max(8.4, Math.min(10.8, rowH * 0.36));
+      const usdSize = comfortable
+        ? Math.min(10.8, Math.max(8.6, rowH * 0.17))
+        : Math.max(6.9, Math.min(8.8, rowH * 0.27));
+      const labelY = comfortable ? y + 8 : y + 3.5;
+      const subY = comfortable ? y + 27 : y + 17;
+      const valueY = comfortable ? y + 8 : y + 3;
+      const usdY = comfortable ? y + 26 : y + 15;
+
+      if (comfortable) {
+        addText(String(index + 1).padStart(2, "0"), x + leftPad, y + 12, 8.2, 600, palette.dim, {
+          family: "mono",
+          tracking: 0.2,
+        });
+      }
+      const labelMax = Math.max(
+        40,
+        colW - leftPad - rankWidth - rightPad - rightWidth - 6,
+      );
+      const label = truncateText(ctx, row.label, labelMax, {
+        size: labelSize,
+        weight: 650,
+        color: palette.ink,
+      });
+      addText(label, labelX, labelY, labelSize, 650, palette.ink);
+      const subText = comfortable
+        ? `${row.trades} ${row.trades === 1 ? "op" : "ops"} · Win Rate ${formatReportPercent(row.winRatePct)}`
+        : `${row.trades} ops · WR ${formatReportPercent(row.winRatePct)}`;
+      addText(
+        truncateText(ctx, subText, labelMax, { size: subSize, weight: 550, color: palette.dim }),
+        labelX,
+        subY,
+        subSize,
+        550,
+        palette.dim,
+      );
+
+      const rText = formatReportR(row.resultR);
+      const usdText = formatReportMoney(row.resultUsd, report.currency);
+      const fittedR = fitTextSize(ctx, rText, rightWidth, valueSize, 7.4, 700, "sans", -0.2);
+      const fittedUsd = fitTextSize(ctx, usdText, rightWidth, usdSize, 6.8, 650, "sans", -0.1);
+      addText(rText, valueRightX, valueY, fittedR, 700, accent, { tracking: -0.2, align: "right" });
+      addText(usdText, valueRightX, usdY, fittedUsd, 650, accent, { tracking: -0.1, align: "right" });
+
+      const barX = x + leftPad;
+      const barW = colW - leftPad - rightPad;
+      const barH = comfortable ? 4 : 2.8;
+      const barY = y + rowH - (comfortable ? 9 : 5);
+      addBar(barX, barY, barW, barH, barH / 2, palette.track);
+      if (maxAbs > 0 && Math.abs(row.resultR) > 0) {
+        addBar(barX, barY, barW * Math.min(1, Math.abs(row.resultR) / maxAbs), barH, barH / 2, accent);
+      }
+    });
+  } else {
+    addPanel(rightX, assetsTop, rightW, 142, 16, palette.cardFill, palette.cardBorder);
+    addText("Sin activos operados este mes", rightX + rightW / 2, assetsTop + 42, 13.5, 650, palette.mist, {
+      align: "center",
+    });
+    addText("No hay operaciones registradas para este período.", rightX + rightW / 2, assetsTop + 67, 9.5, 500, palette.dim, {
+      align: "center",
+    });
+  }
+
+  addText("EXTREMOS DEL MES", rightX, extremesTitleY, 9.2, 600, palette.mist, {
+    family: "mono",
+    tracking: 1.0,
+  });
+  addText("MEJOR / PEOR DÍA Y RACHA", rightX + rightW, extremesTitleY + 0.4, 8.3, 500, palette.dim, {
+    align: "right",
+  });
+
+  const extremeGap = 8;
+  const extremeW = (rightW - extremeGap * 2) / 3;
+  const bestDay = monthly?.bestDay ?? null;
+  const worstDay = monthly?.worstDay ?? null;
+  const bestStreak = monthly?.bestWinStreak ?? null;
+
+  type ExtremeDraft = {
+    label: string;
+    labelColor: string;
+    subtitle: string;
+    primary: string;
+    primaryColor: string;
+    secondary: string;
+    secondaryColor: string;
+    style: { fill: string; border: string };
+  };
+  const daySubtitle = (date: string, day: number, trades: number, winRatePct: number | null): string => {
+    const weekday = weekdayShortOfIso(date);
+    return `${weekday} ${day} ${monthShort} · ${trades} ${trades === 1 ? "op" : "ops"} · WR ${formatReportPercent(winRatePct)}`;
+  };
+  const streakSubtitle = (startDate: string, endDate: string): string => {
+    const startDay = Number(startDate.slice(8, 10));
+    const endDay = Number(endDate.slice(8, 10));
+    const startMonth = Number(startDate.slice(5, 7));
+    const endMonth = Number(endDate.slice(5, 7));
+    const startShort = monthShortFromName(MONTH_NAMES_ES[startMonth - 1] ?? "");
+    const endShort = monthShortFromName(MONTH_NAMES_ES[endMonth - 1] ?? "");
+    if (startDate === endDate) return `${startDay} ${startShort}`;
+    if (startMonth === endMonth) return `${startDay}–${endDay} ${endShort}`;
+    return `${startDay} ${startShort}–${endDay} ${endShort}`;
+  };
+
+  const extremes: ExtremeDraft[] = [
+    bestDay
+      ? {
+          label: "MEJOR DÍA",
+          labelColor: rowColor(signOfValue(bestDay.resultR)),
+          subtitle: daySubtitle(bestDay.date, bestDay.day, bestDay.trades, bestDay.winRatePct),
+          primary: formatReportR(bestDay.resultR),
+          primaryColor: rowColor(signOfValue(bestDay.resultR)),
+          secondary: formatReportMoney(bestDay.resultUsd, report.currency),
+          secondaryColor: palette.mist,
+          style: signStyle(signOfValue(bestDay.resultR)),
+        }
+      : {
+          label: "MEJOR DÍA",
+          labelColor: palette.dim,
+          subtitle: "Sin operaciones",
+          primary: "—",
+          primaryColor: palette.dim,
+          secondary: "",
+          secondaryColor: palette.dim,
+          style: { fill: palette.cardFill, border: palette.cardBorder },
+        },
+    worstDay
+      ? {
+          label: "PEOR DÍA",
+          labelColor: rowColor(signOfValue(worstDay.resultR)),
+          subtitle: daySubtitle(worstDay.date, worstDay.day, worstDay.trades, worstDay.winRatePct),
+          primary: formatReportR(worstDay.resultR),
+          primaryColor: rowColor(signOfValue(worstDay.resultR)),
+          secondary: formatReportMoney(worstDay.resultUsd, report.currency),
+          secondaryColor: palette.mist,
+          style: signStyle(signOfValue(worstDay.resultR)),
+        }
+      : {
+          label: "PEOR DÍA",
+          labelColor: palette.dim,
+          subtitle: "Sin operaciones",
+          primary: "—",
+          primaryColor: palette.dim,
+          secondary: "",
+          secondaryColor: palette.dim,
+          style: { fill: palette.cardFill, border: palette.cardBorder },
+        },
+    bestStreak
+      ? {
+          label: "MEJOR RACHA GANADORA",
+          labelColor: palette.gold,
+          subtitle: streakSubtitle(bestStreak.startDate, bestStreak.endDate),
+          primary: `${bestStreak.length} ${bestStreak.length === 1 ? "trade" : "trades"}`,
+          primaryColor: palette.gold,
+          secondary: `${formatReportR(bestStreak.resultR)} acumulados`,
+          secondaryColor: palette.mist,
+          style: { fill: palette.heroFlatFill, border: palette.heroFlatBorder },
+        }
+      : {
+          label: "MEJOR RACHA GANADORA",
+          labelColor: palette.dim,
+          subtitle: "Sin rachas ganadoras",
+          primary: "—",
+          primaryColor: palette.dim,
+          secondary: "",
+          secondaryColor: palette.dim,
+          style: { fill: palette.cardFill, border: palette.cardBorder },
+        },
+  ];
+
+  extremes.forEach((extreme, index) => {
+    const x = rightX + index * (extremeW + extremeGap);
+    const y = extremesTop;
+    addPanel(x, y, extremeW, extremeCardH, 16, extreme.style.fill, extreme.style.border);
+    addDot(x + extremeW - 14, y + 16, 2.6, extreme.labelColor);
+    addText(extreme.label, x + 12, y + 12, 6.9, 600, extreme.labelColor, {
+      family: "mono",
+      tracking: 0.55,
+    });
+    addText(extreme.subtitle, x + 12, y + 27, 8.4, 550, palette.mist);
+    const primarySize = fitTextSize(ctx, extreme.primary, extremeW - 24, 23, 11.5, 750, "sans", -0.4);
+    addText(extreme.primary, x + 12, y + 48, primarySize, 750, extreme.primaryColor, {
+      tracking: -0.4,
+    });
+    const secondarySize = fitTextSize(ctx, extreme.secondary, extremeW - 24, 10.4, 7.2, 600, "sans");
+    addText(extreme.secondary, x + 12, y + 82, secondarySize, 600, extreme.secondaryColor);
+  });
+
+  /* Pie global ------------------------------------------------------------- */
+  builder.lines.push({
+    x1: padX,
+    y1: 864,
+    x2: width - padX,
+    y2: 864,
+    color: palette.line,
+    width: 1,
+  });
+  const efficiencyText =
+    summary.totalTrades > 0
+      ? `${summary.wins} de ${summary.totalTrades} ganados (${formatReportPercent(summary.winRatePct)})`
+      : "0 de 0 ganados (—)";
+  const balanceText = `Ganado ${formatReportR(summary.grossProfitR)} · Perdido ${formatReportR(-summary.grossLossR)}`;
+  addText(`EFICIENCIA · ${efficiencyText}     BALANCE · ${balanceText}`, padX, 874, 9.2, 600, palette.mist);
+  const accountMeta = `Cuenta ${report.accountName} · Hora Bogotá (UTC−5)`;
+  const accountMetaSize = fitTextSize(ctx, accountMeta, 430, 9.2, 7.2, 550, "sans");
+  addText(accountMeta, width - padX, 874, accountMetaSize, 550, palette.dim, { align: "right" });
+
+  return {
+    kind: "monthly",
+    period: "monthly",
+    width,
+    height,
+    theme,
+    scene: { ...builder, chart: chartScene },
+    program,
+  };
+}
+
+function drawMonthlyBackground(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  style: ReturnType<typeof signStyle>,
+): void {
+  ctx.fillStyle = palette.background;
+  ctx.fillRect(0, 0, width, height);
+
+  const glow = ctx.createRadialGradient(width * 0.84, 0, 0, width * 0.84, 0, width * 0.62);
+  glow.addColorStop(0, style.glow);
+  glow.addColorStop(0.55, style.glow);
+  glow.addColorStop(1, palette.transparent);
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, 560);
+
+  const glowSecondary = ctx.createRadialGradient(
+    width * 0.08,
+    height * 0.76,
+    0,
+    width * 0.08,
+    height * 0.76,
+    width * 0.52,
+  );
+  glowSecondary.addColorStop(0, palette.glowSecondary);
+  glowSecondary.addColorStop(1, palette.transparent);
+  ctx.fillStyle = glowSecondary;
+  ctx.fillRect(0, 0, width, height);
+
+  const glowMint = ctx.createRadialGradient(
+    width * 0.98,
+    height * 0.95,
+    0,
+    width * 0.98,
+    height * 0.95,
+    width * 0.38,
+  );
+  glowMint.addColorStop(0, palette.glowSecondary);
+  glowMint.addColorStop(1, palette.transparent);
+  ctx.fillStyle = glowMint;
+  ctx.fillRect(0, 0, width, height);
+}
+
+function drawMonthlyChart(ctx: CanvasRenderingContext2D, chart: MonthlyChartScene): void {
+  const { plotX, plotY, plotWidth, plotHeight, points, yTicks, accent } = chart;
+
+  ctx.save();
+  ctx.strokeStyle = palette.line;
+  ctx.lineWidth = 1;
+  for (const tick of yTicks) {
+    ctx.beginPath();
+    ctx.moveTo(plotX, tick.y + 0.5);
+    ctx.lineTo(plotX + plotWidth, tick.y + 0.5);
+    ctx.stroke();
+  }
+  // Línea base: equity al iniciar el mes.
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = palette.lineStrong;
+  ctx.beginPath();
+  ctx.moveTo(plotX, chart.baselineY + 0.5);
+  ctx.lineTo(plotX + plotWidth, chart.baselineY + 0.5);
+  ctx.stroke();
+  ctx.restore();
+
+  if (points.length === 0) return;
+  const first = points[0];
+  const last = points[points.length - 1];
+
+  ctx.save();
+  const gradient = ctx.createLinearGradient(0, plotY, 0, plotY + plotHeight);
+  gradient.addColorStop(0, colorWithAlpha(accent, 0.32));
+  gradient.addColorStop(0.62, colorWithAlpha(accent, 0.11));
+  gradient.addColorStop(1, colorWithAlpha(accent, 0.012));
+  ctx.beginPath();
+  ctx.moveTo(first.x, plotY + plotHeight);
+  ctx.lineTo(first.x, first.y);
+  for (let index = 1; index < points.length; index += 1) ctx.lineTo(points[index].x, points[index].y);
+  ctx.lineTo(last.x, plotY + plotHeight);
+  ctx.closePath();
+  ctx.fillStyle = gradient;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(first.x, first.y);
+  for (let index = 1; index < points.length; index += 1) ctx.lineTo(points[index].x, points[index].y);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 2.4;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke();
+
+  // Halo del último punto y luego todos los puntos diarios.
+  ctx.beginPath();
+  ctx.arc(last.x, last.y, 6.4, 0, Math.PI * 2);
+  ctx.fillStyle = colorWithAlpha(accent, 0.16);
+  ctx.fill();
+  for (const point of points) {
+    const radius = point.trades > 0 ? 3.1 : 1.5;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+    ctx.fillStyle = point.trades > 0 ? accent : colorWithAlpha(accent, 0.42);
+    ctx.fill();
+    if (point.trades > 0) {
+      ctx.strokeStyle = palette.background;
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawMonthlyInfographic(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  layout: MonthlyInfographicLayout,
+  options: ReportInfographicRenderOptions,
+): void {
+  const { pixelRatio } = options;
+  const width = layout.width;
+  const height = layout.height;
+  const style = signStyle(report.sign);
+
+  ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+
+  drawMonthlyBackground(ctx, width, height, style);
+
+  for (const line of layout.scene.lines) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(line.x1, line.y1 + 0.5);
+    ctx.lineTo(line.x2, line.y2 + 0.5);
+    ctx.strokeStyle = line.color;
+    ctx.lineWidth = line.width;
+    if (line.dash) ctx.setLineDash(line.dash);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  drawBrandLockup(ctx, 40, 26, 26, 20);
+
+  for (const panel of layout.scene.panels) {
+    drawPanel(ctx, panel.x, panel.y, panel.width, panel.height, panel.radius, panel.fill, panel.border, panel.lineWidth ?? 1);
+  }
+
+  if (layout.scene.chart) drawMonthlyChart(ctx, layout.scene.chart);
+
+  for (const bar of layout.scene.bars) {
+    drawFill(ctx, bar.x, bar.y, bar.width, bar.height, bar.radius, bar.color);
+  }
+  for (const dot of layout.scene.dots) {
+    ctx.beginPath();
+    ctx.arc(dot.cx, dot.cy, dot.r, 0, Math.PI * 2);
+    ctx.fillStyle = dot.color;
+    ctx.fill();
+  }
+  for (const text of layout.scene.texts) {
+    drawTrackedText(
+      ctx,
+      text.text,
+      text.x,
+      text.y,
+      {
+        size: text.size,
+        weight: text.weight,
+        family: text.family,
+        color: text.color,
+        tracking: text.tracking,
+      },
+      text.align ?? "left",
+    );
+  }
+  if (layout.program) drawProgramScene(ctx, layout.program);
 }
 
 /* ========================================================================== */
-/*  Canvas, fuentes y descarga                                                */
+/*  API pública: medir, pintar, canvas, fuentes y descarga                    */
 /* ========================================================================== */
+
+/** Dimensiones base (1×) según el período del informe. */
+export function reportInfographicBaseSize(period: PerformanceReportPeriod): {
+  width: number;
+  height: number;
+} {
+  if (period === "monthly") {
+    return { width: REPORT_INFOGRAPHIC_MONTHLY_WIDTH, height: REPORT_INFOGRAPHIC_MONTHLY_HEIGHT };
+  }
+  return { width: REPORT_INFOGRAPHIC_WIDTH, height: REPORT_INFOGRAPHIC_MIN_HEIGHT };
+}
+
+/**
+ * Calcula todos los puntos de la composición. Se usa tanto para reservar el
+ * canvas como para pintar, de modo que la altura descargada coincide siempre
+ * con el contenido real (incluidas listas largas).
+ */
+export function computeReportInfographicLayout(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  options: { displayMode: PerformanceReportDisplayMode; cop?: CopConversion | null; theme?: ReportTheme },
+): ReportInfographicLayout {
+  activatePalette(options.theme);
+  if (report.period === "monthly") return computeMonthlyLayout(ctx, report, options);
+  return computePortraitLayout(ctx, report, options);
+}
+
+/** Única fuente de verdad de la altura: útil también para reservar el canvas. */
+export function measurePerformanceReportInfographic(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  displayMode: PerformanceReportDisplayMode,
+  cop?: CopConversion | null,
+  theme?: ReportTheme,
+): ReportInfographicLayout {
+  return computeReportInfographicLayout(ctx, report, { displayMode, cop, theme });
+}
+
+/** Pinta la infografía completa. El canvas debe medir width×ratio por height×ratio. */
+export function drawPerformanceReportInfographic(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  options: ReportInfographicRenderOptions,
+): ReportInfographicLayout {
+  activatePalette(options.theme);
+  if (report.period === "monthly") {
+    const layout = computeMonthlyLayout(ctx, report, options);
+    drawMonthlyInfographic(ctx, report, layout, options);
+    return layout;
+  }
+  const layout = computePortraitLayout(ctx, report, options);
+  drawPortraitInfographic(ctx, report, layout, options);
+  return layout;
+}
 
 /** Carga explícita de las dos fuentes variables antes de medir o exportar. */
 export async function ensureReportFonts(): Promise<void> {
@@ -1652,13 +2785,13 @@ export async function ensureReportFonts(): Promise<void> {
   ];
   await Promise.all(
     samples.map((font) =>
-      document.fonts.load(font, "Racha 0123456789 áéíóúñ (%) +−$").catch(() => []),
+      document.fonts.load(font, "Racha 0123456789 áéíóúñ (%) +−$ → ·").catch(() => []),
     ),
   );
   await document.fonts.ready.catch(() => undefined);
 }
 
-/** 3× para informes normales; 2× si la lista es tan larga que 3× excede el canvas. */
+/** Devuelve el mayor ratio de exportación permitido para una altura lógica. */
 export function chooseReportExportPixelRatio(logicalHeight: number): number {
   const height = Math.max(1, logicalHeight);
   if (height * DEFAULT_EXPORT_PIXEL_RATIO <= MAX_EXPORT_CANVAS_HEIGHT) {
@@ -1668,12 +2801,27 @@ export function chooseReportExportPixelRatio(logicalHeight: number): number {
   return Math.max(1, Math.floor(MAX_EXPORT_CANVAS_HEIGHT / height));
 }
 
+/** Ratio efectivo: respeta 1×/2×/3× y el límite de altura del canvas. */
+export function resolveReportExportPixelRatio(
+  logicalHeight: number,
+  requestedRatio?: number,
+): number {
+  const allowed = chooseReportExportPixelRatio(logicalHeight);
+  if (requestedRatio === undefined || !Number.isFinite(requestedRatio)) return allowed;
+  const requested = Math.min(
+    REPORT_MAX_EXPORT_PIXEL_RATIO,
+    Math.max(1, Math.round(requestedRatio)),
+  );
+  return Math.min(requested, allowed);
+}
+
 /** Crea un canvas fuera de pantalla a la resolución solicitada. */
 export function renderPerformanceReportToCanvas(
   report: PerformanceReport,
   displayMode: PerformanceReportDisplayMode,
   pixelRatio: number,
   cop?: CopConversion | null,
+  theme?: ReportTheme,
 ): { canvas: HTMLCanvasElement; layout: ReportInfographicLayout } {
   const measureCanvas = document.createElement("canvas");
   const measureCtx = measureCanvas.getContext("2d");
@@ -1682,6 +2830,7 @@ export function renderPerformanceReportToCanvas(
   const measured = computeReportInfographicLayout(measureCtx, report, {
     displayMode,
     cop,
+    theme,
   });
   const ratio = Math.max(1, pixelRatio);
   const canvas = document.createElement("canvas");
@@ -1694,6 +2843,7 @@ export function renderPerformanceReportToCanvas(
     displayMode,
     pixelRatio: ratio,
     cop,
+    theme,
   });
   return { canvas, layout };
 }
@@ -1714,6 +2864,8 @@ export async function downloadPerformanceReportPng(
   report: PerformanceReport,
   displayMode: PerformanceReportDisplayMode,
   cop?: CopConversion | null,
+  theme?: ReportTheme,
+  requestedPixelRatio?: number,
 ): Promise<ReportPngDownload> {
   await ensureReportFonts();
 
@@ -1723,9 +2875,16 @@ export async function downloadPerformanceReportPng(
   const logical = computeReportInfographicLayout(measureCtx, report, {
     displayMode,
     cop,
+    theme,
   });
-  const pixelRatio = chooseReportExportPixelRatio(logical.height);
-  const { canvas } = renderPerformanceReportToCanvas(report, displayMode, pixelRatio, cop);
+  const pixelRatio = resolveReportExportPixelRatio(logical.height, requestedPixelRatio);
+  const { canvas } = renderPerformanceReportToCanvas(
+    report,
+    displayMode,
+    pixelRatio,
+    cop,
+    theme,
+  );
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(

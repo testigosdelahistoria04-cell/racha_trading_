@@ -6,16 +6,23 @@ import {
   formatReportMoney,
   formatReportPercent,
   formatReportR,
+  formatReportRatio,
+  formatReportSignedPercent,
   hasTradesInReportPeriod,
+  isReportWeekend,
   latestReportAnchor,
   normalizeReportAnchor,
   reportPeriodLabel,
   reportPeriodRange,
   resolveCurrentOrLatestReportAnchor,
   shiftReportAnchor,
+  snapDailyReportAnchor,
 } from "../src/lib/performanceReport.ts";
 import {
   chooseReportExportPixelRatio,
+  computeReportInfographicLayout,
+  REPORT_INFOGRAPHIC_MONTHLY_HEIGHT,
+  REPORT_INFOGRAPHIC_MONTHLY_WIDTH,
   REPORT_INFOGRAPHIC_WIDTH,
 } from "../src/lib/reportInfographicCanvas.ts";
 
@@ -137,6 +144,64 @@ test("navegación anterior/siguiente cruza meses y años sin depender de la zona
   assert.equal(shiftReportAnchor("monthly", "2026-01-15", -1), "2025-12-01");
   assert.equal(shiftReportAnchor("monthly", "2026-01-15", 1), "2026-02-01");
   assert.equal(shiftReportAnchor("monthly", "2026-12-31", 1), "2027-01-01");
+});
+
+test("diario omite sábados y domingos: viernes ↔ lunes y ajuste al viernes anterior", () => {
+  // 8 ene 2027 es viernes; 11 ene es lunes.
+  assert.equal(shiftReportAnchor("daily", "2027-01-08", 1), "2027-01-11");
+  assert.equal(shiftReportAnchor("daily", "2027-01-11", -1), "2027-01-08");
+  assert.equal(shiftReportAnchor("daily", "2027-01-08", 2), "2027-01-12");
+  assert.equal(shiftReportAnchor("daily", "2027-01-12", -2), "2027-01-08");
+  // Si el ancla entra en fin de semana, primero se normaliza al viernes.
+  assert.equal(shiftReportAnchor("daily", "2027-01-09", 1), "2027-01-11");
+  assert.equal(shiftReportAnchor("daily", "2027-01-10", -1), "2027-01-07");
+
+  assert.equal(isReportWeekend("2027-01-08"), false);
+  assert.equal(isReportWeekend("2027-01-09"), true);
+  assert.equal(isReportWeekend("2027-01-10"), true);
+  assert.equal(isReportWeekend("2027-01-11"), false);
+
+  assert.equal(snapDailyReportAnchor("2027-01-09"), "2027-01-08");
+  assert.equal(snapDailyReportAnchor("2027-01-10"), "2027-01-08");
+  assert.equal(snapDailyReportAnchor("2027-01-08"), "2027-01-08");
+  assert.equal(normalizeReportAnchor("daily", "2027-01-10"), "2027-01-08");
+  assert.equal(reportPeriodLabel("daily", "2027-01-10"), "Viernes, 8 de enero de 2027");
+
+  // Un informe diario pedido con sábado o domingo se construye para el viernes.
+  const weekend = build([], { anchorDate: "2026-12-26", now: NOW });
+  assert.equal(weekend.anchorDate, "2026-12-25");
+  assert.equal(weekend.startDate, "2026-12-25");
+  assert.equal(weekend.periodLabel, "Viernes, 25 de diciembre de 2026");
+  assert.equal(weekend.status, "current");
+
+  // Semanal y mensual conservan su normalización de siempre.
+  assert.equal(normalizeReportAnchor("weekly", "2027-01-10"), "2027-01-04");
+  assert.equal(normalizeReportAnchor("monthly", "2027-01-10"), "2027-01-01");
+});
+
+test("«Último con datos» y el ancla actual nunca caen en fin de semana", () => {
+  const fridayAndSaturday = [trade("2026-12-25", 1), trade("2026-12-26", -0.5)];
+  assert.equal(latestReportAnchor(fridayAndSaturday, "daily"), "2026-12-25");
+  assert.equal(isReportWeekend(latestReportAnchor(fridayAndSaturday, "daily")), false);
+
+  // Solo actividad en sábado: se usa el viernes anterior como ancla válida.
+  const onlySaturday = [trade("2026-12-26", 1)];
+  assert.equal(latestReportAnchor(onlySaturday, "daily"), "2026-12-25");
+
+  // Sábado 26: el período actual es el viernes 25. Sin datos ese viernes, el
+  // botón central debe ir al último día hábil con actividad (jueves 24).
+  const history = [trade("2026-12-24", 1)];
+  const currentOrLatest = resolveCurrentOrLatestReportAnchor(
+    "daily",
+    history,
+    "2026-12-26T15:00:00.000Z",
+  );
+  assert.equal(currentOrLatest, "2026-12-24");
+  assert.equal(isReportWeekend(currentOrLatest), false);
+  assert.equal(
+    resolveCurrentOrLatestReportAnchor("daily", [trade("2026-12-25", 1)], "2026-12-26T15:00:00.000Z"),
+    "2026-12-25",
+  );
 });
 
 test("fechas o períodos inválidos fallan de forma explícita", () => {
@@ -410,12 +475,102 @@ test("informe mensual incluye todos los trades del mes y separa activo/sesión",
   approx(ukDia.resultR, 0.5);
 });
 
+test("informe mensual enriquecido: equity diaria, semanas, extremos, racha y drawdown", () => {
+  const report = build(groupedFixture(), { period: "monthly", anchorDate: "2026-12-15" });
+  const monthly = report.monthly;
+  assert.ok(monthly);
+  assert.equal(monthly.monthName, "Diciembre");
+  assert.equal(monthly.year, 2026);
+
+  // Curva diaria continua: 31 días de diciembre, con Mes 1 en $1.000.
+  assert.equal(monthly.equity.length, 31);
+  approx(monthly.initialEquityUsd, 1000);
+  approx(monthly.finalEquityUsd, 1085);
+  approx(monthly.equity[0].equityUsd, 1000);
+  approx(monthly.equity[30].equityUsd, 1085);
+  approx(monthly.equity[30].cumulativeR, 8.5);
+  approx(monthly.netReturnPct, 8.5);
+  // 22 dic: −1R y −$10; días posteriores sin trades mantienen el equity.
+  assert.equal(monthly.equity[21].date, "2026-12-22");
+  assert.equal(monthly.equity[21].trades, 1);
+  approx(monthly.equity[21].dailyR, -1);
+  approx(monthly.equity[21].dailyUsd, -10);
+  approx(monthly.equity[21].equityUsd, 1060);
+
+  // Cinco semanas fijas: 1–7, 8–14, 15–21, 22–28 y 29–31.
+  assert.deepEqual(
+    monthly.weeks.map((week) => week.label),
+    ["Semana 1", "Semana 2", "Semana 3", "Semana 4", "Semana 5"],
+  );
+  assert.equal(monthly.weeks[0].rangeLabel, "1–7 dic");
+  assert.equal(monthly.weeks[4].rangeLabel, "29–31 dic");
+  assert.equal(monthly.weeks[2].trades, 2);
+  approx(monthly.weeks[2].resultR, 7);
+  approx(monthly.weeks[2].resultUsd, 70);
+  assert.equal(monthly.weeks[3].trades, 5);
+  approx(monthly.weeks[3].resultR, 1.5);
+  approx(monthly.weeks[3].resultUsd, 15);
+  assert.equal(monthly.weeks[0].trades, 0);
+  assert.equal(monthly.weeks[4].trades, 0);
+  assert.equal(
+    monthly.weeks.reduce((sum, week) => sum + week.trades, 0),
+    report.summary.totalTrades,
+  );
+  approx(
+    monthly.weeks.reduce((sum, week) => sum + week.resultR, 0),
+    report.summary.totalR,
+  );
+
+  // Extremos y racha.
+  assert.equal(monthly.bestDay?.date, "2026-12-20");
+  approx(monthly.bestDay?.resultR, 5);
+  approx(monthly.bestDay?.resultUsd, 50);
+  assert.equal(monthly.worstDay?.date, "2026-12-22");
+  approx(monthly.worstDay?.resultR, -1);
+  assert.deepEqual(monthly.bestWinStreak, {
+    length: 3,
+    startDate: "2026-12-23",
+    endDate: "2026-12-24",
+    resultR: 2.5,
+  });
+  approx(monthly.profitFactor, 9.5);
+  assert.equal(monthly.winningDays, 4);
+  assert.equal(monthly.losingDays, 1);
+  assert.equal(monthly.flatDays, 1);
+  assert.equal(monthly.tradingDays, 6);
+  approx(monthly.maxDrawdownUsd, 10);
+  approx(monthly.maxDrawdownPct, (10 / 1070) * 100);
+
+  // Solo el informe mensual trae esta analítica.
+  assert.equal(build(groupedFixture(), { period: "weekly", anchorDate: "2026-12-25" }).monthly, null);
+  assert.equal(build(groupedFixture(), { period: "daily", anchorDate: "2026-12-23" }).monthly, null);
+});
+
+test("informe mensual vacío: curva plana, cinco semanas y extremos nulos", () => {
+  const report = build([], { period: "monthly", anchorDate: "2026-02-10", now: NOW });
+  const monthly = report.monthly;
+  assert.ok(monthly);
+  assert.equal(monthly.equity.length, 28);
+  assert.equal(monthly.weeks.length, 5);
+  assert.equal(monthly.weeks[4].startDate, null);
+  assert.equal(monthly.weeks[4].rangeLabel, "—");
+  assert.equal(monthly.bestDay, null);
+  assert.equal(monthly.worstDay, null);
+  assert.equal(monthly.bestWinStreak, null);
+  assert.equal(monthly.profitFactor, null);
+  assert.equal(monthly.maxDrawdownPct, null);
+  assert.equal(monthly.netReturnPct, null);
+  assert.equal(monthly.tradingDays, 0);
+  assert.ok(monthly.equity.every((point) => point.equityUsd === 1000 && point.trades === 0));
+});
+
 /* -------------------------------------------------------------------------- */
 /*  Estado temporal y saneamiento                                             */
 /* -------------------------------------------------------------------------- */
 
 test("estado de jornada: futuro, en curso y cerrado según la fecha Bogotá", () => {
-  const future = build([], { anchorDate: "2026-12-26", now: NOW });
+  // 28 dic 2026 es lunes: el siguiente día hábil después del viernes 25.
+  const future = build([], { anchorDate: "2026-12-28", now: NOW });
   assert.equal(future.status, "future");
   assert.equal(future.statusLabel, "Jornada futura");
 
@@ -478,6 +633,13 @@ test("formato de R, dinero y porcentaje sigue la convención es-CO de Racha", ()
   assert.equal(formatReportPercent(null), "—");
   assert.equal(formatReportPercent(Number.NaN), "—");
 
+  assert.equal(formatReportRatio(1.5), "1,50");
+  assert.equal(formatReportRatio(null), "—");
+  assert.equal(formatReportSignedPercent(8.5), "+8,50%");
+  assert.equal(formatReportSignedPercent(-1.2), "−1,20%");
+  assert.equal(formatReportSignedPercent(0), "0,00%");
+  assert.equal(formatReportSignedPercent(null), "—");
+
   assert.equal(buildPerformanceReportFilename("daily", "2026-12-23"), "racha-informe-diario-2026-12-23.png");
   assert.equal(
     buildPerformanceReportFilename("weekly", "2026-12-27"),
@@ -502,4 +664,138 @@ test("exportación PNG: 3× normal, 2× en informes muy altos y límite de canva
   const extremeRatio = chooseReportExportPixelRatio(extremeHeight);
   assert.equal(extremeRatio, 1);
   assert.ok(extremeHeight * extremeRatio <= 16_000);
+});
+
+/** Contexto mínimo para medir textos sin un canvas real (solo usa measureText). */
+function makeMeasureContext() {
+  return {
+    font: "10px sans-serif",
+    fillStyle: "#000",
+    letterSpacing: "0px",
+    textAlign: "left",
+    textBaseline: "top",
+    measureText(text) {
+      const match = /(\d+(?:\.\d+)?)px/.exec(this.font);
+      const size = match ? Number(match[1]) : 10;
+      const mono = /JetBrains|Mono/.test(this.font);
+      const bold = Number(this.font.split(" ")[0]) >= 650;
+      let width = 0;
+      for (const character of String(text)) {
+        width += (mono ? 0.61 : 0.55) * size * (character === " " ? 0.55 : 1);
+      }
+      if (bold) width *= 1.03;
+      if (this.letterSpacing !== "0px") {
+        width += Number.parseFloat(this.letterSpacing) * String(text).length;
+      }
+      return { width };
+    },
+  };
+}
+
+test("infografía diaria/semanal compacta: 1200 px de ancho y ~1250–1500 px de alto a 3×", () => {
+  const ctx = makeMeasureContext();
+  const cop = { enabled: true, trm: 3850 };
+  const dailyTrades = [
+    trade("2026-12-23", 0.5, { session: "Noche" }),
+    trade("2026-12-23", 2, { symbol: "UK100", session: "Día" }),
+    trade("2026-12-23", -0.25, { session: "Noche" }),
+  ];
+  for (const displayMode of ["R", "USD", "BOTH"]) {
+    const layout = computeReportInfographicLayout(
+      ctx,
+      build(dailyTrades, { anchorDate: "2026-12-23" }),
+      { displayMode, cop },
+    );
+    assert.equal(layout.kind, "portrait");
+    assert.equal(layout.width, 400);
+    // Antes: 720–907 px lógicos (2160–2720 px a 3×). Ahora cabe en ~4:5.
+    assert.ok(layout.height >= 420 && layout.height <= 510, `alto diario ${displayMode}: ${layout.height}`);
+    assert.equal(layout.rows.length, 3);
+    // Rejilla de dos columnas: las dos primeras filas comparten altura y no se solapan.
+    assert.equal(layout.rows[0].y, layout.rows[1].y);
+    assert.ok(layout.rows[0].x + layout.rows[0].width < layout.rows[1].x);
+    assert.ok(layout.rows[2].y > layout.rows[0].y);
+    for (const row of layout.rows) {
+      assert.ok(row.x + row.width <= layout.width);
+      assert.ok(row.y + row.height <= layout.height);
+    }
+    assert.ok(layout.height * 3 >= 1250 && layout.height * 3 <= 1530);
+  }
+
+  const weekly = computeReportInfographicLayout(
+    ctx,
+    build(groupedFixture(), { period: "weekly", anchorDate: "2026-12-25" }),
+    { displayMode: "BOTH", cop },
+  );
+  assert.equal(weekly.kind, "portrait");
+  assert.equal(weekly.width, 400);
+  assert.ok(weekly.height <= 510, `alto semanal: ${weekly.height}`);
+  assert.equal(weekly.rows.length, 3);
+});
+
+test("infografía mensual panorámica 1600×900 con las tres columnas y todos los bloques", () => {
+  const ctx = makeMeasureContext();
+  const cop = { enabled: true, trm: 3850 };
+  const report = build(groupedFixture(), { period: "monthly", anchorDate: "2026-12-15" });
+  const layout = computeReportInfographicLayout(ctx, report, { displayMode: "R", cop });
+  assert.equal(layout.kind, "monthly");
+  assert.equal(layout.width, REPORT_INFOGRAPHIC_MONTHLY_WIDTH);
+  assert.equal(layout.height, REPORT_INFOGRAPHIC_MONTHLY_HEIGHT);
+  assert.equal(layout.width, 1600);
+  assert.equal(layout.height, 900);
+  assert.equal(layout.scene.chart?.points.length, 31);
+  assert.equal(layout.scene.chart?.hasActivity, true);
+
+  const text = layout.scene.texts.map((item) => item.text).join("\n");
+  for (const expected of [
+    "Diciembre 2026",
+    "PNL NETO DEL MES",
+    "+8,50 R",
+    "+$85,00",
+    "PROFIT FACTOR",
+    "MAX DRAWDOWN DEL MES",
+    "DÍAS OPERATIVOS",
+    "EQUITY ACUMULADA",
+    "DESGLOSE SEMANAL",
+    "Semana 1",
+    "Semana 5",
+    "RENDIMIENTO POR ACTIVO / SESIÓN",
+    "MEJOR DÍA",
+    "PEOR DÍA",
+    "MEJOR RACHA GANADORA",
+  ]) {
+    assert.ok(text.includes(expected), `falta el bloque «${expected}»`);
+  }
+  assert.ok(text.includes("≈ $327.250 COP"), "debe incluir el equivalente COP con TRM");
+
+  // Todo el contenido queda dentro de la lámina de 1600×900.
+  for (const panel of layout.scene.panels) {
+    assert.ok(panel.x >= 0 && panel.y >= 0, "panel fuera del lienzo");
+    assert.ok(panel.x + panel.width <= layout.width + 0.01);
+    assert.ok(panel.y + panel.height <= layout.height + 0.01);
+  }
+  for (const item of layout.scene.texts) {
+    assert.ok(item.x >= 0 && item.x <= layout.width + 0.01);
+    assert.ok(item.y >= 0 && item.y + item.size <= layout.height + 0.01);
+  }
+
+  // Los 3 grupos del fixture aparecen en la columna derecha (no se recorta la lista).
+  assert.equal(report.breakdown.length, 3);
+  for (const row of report.breakdown) {
+    assert.ok(text.includes(row.label), `falta el grupo ${row.label}`);
+    assert.ok(text.includes(formatReportR(row.resultR)));
+    assert.ok(text.includes(formatReportMoney(row.resultUsd, report.currency)));
+  }
+
+  // Modo día: misma geometría y paleta clara, sin errores.
+  const light = computeReportInfographicLayout(ctx, report, {
+    displayMode: "R",
+    cop,
+    theme: "light",
+  });
+  assert.equal(light.kind, "monthly");
+  assert.equal(light.theme, "light");
+  assert.equal(light.width, 1600);
+  assert.equal(light.height, 900);
+  assert.equal(light.scene.texts.length, layout.scene.texts.length);
 });
