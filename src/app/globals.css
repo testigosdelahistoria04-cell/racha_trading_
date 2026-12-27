@@ -449,12 +449,28 @@ input:-webkit-autofill:focus {
 
 .asset-dialog {
   color-scheme: inherit;
+  /*
+   * Un <dialog> modal es un contenedor de scroll programático aunque tenga
+   * `overflow: hidden`: si un control interno recibe foco fuera de su caja,
+   * Chrome desplaza el diálogo entero y deja el modal en blanco. `clip` lo
+   * saca de la cadena de scroll; el único scroll real es el cuerpo del modal.
+   */
+  overflow: clip;
 }
 
 .asset-dialog::backdrop {
   background: var(--racha-backdrop);
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
+}
+
+/*
+ * Cuerpo desplazable de los modales con cabecera y pie fijos. Desactiva el
+ * anclaje de scroll de Chrome: al alternar controles internos que cambian la
+ * altura del contenido, el navegador no debe re-anclar ni saltar el scroll.
+ */
+.dialog-scroll-body {
+  overflow-anchor: none;
 }
 
 .btn-primary {

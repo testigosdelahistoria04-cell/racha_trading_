@@ -1341,7 +1341,7 @@ export function PortfoliosManager() {
       <dialog
         ref={dialogRef}
         aria-labelledby="portfolio-dialog-title"
-        className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[640px] overflow-hidden rounded-[26px] border border-line bg-surface p-0 text-ink shadow-dialog sm:w-[calc(100%-2rem)]"
+        className="asset-dialog m-auto max-h-none w-[calc(100%-1rem)] max-w-[640px] overflow-clip rounded-[26px] border border-line bg-surface p-0 text-ink shadow-dialog sm:w-[calc(100%-2rem)]"
         onClose={() => {
           if (!isSaving) setModal(null);
         }}
@@ -1444,7 +1444,7 @@ export function PortfoliosManager() {
             </div>
           </div>
         ) : modal ? (
-          <div className="flex max-h-[calc(100dvh-1.5rem)] flex-col sm:max-h-[min(92dvh,900px)]">
+          <div className="flex max-h-[90vh] flex-col">
             <div className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-5 py-4 sm:px-6 sm:py-5">
               <div>
                 <p className="eyebrow text-mint">
@@ -1473,7 +1473,7 @@ export function PortfoliosManager() {
             </div>
 
             <form onSubmit={handleSave} noValidate className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5">
+              <div className="dialog-scroll-body min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 sm:py-5">
                 {errors.form ? (
                   <div
                     role="alert"
@@ -1514,24 +1514,19 @@ export function PortfoliosManager() {
                       const selected = form.tipo_cuenta === option.value;
                       const Icon = option.icon;
                       return (
-                        <label
+                        <button
                           key={option.value}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => selectAccountType(option.value)}
+                          disabled={isSaving}
                           className={cn(
-                            "flex min-h-[86px] cursor-pointer items-start gap-2.5 rounded-[16px] border px-3 py-3 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
+                            "flex min-h-[86px] w-full cursor-pointer items-start gap-2.5 rounded-[16px] border px-3 py-3 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-not-allowed disabled:opacity-50",
                             selected
                               ? "border-mint/40 bg-mint/[0.07]"
                               : "border-line bg-inset hover:border-line-strong",
                           )}
                         >
-                          <input
-                            type="radio"
-                            name="tipo_cuenta"
-                            value={option.value}
-                            checked={selected}
-                            onChange={() => selectAccountType(option.value)}
-                            disabled={isSaving}
-                            className="sr-only"
-                          />
                           <span
                             className={cn(
                               "flex size-7 shrink-0 items-center justify-center rounded-lg border",
@@ -1553,7 +1548,7 @@ export function PortfoliosManager() {
                               {option.description}
                             </span>
                           </span>
-                        </label>
+                        </button>
                       );
                     })}
                   </div>
@@ -1930,25 +1925,21 @@ export function PortfoliosManager() {
                       ).map((option) => {
                         const selected = form.interes_compuesto === option.value;
                         return (
-                          <label
+                          <button
                             key={option.value}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => updateField("interes_compuesto", option.value)}
+                            disabled={isSaving}
                             className={cn(
-                              "flex min-h-[52px] cursor-pointer items-center justify-center rounded-[14px] border text-[12.5px] font-semibold transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
+                              "flex h-full min-h-[52px] w-full cursor-pointer items-center justify-center rounded-[14px] border text-[12.5px] font-semibold leading-none transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-not-allowed disabled:opacity-50",
                               selected
                                 ? "border-mint/40 bg-mint/[0.08] text-mint"
                                 : "border-line bg-inset text-mist hover:border-line-strong",
                             )}
                           >
-                            <input
-                              type="radio"
-                              name="interes_compuesto"
-                              value={option.value}
-                              checked={selected}
-                              onChange={() => updateField("interes_compuesto", option.value)}
-                              className="sr-only"
-                            />
                             {option.label}
-                          </label>
+                          </button>
                         );
                       })}
                     </div>
@@ -2048,23 +2039,19 @@ export function PortfoliosManager() {
                     ).map((option) => {
                       const selected = form.tipo_dd_total === option.value;
                       return (
-                        <label
+                        <button
                           key={option.value}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => updateField("tipo_dd_total", option.value)}
+                          disabled={isSaving}
                           className={cn(
-                            "flex min-h-[60px] cursor-pointer items-start gap-2.5 rounded-[16px] border p-3.5 transition-colors duration-150 focus-within:ring-2 focus-within:ring-mint",
+                            "flex min-h-[60px] w-full cursor-pointer items-start gap-2.5 rounded-[16px] border p-3.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint disabled:cursor-not-allowed disabled:opacity-50",
                             selected
                               ? "border-mint/35 bg-mint/[0.065]"
                               : "border-line bg-inset hover:border-line-strong",
                           )}
                         >
-                          <input
-                            type="radio"
-                            name="tipo_dd_total"
-                            value={option.value}
-                            checked={selected}
-                            onChange={() => updateField("tipo_dd_total", option.value)}
-                            className="sr-only"
-                          />
                           <span
                             className={cn(
                               "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
@@ -2082,7 +2069,7 @@ export function PortfoliosManager() {
                               {option.description}
                             </span>
                           </span>
-                        </label>
+                        </button>
                       );
                     })}
                   </div>
