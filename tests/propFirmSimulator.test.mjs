@@ -1736,10 +1736,55 @@ test("/fondeo: página, navegación lateral, menú móvil y vista conectada al m
     new URL("../src/components/layout/AppShell.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(shell, /href:\s*"\/fondeo",\s*label:\s*"Fondeo"/);
-  // La barra inferior móvil conserva sus 5 accesos; /fondeo va en el menú completo.
-  assert.match(shell, /MOBILE_NAV_ITEMS[^=]*=\s*NAV_ITEMS\.filter\([\s\S]*?"\/fondeo"/);
-  assert.match(shell, /<MobileNavMenu[\s\S]*?items=\{NAV_ITEMS\}/);
+
+  // Bloque operativo: orden exacto de las pantallas que dependen de la cuenta.
+  const primaryBlock = /const PRIMARY_NAV_ITEMS: NavItem\[\] = \[([\s\S]*?)\n\];/.exec(shell);
+  assert.ok(primaryBlock, "AppShell sin bloque operativo PRIMARY_NAV_ITEMS");
+  const primaryLabels = [...primaryBlock[1].matchAll(/label:\s*"([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(primaryLabels, [
+    "Panel",
+    "Bitácora",
+    "Calendario",
+    "Cuentas",
+    "Análisis",
+    "Informes",
+  ]);
+
+  // Simulador Fondeo y Ajustes viven en Herramientas, tras el separador y con
+  // el badge SIM en el simulador.
+  const toolsBlock = /const TOOL_NAV_ITEMS: NavItem\[\] = \[([\s\S]*?)\n\];/.exec(shell);
+  assert.ok(toolsBlock, "AppShell sin bloque de herramientas TOOL_NAV_ITEMS");
+  assert.match(
+    toolsBlock[1],
+    /href:\s*"\/fondeo",\s*label:\s*"Simulador Fondeo",\s*icon:\s*Landmark,\s*badge:\s*"SIM"/,
+  );
+  assert.deepEqual(
+    [...toolsBlock[1].matchAll(/label:\s*"([^"]+)"/g)].map((match) => match[1]),
+    ["Simulador Fondeo", "Ajustes"],
+  );
+  assert.match(shell, /<hr className="[^"]*bg-line"[^>]*aria-hidden="true"[^>]*\/>/);
+  assert.match(
+    shell,
+    /<MobileNavMenu[\s\S]*?items=\{PRIMARY_NAV_ITEMS\}[\s\S]*?secondaryItems=\{TOOL_NAV_ITEMS\}/,
+  );
+
+  // La barra inferior móvil conserva sus 5 accesos y no hereda las herramientas.
+  assert.match(shell, /MOBILE_NAV_ITEMS[^=]*=\s*PRIMARY_NAV_ITEMS\.filter\(/);
+  assert.match(
+    shell,
+    /MOBILE_NAV_ITEMS[^=]*=\s*PRIMARY_NAV_ITEMS\.filter\([\s\S]*?"\/informes"/,
+  );
+  assert.equal(primaryLabels.length - 1, 5);
+
+  const mobileMenu = readFileSync(
+    new URL("../src/components/layout/MobileNavMenu.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(mobileMenu, /secondaryItems/);
+  assert.match(mobileMenu, /item\.badge/);
+  assert.match(mobileMenu, /<hr className="[^"]*bg-line"[^>]*aria-hidden="true"[^>]*\/>/);
 
   const view = readFileSync(
     new URL("../src/components/funding/PropFirmPageView.tsx", import.meta.url),
@@ -1752,6 +1797,12 @@ test("/fondeo: página, navegación lateral, menú móvil y vista conectada al m
   assert.match(view, /availableRange/);
   assert.match(view, /propFirmOperatingDates/);
   assert.match(view, /availableOperatingDates/);
+  for (const marker of [
+    "Simulador Independiente",
+    "Usa tus trades reales de la Bitácora Maestra (no afecta ni depende de la cuenta activa)",
+  ]) {
+    assert.ok(view.includes(marker), `Vista /fondeo sin «${marker}»`);
+  }
 
   const configurator = readFileSync(
     new URL("../src/components/funding/PropFirmConfigurator.tsx", import.meta.url),

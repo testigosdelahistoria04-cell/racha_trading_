@@ -27,25 +27,31 @@ type NavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
+  badge?: string;
 };
 
-const NAV_ITEMS: NavItem[] = [
+// Bloque operativo: pantallas que trabajan con la cuenta activa y la Bitácora.
+const PRIMARY_NAV_ITEMS: NavItem[] = [
   { href: "/", label: "Panel", icon: LayoutDashboard },
   { href: "/bitacora", label: "Bitácora", icon: BookOpenText },
   { href: "/calendario", label: "Calendario", icon: CalendarDays },
   { href: "/cuentas", label: "Cuentas", icon: WalletCards },
   { href: "/analitica", label: "Análisis", icon: ChartNoAxesCombined },
-  { href: "/fondeo", label: "Fondeo", icon: Landmark },
   { href: "/informes", label: "Informes", icon: FileChartColumnIncreasing },
+];
+
+// Herramientas transversales: el simulador lee la Bitácora Maestra sin
+// depender de la cuenta activa; Ajustes configura la app, no una cuenta.
+const TOOL_NAV_ITEMS: NavItem[] = [
+  { href: "/fondeo", label: "Simulador Fondeo", icon: Landmark, badge: "SIM" },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
 ];
 
 // En móvil la barra inferior conserva sus 5 accesos históricos para que los
-// rótulos respiren. Fondeo, Informes y Ajustes viven en la cabecera: Ajustes
-// con su botón directo y todas las secciones dentro del menú desplegable.
-const MOBILE_NAV_ITEMS: NavItem[] = NAV_ITEMS.filter(
-  (item) =>
-    item.href !== "/ajustes" && item.href !== "/informes" && item.href !== "/fondeo",
+// rótulos respiren. Informes, Simulador Fondeo y Ajustes viven en el menú
+// desplegable; Ajustes también tiene su botón directo en la cabecera.
+const MOBILE_NAV_ITEMS: NavItem[] = PRIMARY_NAV_ITEMS.filter(
+  (item) => item.href !== "/informes",
 );
 
 function isActivePath(pathname: string, href: string): boolean {
@@ -80,6 +86,60 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
 
   const activePath = pendingHref ?? pathname;
   const settingsActive = isActivePath(activePath, "/ajustes");
+
+  function renderSidebarItem(item: NavItem) {
+    const active = isActivePath(activePath, item.href);
+    const Icon = item.icon;
+
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          prefetch={true}
+          onClick={(event) => markPendingNavigation(event, item.href)}
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            "group relative flex min-h-11 items-center gap-3 rounded-[14px] px-3.5 py-2.5",
+            "text-[13.5px] font-semibold tracking-[-0.01em] transition-colors duration-150",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+            active
+              ? "bg-mint/[0.085] text-ink"
+              : "text-mist hover:bg-veil-strong hover:text-ink",
+          )}
+        >
+          {active ? (
+            <span
+              className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-mint shadow-glow"
+              aria-hidden="true"
+            />
+          ) : null}
+          <Icon
+            className={cn(
+              "size-[18px] shrink-0 transition-colors",
+              active ? "text-mint" : "text-dim group-hover:text-mist",
+            )}
+            strokeWidth={active ? 2.1 : 1.75}
+            aria-hidden="true"
+          />
+          <span className="min-w-0 truncate">{item.label}</span>
+          {item.badge ? (
+            <span
+              className={cn(
+                "ml-auto shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[8px] font-semibold uppercase leading-none tracking-[0.12em]",
+                active
+                  ? "border-mint/30 bg-mint/[0.1] text-mint"
+                  : "border-line bg-veil text-dim group-hover:border-line-strong group-hover:text-mist",
+              )}
+            >
+              {item.badge}
+            </span>
+          ) : active ? (
+            <span className="ml-auto size-1.5 shrink-0 rounded-full bg-mint/80" aria-hidden="true" />
+          ) : null}
+        </Link>
+      </li>
+    );
+  }
 
   // Marca el destino como activo en el mismo clic, sin esperar al servidor.
   function markPendingNavigation(event: ReactMouseEvent<HTMLAnchorElement>, href: string) {
@@ -123,48 +183,15 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
             Espacio de trabajo
           </p>
           <ul className="mt-3 space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const active = isActivePath(activePath, item.href);
-              const Icon = item.icon;
+            {PRIMARY_NAV_ITEMS.map(renderSidebarItem)}
+          </ul>
 
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    prefetch={true}
-                    onClick={(event) => markPendingNavigation(event, item.href)}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "group relative flex min-h-11 items-center gap-3 rounded-[14px] px-3.5 py-2.5",
-                      "text-[13.5px] font-semibold tracking-[-0.01em] transition-colors duration-150",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
-                      active
-                        ? "bg-mint/[0.085] text-ink"
-                        : "text-mist hover:bg-veil-strong hover:text-ink",
-                    )}
-                  >
-                    {active ? (
-                      <span
-                        className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-mint shadow-glow"
-                        aria-hidden="true"
-                      />
-                    ) : null}
-                    <Icon
-                      className={cn(
-                        "size-[18px] shrink-0 transition-colors",
-                        active ? "text-mint" : "text-dim group-hover:text-mist",
-                      )}
-                      strokeWidth={active ? 2.1 : 1.75}
-                      aria-hidden="true"
-                    />
-                    <span>{item.label}</span>
-                    {active ? (
-                      <span className="ml-auto size-1.5 rounded-full bg-mint/80" aria-hidden="true" />
-                    ) : null}
-                  </Link>
-                </li>
-              );
-            })}
+          <hr className="mx-1 my-4 h-px border-0 bg-line" aria-hidden="true" />
+          <p className="px-3.5 font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-faint">
+            Herramientas
+          </p>
+          <ul className="mt-3 space-y-1">
+            {TOOL_NAV_ITEMS.map(renderSidebarItem)}
           </ul>
 
           <div className="mt-4 px-0.5">
@@ -234,7 +261,8 @@ export function AppShell({ userEmail, children }: { userEmail: string; children:
               <span className="max-[359px]:hidden">Ajustes</span>
             </Link>
             <MobileNavMenu
-              items={NAV_ITEMS}
+              items={PRIMARY_NAV_ITEMS}
+              secondaryItems={TOOL_NAV_ITEMS}
               activePath={activePath}
               onNavigate={(href) => {
                 if (href !== pathname) setPendingHref(href);

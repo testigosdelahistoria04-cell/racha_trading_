@@ -5,11 +5,20 @@ type PageHeaderProps = {
   eyebrow: string;
   title: ReactNode;
   description?: ReactNode;
+  /** Contenido adicional bajo la descripción (insignias, notas de contexto…). */
+  meta?: ReactNode;
   action?: ReactNode;
   className?: string;
 };
 
-export function PageHeader({ eyebrow, title, description, action, className }: PageHeaderProps) {
+export function PageHeader({
+  eyebrow,
+  title,
+  description,
+  meta,
+  action,
+  className,
+}: PageHeaderProps) {
   return (
     <header
       className={cn(
@@ -30,6 +39,7 @@ export function PageHeader({ eyebrow, title, description, action, className }: P
             {description}
           </p>
         ) : null}
+        {meta ? <div className="mt-4">{meta}</div> : null}
       </div>
 
       {action ? <div className="w-full shrink-0 sm:w-auto">{action}</div> : null}

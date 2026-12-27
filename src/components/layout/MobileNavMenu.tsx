@@ -11,6 +11,7 @@ export type MobileNavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
+  badge?: string;
 };
 
 function isPathActive(pathname: string, href: string): boolean {
@@ -25,10 +26,12 @@ function isPathActive(pathname: string, href: string): boolean {
  */
 export function MobileNavMenu({
   items,
+  secondaryItems = [],
   activePath,
   onNavigate,
 }: {
   items: readonly MobileNavItem[];
+  secondaryItems?: readonly MobileNavItem[];
   activePath: string;
   onNavigate: (href: string) => void;
 }) {
@@ -85,6 +88,58 @@ export function MobileNavMenu({
     }
     onNavigate(href);
     setOpen(false);
+  }
+
+  function renderMenuItem(item: MobileNavItem) {
+    const active = isPathActive(activePath, item.href);
+    const Icon = item.icon;
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          prefetch={true}
+          onClick={(event) => handleNavigate(event, item.href)}
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            "flex min-h-[3.25rem] items-center gap-3 rounded-2xl border px-3.5 py-2.5",
+            "text-[13.5px] font-semibold tracking-[-0.01em] transition-colors duration-150",
+            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+            active
+              ? "border-mint/25 bg-mint/[0.08] text-ink"
+              : "border-transparent text-mist hover:bg-veil-strong hover:text-ink",
+          )}
+        >
+          <span
+            className={cn(
+              "flex size-9 shrink-0 items-center justify-center rounded-xl border",
+              active
+                ? "border-mint/20 bg-mint/[0.08] text-mint"
+                : "border-line bg-veil text-dim",
+            )}
+          >
+            <Icon className="size-[17px]" strokeWidth={active ? 2.1 : 1.75} aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+          {item.badge ? (
+            <span
+              className={cn(
+                "shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[8px] font-semibold uppercase leading-none tracking-[0.12em]",
+                active
+                  ? "border-mint/30 bg-mint/[0.1] text-mint"
+                  : "border-line bg-veil text-dim",
+              )}
+            >
+              {item.badge}
+            </span>
+          ) : null}
+          <ChevronRight
+            className={cn("size-4 shrink-0", active ? "text-mint" : "text-faint")}
+            strokeWidth={1.8}
+            aria-hidden="true"
+          />
+        </Link>
+      </li>
+    );
   }
 
   return (
@@ -152,46 +207,20 @@ export function MobileNavMenu({
 
                 <nav aria-label="Menú móvil" className="mt-3">
                   <ul className="grid gap-1">
-                    {items.map((item) => {
-                      const active = isPathActive(activePath, item.href);
-                      const Icon = item.icon;
-                      return (
-                        <li key={item.href}>
-                          <Link
-                            href={item.href}
-                            prefetch={true}
-                            onClick={(event) => handleNavigate(event, item.href)}
-                            aria-current={active ? "page" : undefined}
-                            className={cn(
-                              "flex min-h-[3.25rem] items-center gap-3 rounded-2xl border px-3.5 py-2.5",
-                              "text-[13.5px] font-semibold tracking-[-0.01em] transition-colors duration-150",
-                              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
-                              active
-                                ? "border-mint/25 bg-mint/[0.08] text-ink"
-                                : "border-transparent text-mist hover:bg-veil-strong hover:text-ink",
-                            )}
-                          >
-                            <span
-                              className={cn(
-                                "flex size-9 shrink-0 items-center justify-center rounded-xl border",
-                                active
-                                  ? "border-mint/20 bg-mint/[0.08] text-mint"
-                                  : "border-line bg-veil text-dim",
-                              )}
-                            >
-                              <Icon className="size-[17px]" strokeWidth={active ? 2.1 : 1.75} aria-hidden="true" />
-                            </span>
-                            <span>{item.label}</span>
-                            <ChevronRight
-                              className={cn("ml-auto size-4", active ? "text-mint" : "text-faint")}
-                              strokeWidth={1.8}
-                              aria-hidden="true"
-                            />
-                          </Link>
-                        </li>
-                      );
-                    })}
+                    {items.map(renderMenuItem)}
                   </ul>
+
+                  {secondaryItems.length > 0 ? (
+                    <>
+                      <hr className="mx-1 my-3 h-px border-0 bg-line" aria-hidden="true" />
+                      <p className="px-2 pb-2 font-mono text-[9px] font-medium uppercase tracking-[0.18em] text-faint">
+                        Herramientas
+                      </p>
+                      <ul className="grid gap-1">
+                        {secondaryItems.map(renderMenuItem)}
+                      </ul>
+                    </>
+                  ) : null}
                 </nav>
 
                 <p className="mt-4 px-1 text-[10.5px] leading-relaxed text-dim">

@@ -108,6 +108,17 @@ export function PropFirmPageView() {
           </>
         }
         description="Configura las reglas como las de tu prop firm y rebobina tu Bitácora real, trade a trade: en cuántos días operativos pasarías las fases y cuánto cobrarías ya fondeado. Solo trades reales; la demo nunca entra."
+        meta={
+          <div className="flex max-w-xl items-start gap-2.5 rounded-2xl border border-mint/20 bg-mint/[0.055] px-3.5 py-2.5">
+            <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-mint/25 bg-mint/[0.08] text-mint">
+              <Landmark className="size-3" strokeWidth={1.9} aria-hidden="true" />
+            </span>
+            <p className="text-[11.5px] leading-relaxed text-mist">
+              <span className="font-semibold text-ink">Simulador Independiente</span>
+              {" · Usa tus trades reales de la Bitácora Maestra (no afecta ni depende de la cuenta activa)."}
+            </p>
+          </div>
+        }
       />
 
       {hasSimulatableData ? (
