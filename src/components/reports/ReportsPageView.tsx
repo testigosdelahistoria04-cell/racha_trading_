@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { Component, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { CopTrmChip } from "@/components/currency/CopTrmChip";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
@@ -70,6 +70,57 @@ const DISPLAY_MODES: Array<{
   { id: "USD", label: "USD ($)", title: "Mostrar los resultados principales en dinero" },
   { id: "BOTH", label: "Ambos", title: "Mostrar los resultados principales en R y en dinero" },
 ];
+
+type ReportPreviewBoundaryState = { failed: boolean };
+type ReportPreviewBoundaryProps = { children: ReactNode; resetKey: string };
+
+/**
+ * Red de seguridad para errores de render del componente de vista previa.
+ * Los fallos de dibujo del canvas se capturan en `ReportInfographicCanvas`
+ * (try/catch del `paintPreview`); este límite cubre cualquier error síncrono
+ * de React que impida montar la vista previa y muestra un respaldo visible.
+ */
+class ReportPreviewBoundary extends Component<
+  ReportPreviewBoundaryProps,
+  ReportPreviewBoundaryState
+> {
+  state: ReportPreviewBoundaryState = { failed: false };
+
+  static getDerivedStateFromError(): ReportPreviewBoundaryState {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown): void {
+    console.error("[racha] Error al mostrar la vista previa de la infografía:", error);
+  }
+
+  componentDidUpdate(previousProps: ReportPreviewBoundaryProps): void {
+    // Al cambiar de período, fecha o formato se puede intentar de nuevo.
+    if (this.state.failed && previousProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <div
+          role="alert"
+          className="flex min-h-[220px] flex-col items-center justify-center gap-2 rounded-[26px] border border-coral/25 bg-void px-6 py-10 text-center shadow-card"
+        >
+          <p className="text-[13px] font-semibold tracking-[-0.015em] text-ink">
+            No pudimos mostrar la vista previa
+          </p>
+          <p className="max-w-[320px] text-[11.5px] leading-relaxed text-mist">
+            Este período no se pudo dibujar. Cambia la fecha o el formato de los resultados e
+            inténtalo de nuevo.
+          </p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export function ReportsPageView() {
   const {
@@ -293,7 +344,7 @@ export function ReportsPageView() {
             "mt-4 grid items-start gap-6 xl:mt-5",
             isMonthly
               ? "xl:grid-cols-[minmax(0,340px)_minmax(0,1fr)] xl:gap-6"
-              : "xl:grid-cols-[minmax(0,390px)_minmax(0,430px)] xl:justify-center xl:gap-9",
+              : "xl:grid-cols-[minmax(0,390px)_minmax(0,450px)] xl:justify-center xl:gap-9",
           )}
           >
           {/* Controles del informe */}
@@ -589,14 +640,18 @@ export function ReportsPageView() {
           <div
             className={cn(
               "mx-auto w-full",
-              isMonthly ? "max-w-[980px] xl:max-w-none" : "max-w-[430px]",
+              isMonthly ? "max-w-[980px] xl:max-w-none" : "max-w-[450px]",
             )}
           >
-            <ReportInfographicCanvas
-              key={report.period}
-              report={report}
-              displayMode={displayMode}
-            />
+            <ReportPreviewBoundary
+              resetKey={`${report.period}:${report.anchorDate}:${displayMode}`}
+            >
+              <ReportInfographicCanvas
+                key={report.period}
+                report={report}
+                displayMode={displayMode}
+              />
+            </ReportPreviewBoundary>
           </div>
           </div>
         </>

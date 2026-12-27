@@ -57,14 +57,29 @@ function activatePalette(theme: ReportTheme | undefined): ReportPalette {
   return palette;
 }
 
-export const REPORT_INFOGRAPHIC_WIDTH = 400;
-export const REPORT_INFOGRAPHIC_MIN_HEIGHT = 430;
-export const REPORT_INFOGRAPHIC_HORIZONTAL_PADDING = 16;
+export const REPORT_INFOGRAPHIC_WIDTH = 450;
+export const REPORT_INFOGRAPHIC_MIN_HEIGHT = 560;
+export const REPORT_INFOGRAPHIC_HORIZONTAL_PADDING = 24;
 export const REPORT_INFOGRAPHIC_MONTHLY_WIDTH = 1600;
 export const REPORT_INFOGRAPHIC_MONTHLY_HEIGHT = 900;
+/** Aire limpio entre secciones de la composición diaria/semanal (px lógicos). */
+export const REPORT_INFOGRAPHIC_SECTION_GAP = 22;
+/** Margen inferior de la tarjeta después del pie. */
+export const REPORT_INFOGRAPHIC_BOTTOM_PADDING = 18;
 const MAX_EXPORT_CANVAS_HEIGHT = 16_000;
 const DEFAULT_EXPORT_PIXEL_RATIO = 3;
 export const REPORT_MAX_EXPORT_PIXEL_RATIO = 3;
+
+const PORTRAIT_KPI_PADDING_X = 11;
+const PORTRAIT_KPI_LABEL_OFFSET = 10.5;
+const PORTRAIT_KPI_VALUE_OFFSET = 24;
+const PORTRAIT_KPI_SUB_OFFSET = 48;
+const PORTRAIT_ROW_GAP = 9;
+const PORTRAIT_ROW_HEIGHT_BOTH = 46;
+const PORTRAIT_ROW_HEIGHT_SINGLE = 42;
+const PORTRAIT_FOOTER_DIVIDER_GAP = 14;
+const PORTRAIT_FOOTER_SUMMARY_GAP = 14;
+const PORTRAIT_FOOTER_TRM_GAP = 12;
 
 const SANS_FONT = '"Manrope Variable", "Manrope", ui-sans-serif, system-ui, sans-serif';
 const MONO_FONT = '"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace';
@@ -429,14 +444,38 @@ function fitTextSize(
   family: FontFamily = "sans",
   tracking = 0,
 ): number {
-  let size = startSize;
-  while (size > minSize) {
-    setText(ctx, { size, weight, family, tracking });
-    if (ctx.measureText(text).width <= maxWidth) break;
-    size = Math.max(minSize, size - 0.5);
-  }
+  const fitted = fitTextSizeWithin(ctx, text, maxWidth, startSize, minSize, weight, family, tracking);
+  const size = fitted ?? Math.max(minSize, 0);
   setText(ctx, { size, weight, family, tracking });
   return size;
+}
+
+/**
+ * Igual que `fitTextSize`, pero devuelve `null` si ni siquiera el tamaño
+ * mínimo cabe en el ancho disponible. Un `maxWidth` no positivo nunca llega a
+ * medirse: así ningún ajuste puede producir bucles ni medidas inválidas.
+ */
+function fitTextSizeWithin(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  startSize: number,
+  minSize: number,
+  weight: number,
+  family: FontFamily = "sans",
+  tracking = 0,
+): number | null {
+  if (!Number.isFinite(maxWidth) || maxWidth <= 0) return null;
+  const safeMin = Number.isFinite(minSize) && minSize > 0 ? minSize : 1;
+  let size = Number.isFinite(startSize) ? Math.max(safeMin, startSize) : safeMin;
+  while (size >= safeMin) {
+    setText(ctx, { size, weight, family, tracking });
+    if (ctx.measureText(text).width <= maxWidth) return size;
+    if (size === safeMin) break;
+    size = Math.max(safeMin, size - 0.5);
+  }
+  setText(ctx, { size: safeMin, weight, family, tracking });
+  return null;
 }
 
 function truncateText(
@@ -445,6 +484,7 @@ function truncateText(
   maxWidth: number,
   style: TextStyle,
 ): string {
+  if (!Number.isFinite(maxWidth) || maxWidth <= 0) return "";
   setText(ctx, style);
   if (ctx.measureText(text).width <= maxWidth) return text;
 
@@ -468,12 +508,13 @@ function wrapText(
 ): string[] {
   const words = text.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
+  const safeMaxWidth = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : 1;
 
   const lines: string[] = [];
   let current = words[0];
   for (let index = 1; index < words.length; index += 1) {
     const candidate = `${current} ${words[index]}`;
-    if (measureWithStyle(ctx, candidate, style) <= maxWidth) {
+    if (measureWithStyle(ctx, candidate, style) <= safeMaxWidth) {
       current = candidate;
     } else {
       lines.push(current);
@@ -492,13 +533,17 @@ function roundedPath(
   height: number,
   radius: number,
 ): void {
-  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  const safeWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
+  const safeHeight = Number.isFinite(height) ? Math.max(0, height) : 0;
   ctx.beginPath();
+  if (safeWidth <= 0 || safeHeight <= 0) return;
+  const safeRadius = Number.isFinite(radius) ? Math.max(0, radius) : 0;
+  const r = Math.max(0, Math.min(safeRadius, safeWidth / 2, safeHeight / 2));
   ctx.moveTo(x + r, y);
-  ctx.arcTo(x + width, y, x + width, y + height, r);
-  ctx.arcTo(x + width, y + height, x, y + height, r);
-  ctx.arcTo(x, y + height, x, y, r);
-  ctx.arcTo(x, y, x + width, y, r);
+  ctx.arcTo(x + safeWidth, y, x + safeWidth, y + safeHeight, r);
+  ctx.arcTo(x + safeWidth, y + safeHeight, x, y + safeHeight, r);
+  ctx.arcTo(x, y + safeHeight, x, y, r);
+  ctx.arcTo(x, y, x + safeWidth, y, r);
   ctx.closePath();
 }
 
@@ -513,6 +558,7 @@ function drawPanel(
   border?: string,
   lineWidth = 1,
 ): void {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
   roundedPath(ctx, x, y, width, height, radius);
   ctx.fillStyle = fill;
   ctx.fill();
@@ -655,10 +701,17 @@ function drawTrackedText(
   y: number,
   style: TextStyle,
   align: CanvasTextAlign = "left",
+  maxWidth?: number,
 ): void {
   setText(ctx, style);
   ctx.textAlign = align;
-  ctx.fillText(text, x, y);
+  if (typeof maxWidth === "number" && Number.isFinite(maxWidth) && maxWidth > 0) {
+    // `maxWidth` solo se pasa cuando es un ancho positivo y finito: el canvas
+    // condensa el texto como última red de seguridad si ni el auto-fit bastara.
+    ctx.fillText(text, x, y, maxWidth);
+  } else {
+    ctx.fillText(text, x, y);
+  }
   ctx.textAlign = "left";
 }
 
@@ -838,7 +891,7 @@ function buildProgramScene(
   options: ProgramSceneOptions,
 ): ProgramSceneLayout {
   const innerX = options.x + options.paddingX;
-  const innerWidth = options.width - options.paddingX * 2;
+  const innerWidth = Math.max(1, options.width - options.paddingX * 2);
   const badgeSize = fitTextSize(
     ctx,
     draft.badge,
@@ -851,7 +904,7 @@ function buildProgramScene(
   );
   const badgeY = options.y + options.paddingY;
   const rowsTop = badgeY + badgeSize * 1.3 + options.badgeGap;
-  const cellWidth = (innerWidth - options.colGap) / 2;
+  const cellWidth = Math.max(1, (innerWidth - options.colGap) / 2);
   const labelTracking = 0.3;
   // En la subtarjeta compacta todas las etiquetas comparten un único tamaño:
   // el mayor que quepa en una línea en la columna más estrecha.
@@ -1055,9 +1108,9 @@ function computePortraitLayout(
   const contentWidth = width - pad * 2;
 
   /* Cabecera --------------------------------------------------------------- */
-  const topRowTop = 10;
-  const brandMarkSize = 18;
-  const brandTextSize = 15.2;
+  const topRowTop = 16;
+  const brandMarkSize = 20;
+  const brandTextSize = 16;
 
   const labelStyle: TextStyle = {
     size: 7.2,
@@ -1067,22 +1120,24 @@ function computePortraitLayout(
     tracking: 0.7,
   };
   const labelWidth = measureWithStyle(ctx, report.reportLabel, labelStyle);
+  const labelPillHeight = 20;
+  const labelPillPadX = 10;
   const labelPill: PillLayout = {
-    x: width - pad - (labelWidth + 18),
+    x: width - pad - (labelWidth + labelPillPadX * 2),
     y: topRowTop,
-    width: labelWidth + 18,
-    height: 18,
+    width: labelWidth + labelPillPadX * 2,
+    height: labelPillHeight,
     text: report.reportLabel,
     textX: 0,
-    textY: topRowTop + 5.4,
+    textY: topRowTop + (labelPillHeight - 7.2) / 2,
     fontSize: 7.2,
     color: palette.mint,
   };
-  labelPill.textX = labelPill.x + 9;
+  labelPill.textX = labelPill.x + labelPillPadX;
 
   // La cuenta comparte la fila de marca e informe: así la cabecera ocupa una
   // línea menos sin perder la identificación de la cuenta.
-  const accountFontSize = 8.5;
+  const accountFontSize = 8.8;
   const brandLockupWidth =
     brandMarkSize +
     8 +
@@ -1091,8 +1146,8 @@ function computePortraitLayout(
       weight: 800,
       tracking: -brandTextSize * 0.045,
     });
-  const accountX = pad + brandLockupWidth + 10;
-  const accountAvailableWidth = Math.max(0, labelPill.x - accountX - 8);
+  const accountX = pad + brandLockupWidth + 12;
+  const accountAvailableWidth = Math.max(1, labelPill.x - accountX - 8);
   const accountText = truncateText(
     ctx,
     `Cuenta · ${report.accountName}`,
@@ -1101,35 +1156,37 @@ function computePortraitLayout(
   );
   const accountY = topRowTop + (brandMarkSize - accountFontSize * 1.16) / 2;
 
-  let cursor = topRowTop + brandMarkSize + 4;
+  let cursor = topRowTop + brandMarkSize + 8;
   const titleY = cursor;
-  const titleFontSize = fitTextSize(ctx, report.title, contentWidth, 25, 18, 700, "sans", -0.8);
-  cursor += titleFontSize * 1.12 + 2;
+  const titleFontSize = fitTextSize(ctx, report.title, contentWidth, 26, 18, 700, "sans", -0.8);
+  cursor += titleFontSize * 1.12 + 4;
 
   const dateText = `${report.periodLabel} · Hora Bogotá (UTC−5)`;
-  const dateFontSize = 10.1;
-  const dateLineHeight = 13;
+  const dateFontSize = 10.4;
+  const dateLineHeight = 14;
   const dateLines = wrapText(ctx, dateText, contentWidth, {
     size: dateFontSize,
     weight: 500,
     color: palette.mist,
   });
   const dateY = cursor;
-  cursor += dateLines.length * dateLineHeight + 4;
+  cursor += dateLines.length * dateLineHeight;
+  const heroTop = cursor + REPORT_INFOGRAPHIC_SECTION_GAP;
 
   /* Hero + programa -------------------------------------------------------- */
-  const heroTop = cursor;
-  const heroPadX = 12;
+  const heroPadX = 16;
+  const heroPadTop = 18;
+  const heroPadBottom = 20;
   const heroInnerX = pad + heroPadX;
   const heroInnerWidth = contentWidth - heroPadX * 2;
   const hasProgram = Boolean(report.axiSelect || report.propFirm);
-  const programGap = 8;
+  const programGap = 18;
   const heroLeftX = heroInnerX;
-  const heroLeftWidth = hasProgram ? 122 : heroInnerWidth;
-  const programWidth = hasProgram ? heroInnerWidth - heroLeftWidth - programGap : 0;
+  const heroLeftWidth = hasProgram ? 132 : heroInnerWidth;
+  const programWidth = hasProgram ? Math.max(1, heroInnerWidth - heroLeftWidth - programGap) : 0;
   const programX = hasProgram ? heroInnerX + heroLeftWidth + programGap : 0;
 
-  let heroY = heroTop + 10;
+  let heroY = heroTop + heroPadTop;
   const heroEyebrowText = report.axiSelect
     ? "PNL CUENTA BASE · PERÍODO"
     : "RESULTADO NETO DEL PERÍODO";
@@ -1144,7 +1201,7 @@ function computePortraitLayout(
     0.7,
   );
   const heroEyebrowY = heroY;
-  heroY += heroEyebrowSize * 1.18 + 3.5;
+  heroY += heroEyebrowSize * 1.18 + 5;
 
   const heroMainTop = heroY;
   let heroMainSize: number;
@@ -1183,8 +1240,12 @@ function computePortraitLayout(
     );
   }
 
-  // Porcentaje junto al número principal. Si la columna es estrecha (p. ej.
-  // Axi/Prop Firm con interés compuesto) se adapta sin empujar la subtarjeta.
+  // Porcentaje junto al número principal con auto-fit. Primero intenta caber
+  // en la misma línea (reduciendo la fuente si hace falta), después junto al
+  // importe en dinero y, por último, en una línea propia. Cada ancho
+  // disponible se valida antes de usarlo: nunca se mide ni se pinta con un
+  // maxWidth negativo o cero cuando la columna izquierda es estrecha por la
+  // subtarjeta de Axi Select / Prop Firm.
   const heroPrimaryText = displayMode === "USD" ? usdText : rText;
   const heroPrimaryTracking =
     displayMode === "BOTH" ? -1.0 : displayMode === "R" ? -1.4 : -0.9;
@@ -1195,11 +1256,8 @@ function computePortraitLayout(
   });
   const returnGap = Math.max(4, Math.min(7, heroMainSize * 0.16));
   const inlineReturnSize = Math.max(10.8, Math.min(15, heroMainSize * 0.36));
-  const inlineReturnWidth = measureWithStyle(ctx, returnPctText, {
-    size: inlineReturnSize,
-    weight: 650,
-    tracking: -0.2,
-  });
+  const ownLineReturnSize = Math.max(11, Math.min(14.5, heroMainSize * 0.34));
+  const minReturnSize = Math.min(9, inlineReturnSize);
 
   let heroReturnPctX = heroLeftX;
   let heroReturnPctY = 0;
@@ -1207,8 +1265,19 @@ function computePortraitLayout(
   let returnPctInline = false;
   let returnPctOnSecondary = false;
 
-  if (heroPrimaryWidth + returnGap + inlineReturnWidth <= heroLeftWidth) {
-    heroReturnPctSize = inlineReturnSize;
+  const inlineAvailable = heroLeftWidth - heroPrimaryWidth - returnGap;
+  const inlineFit = fitTextSizeWithin(
+    ctx,
+    returnPctText,
+    inlineAvailable,
+    inlineReturnSize,
+    minReturnSize,
+    650,
+    "sans",
+    -0.2,
+  );
+  if (inlineFit !== null) {
+    heroReturnPctSize = inlineFit;
     heroReturnPctX = heroLeftX + heroPrimaryWidth + returnGap;
     heroReturnPctY = heroMainTop + (heroMainSize - heroReturnPctSize) * 0.82;
     returnPctInline = true;
@@ -1219,47 +1288,50 @@ function computePortraitLayout(
       tracking: -0.3,
     });
     const remainingWidth = heroLeftWidth - secondaryWidth - returnGap;
-    if (remainingWidth >= 24) {
-      heroReturnPctSize = fitTextSize(
-        ctx,
-        returnPctText,
-        remainingWidth,
-        Math.max(9.5, Math.min(12.5, heroSecondarySize * 0.62)),
-        8,
-        650,
-        "sans",
-        -0.2,
-      );
+    const secondaryFit = fitTextSizeWithin(
+      ctx,
+      returnPctText,
+      remainingWidth,
+      Math.max(9.5, Math.min(12.5, heroSecondarySize * 0.62)),
+      8,
+      650,
+      "sans",
+      -0.2,
+    );
+    if (secondaryFit !== null) {
+      heroReturnPctSize = secondaryFit;
       heroReturnPctX = heroLeftX + secondaryWidth + returnGap;
       returnPctOnSecondary = true;
     } else {
-      heroReturnPctSize = Math.max(11, Math.min(14.5, heroMainSize * 0.34));
+      heroReturnPctSize =
+        fitTextSizeWithin(ctx, returnPctText, heroLeftWidth, ownLineReturnSize, 8, 650, "sans", -0.2) ?? 8;
       heroReturnPctX = heroLeftX;
       heroReturnPctY = heroMainTop + heroMainSize * 1.05 + 2;
     }
   } else {
-    heroReturnPctSize = Math.max(11, Math.min(14.5, heroMainSize * 0.34));
+    heroReturnPctSize =
+      fitTextSizeWithin(ctx, returnPctText, heroLeftWidth, ownLineReturnSize, 8, 650, "sans", -0.2) ?? 8;
     heroReturnPctX = heroLeftX;
     heroReturnPctY = heroMainTop + heroMainSize * 1.04 + 1;
   }
 
   if (displayMode === "BOTH") {
     if (returnPctOnSecondary) {
-      heroY = heroMainTop + heroMainSize * 1.05 + 1;
+      heroY = heroMainTop + heroMainSize * 1.05 + 2;
       heroSecondaryTop = heroY;
-      heroY += (heroSecondarySize ?? 0) * 1.12;
+      heroY += (heroSecondarySize ?? 0) * 1.14;
       heroReturnPctY =
         heroSecondaryTop + ((heroSecondarySize ?? 0) - heroReturnPctSize) * 0.82;
     } else if (returnPctInline) {
-      heroY = heroMainTop + heroMainSize * 1.05 + 1;
+      heroY = heroMainTop + heroMainSize * 1.05 + 2;
       heroSecondaryTop = heroY;
-      heroY += (heroSecondarySize ?? 0) * 1.12;
+      heroY += (heroSecondarySize ?? 0) * 1.14;
     } else {
       // Columna demasiado estrecha incluso en la línea secundaria: el
       // porcentaje ocupa una línea propia antes del importe en dinero.
       heroY = heroReturnPctY + heroReturnPctSize * 1.2;
       heroSecondaryTop = heroY;
-      heroY += (heroSecondarySize ?? 0) * 1.12;
+      heroY += (heroSecondarySize ?? 0) * 1.14;
     }
   } else if (returnPctInline) {
     heroY = heroMainTop + heroMainSize * 1.04;
@@ -1268,7 +1340,7 @@ function computePortraitLayout(
   }
 
   if (cop && (displayMode === "USD" || displayMode === "BOTH")) {
-    heroY += 3;
+    heroY += 4;
     heroCopTop = heroY;
     heroCopSize = fitTextSize(
       ctx,
@@ -1280,18 +1352,18 @@ function computePortraitLayout(
       "sans",
       -0.1,
     );
-    heroY += heroCopSize * 1.2;
+    heroY += heroCopSize * 1.22;
   }
 
-  heroY += 5;
+  heroY += 8;
   const heroAssetsLabelY = heroY;
-  heroY += 7.6 + 2.5;
+  heroY += 7.6 + 3;
   const assetText =
     report.operatedAssets.length > 0
       ? report.operatedAssets.join(" · ")
       : "Sin activos operados";
-  const heroAssetFontSize = 8.9;
-  const heroAssetLineHeight = 10.8;
+  const heroAssetFontSize = 9;
+  const heroAssetLineHeight = 11.2;
   const heroAssetLines = wrapText(ctx, assetText, heroLeftWidth, {
     size: heroAssetFontSize,
     weight: 600,
@@ -1309,19 +1381,19 @@ function computePortraitLayout(
       y,
       width: programWidth,
       radius: 14,
-      paddingX: 11,
-      paddingY: 12,
+      paddingX: 12,
+      paddingY: 14,
       badgeStart: 7.4,
       badgeMin: 5.8,
-      badgeGap: 8,
+      badgeGap: 9,
       labelSize: 6.5,
       valueStart: 11.2,
       emphasisValueStart: 13.6,
       valueMin: 8.2,
       copStart: 9.4,
       copMin: 7.2,
-      rowGap: 9,
-      colGap: 10,
+      rowGap: 10,
+      colGap: 11,
       noteSize: 7.4,
       noteLineHeight: 9.6,
       noteGap: 6,
@@ -1331,30 +1403,30 @@ function computePortraitLayout(
     const draft = resolveProgramDraft(report, cop, "short");
     if (draft) {
       portraitProgramDraft = draft;
-      program = buildPortraitProgram(draft, heroTop + 10);
+      program = buildPortraitProgram(draft, heroTop + heroPadTop);
     }
   }
   const heroContentBottom = Math.max(
     heroLeftBottom,
     program ? program.y + program.height : heroTop,
   );
-  const heroHeight = heroContentBottom + 8 - heroTop;
+  const heroHeight = heroContentBottom + heroPadBottom - heroTop;
   if (portraitProgramDraft && program) {
     // Si el bloque de resultado manda en la altura, centramos la subtarjeta
     // para que respire igual arriba y abajo dentro del Hero.
-    const centeredY = heroTop + Math.max(10, (heroHeight - program.height) / 2);
+    const centeredY = heroTop + Math.max(heroPadTop, (heroHeight - program.height) / 2);
     if (Math.abs(centeredY - program.y) > 0.01) {
       program = buildPortraitProgram(portraitProgramDraft, centeredY);
     }
   }
-  cursor = heroTop + heroHeight + 6;
+  cursor = heroTop + heroHeight + REPORT_INFOGRAPHIC_SECTION_GAP;
 
   /* KPIs ------------------------------------------------------------------- */
   const kpiTop = cursor;
-  const kpiGap = 6;
-  const kpiHeight = 50;
+  const kpiGap = 8;
+  const kpiHeight = 64;
   const kpiWidth = (contentWidth - kpiGap * 3) / 4;
-  const kpiInnerWidth = kpiWidth - 16;
+  const kpiInnerWidth = kpiWidth - PORTRAIT_KPI_PADDING_X * 2;
 
   const kpiRaw: Array<{
     label: string;
@@ -1400,14 +1472,14 @@ function computePortraitLayout(
     subSize: fitTextSize(ctx, item.sub, kpiInnerWidth, 7.9, 6.4, 600, "sans"),
     subColor: item.subColor,
   }));
-  cursor += kpiHeight + 6;
+  cursor += kpiHeight + REPORT_INFOGRAPHIC_SECTION_GAP;
 
   /* Desglose en rejilla de 2 columnas -------------------------------------- */
   const sectionTitleY = cursor;
-  cursor += 9 + 4;
+  cursor += 10.5 + 11;
 
-  const rowHeight = displayMode === "BOTH" ? 39 : 35;
-  const gridGap = 5;
+  const rowHeight = displayMode === "BOTH" ? PORTRAIT_ROW_HEIGHT_BOTH : PORTRAIT_ROW_HEIGHT_SINGLE;
+  const gridGap = PORTRAIT_ROW_GAP;
   const cellWidth = (contentWidth - gridGap) / 2;
   const rows: PortraitRowLayout[] = [];
   for (let index = 0; index < report.breakdown.length; index += 1) {
@@ -1430,7 +1502,7 @@ function computePortraitLayout(
     const last = rows[rows.length - 1];
     contentBottom = last.y + last.height;
   } else {
-    empty = { x: pad, y: cursor, width: contentWidth, height: 54 };
+    empty = { x: pad, y: cursor, width: contentWidth, height: 64 };
     contentBottom = empty.y + empty.height;
   }
 
@@ -1448,17 +1520,17 @@ function computePortraitLayout(
     ctx,
     footerSummaryText,
     contentWidth,
-    8.8,
-    6.8,
+    9.2,
+    7,
     600,
     "sans",
   );
-  const footerSummaryLineHeight = 9.8;
+  const footerSummaryLineHeight = footerSummarySize * 1.25;
 
-  const footerBrandMarkSize = 16;
-  const footerBrandTextSize = 12.8;
+  const footerBrandMarkSize = 18;
+  const footerBrandTextSize = 14;
   const statusStyle: TextStyle = {
-    size: 7.2,
+    size: 7.4,
     weight: 650,
     color:
       report.status === "current"
@@ -1468,9 +1540,9 @@ function computePortraitLayout(
           : palette.mist,
   };
   const statusTextWidth = measureWithStyle(ctx, report.statusLabel, statusStyle);
-  const statusPillHeight = 18;
-  const trmNoteFontSize = 7.2;
-  const trmNoteLineHeight = 9;
+  const statusPillHeight = 20;
+  const trmNoteFontSize = 7.4;
+  const trmNoteLineHeight = 10;
   const trmNoteLines = cop
     ? wrapText(
         ctx,
@@ -1481,17 +1553,20 @@ function computePortraitLayout(
     : [];
 
   const footerHeight =
+    PORTRAIT_FOOTER_DIVIDER_GAP +
     footerSummaryLineHeight +
-    5 +
+    PORTRAIT_FOOTER_SUMMARY_GAP +
     Math.max(footerBrandMarkSize, statusPillHeight) +
-    (trmNoteLines.length > 0 ? 4 + trmNoteLines.length * trmNoteLineHeight : 0);
+    (trmNoteLines.length > 0 ? PORTRAIT_FOOTER_TRM_GAP + trmNoteLines.length * trmNoteLineHeight : 0);
+  // El pie se ancla al contenido con el mismo aire limpio entre secciones.
+  // La altura mínima solo añade margen inferior, nunca reduce esa separación.
+  const footerTop = contentBottom + REPORT_INFOGRAPHIC_SECTION_GAP;
   const height = Math.max(
     REPORT_INFOGRAPHIC_MIN_HEIGHT,
-    contentBottom + 8 + footerHeight + 8,
+    footerTop + footerHeight + REPORT_INFOGRAPHIC_BOTTOM_PADDING,
   );
-  const footerTop = height - 8 - footerHeight;
-  const footerSummaryY = footerTop;
-  const brandTop = footerTop + footerSummaryLineHeight + 5;
+  const footerSummaryY = footerTop + PORTRAIT_FOOTER_DIVIDER_GAP;
+  const brandTop = footerSummaryY + footerSummaryLineHeight + PORTRAIT_FOOTER_SUMMARY_GAP;
   const statusPill: PillLayout = {
     x: width - pad - (statusTextWidth + 30),
     y: brandTop,
@@ -1499,13 +1574,15 @@ function computePortraitLayout(
     height: statusPillHeight,
     text: report.statusLabel,
     textX: 0,
-    textY: brandTop + 5.6,
-    fontSize: 7.2,
+    textY: brandTop + (statusPillHeight - statusStyle.size) / 2,
+    fontSize: statusStyle.size,
     color: statusStyle.color ?? palette.mist,
   };
   statusPill.textX = statusPill.x + 18;
   const trmNoteY =
-    trmNoteLines.length > 0 ? brandTop + Math.max(footerBrandMarkSize, statusPillHeight) + 4 : null;
+    trmNoteLines.length > 0
+      ? brandTop + Math.max(footerBrandMarkSize, statusPillHeight) + PORTRAIT_FOOTER_TRM_GAP
+      : null;
 
   return {
     kind: "portrait",
@@ -1618,6 +1695,7 @@ function drawPortraitInfographic(
   const contentWidth = width - pad * 2;
   const summary = report.summary;
   const style = signStyle(displayMode === "USD" ? signOfValue(summary.totalUsd) : report.sign);
+  const heroMaxWidth = Math.max(1, layout.heroLeftWidth);
 
   ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
   ctx.clearRect(0, 0, width, height);
@@ -1675,7 +1753,7 @@ function drawPortraitInfographic(
     family: "mono",
     color: palette.mist,
     tracking: 0.7,
-  });
+  }, "left", heroMaxWidth);
 
   if (displayMode === "BOTH" && layout.heroSecondaryTop !== null && layout.heroSecondarySize !== null) {
     drawTrackedText(ctx, formatReportR(summary.totalR), layout.heroLeftX, layout.heroMainTop, {
@@ -1683,13 +1761,15 @@ function drawPortraitInfographic(
       weight: 750,
       color: style.accent,
       tracking: -1.0,
-    });
+    }, "left", heroMaxWidth);
     drawTrackedText(
       ctx,
       formatReportMoney(summary.totalUsd, report.currency),
       layout.heroLeftX,
       layout.heroSecondaryTop,
       { size: layout.heroSecondarySize, weight: 650, color: palette.ink, tracking: -0.3 },
+      "left",
+      heroMaxWidth,
     );
   } else {
     const primaryText =
@@ -1701,7 +1781,7 @@ function drawPortraitInfographic(
       weight: 750,
       color: style.accent,
       tracking: displayMode === "R" ? -1.4 : -0.9,
-    });
+    }, "left", heroMaxWidth);
   }
 
   drawTrackedText(
@@ -1715,6 +1795,8 @@ function drawPortraitInfographic(
       color: style.accent,
       tracking: -0.2,
     },
+    "left",
+    heroMaxWidth,
   );
 
   if (cop && layout.heroCopTop !== null && layout.heroCopSize !== null) {
@@ -1724,6 +1806,8 @@ function drawPortraitInfographic(
       layout.heroLeftX,
       layout.heroCopTop,
       { size: layout.heroCopSize, weight: 650, color: palette.mist, tracking: -0.1 },
+      "left",
+      heroMaxWidth,
     );
   }
 
@@ -1733,7 +1817,7 @@ function drawPortraitInfographic(
     family: "mono",
     color: palette.dim,
     tracking: 0.6,
-  });
+  }, "left", heroMaxWidth);
   layout.heroAssetLines.forEach((line, index) => {
     drawTrackedText(
       ctx,
@@ -1741,6 +1825,8 @@ function drawPortraitInfographic(
       layout.heroLeftX,
       layout.heroAssetsY + index * layout.heroAssetLineHeight,
       { size: layout.heroAssetFontSize, weight: 600, color: palette.ink },
+      "left",
+      heroMaxWidth,
     );
   });
 
@@ -1751,20 +1837,20 @@ function drawPortraitInfographic(
     const x = pad + index * (layout.kpiWidth + layout.kpiGap);
     const y = layout.kpiTop;
     drawPanel(ctx, x, y, layout.kpiWidth, layout.kpiHeight, 13, palette.cardFill, palette.cardBorder);
-    drawTrackedText(ctx, item.label, x + 8, y + 7, {
+    drawTrackedText(ctx, item.label, x + PORTRAIT_KPI_PADDING_X, y + PORTRAIT_KPI_LABEL_OFFSET, {
       size: 7.1,
       weight: 600,
       family: "mono",
       color: palette.dim,
       tracking: 0.45,
     });
-    drawTrackedText(ctx, item.value, x + 8, y + 18, {
+    drawTrackedText(ctx, item.value, x + PORTRAIT_KPI_PADDING_X, y + PORTRAIT_KPI_VALUE_OFFSET, {
       size: item.valueSize,
       weight: 700,
       color: palette.ink,
       tracking: -0.45,
     });
-    drawTrackedText(ctx, item.sub, x + 8, y + 39, {
+    drawTrackedText(ctx, item.sub, x + PORTRAIT_KPI_PADDING_X, y + PORTRAIT_KPI_SUB_OFFSET, {
       size: item.subSize,
       weight: 600,
       color: item.subColor,
@@ -1803,7 +1889,7 @@ function drawPortraitInfographic(
       ctx,
       "Sin operaciones registradas",
       width / 2,
-      layout.empty.y + 13,
+      layout.empty.y + 16,
       { size: 11, weight: 650, color: palette.mist },
       "center",
     );
@@ -1811,7 +1897,7 @@ function drawPortraitInfographic(
       ctx,
       "No hay actividad para este período.",
       width / 2,
-      layout.empty.y + 32,
+      layout.empty.y + 37,
       { size: 8.4, weight: 500, color: palette.dim },
       "center",
     );
@@ -1853,7 +1939,7 @@ function drawPortraitInfographic(
         measureWithStyle(ctx, labelText, titleStyle) <= leftWidth
           ? labelText
           : truncateText(ctx, labelText, leftWidth, titleStyle);
-      drawTrackedText(ctx, title, innerX, y + 6, {
+      drawTrackedText(ctx, title, innerX, y + 7, {
         size: titleSize,
         weight: 650,
         color: palette.ink,
@@ -1868,7 +1954,7 @@ function drawPortraitInfographic(
         550,
         "sans",
       );
-      drawTrackedText(ctx, row.detailLabel, innerX, y + 19, {
+      drawTrackedText(ctx, row.detailLabel, innerX, y + 22, {
         size: detailSize,
         weight: 550,
         color: report.period === "daily" ? accent : palette.dim,
@@ -1884,7 +1970,7 @@ function drawPortraitInfographic(
           ctx,
           rText,
           rightX,
-          y + 5,
+          y + 6.5,
           { size: rSize, weight: 700, color: accent, tracking: -0.2 },
           "right",
         );
@@ -1892,7 +1978,7 @@ function drawPortraitInfographic(
           ctx,
           usdText,
           rightX,
-          y + 18,
+          y + 23,
           { size: usdSize, weight: 650, color: accent, tracking: -0.1 },
           "right",
         );
@@ -1906,25 +1992,27 @@ function drawPortraitInfographic(
           ctx,
           valueText,
           rightX,
-          y + 11,
+          y + (rowHeight - valueSize) / 2,
           { size: valueSize, weight: 700, color: accent, tracking: -0.25 },
           "right",
         );
       }
 
       const trackX = innerX;
-      const trackY = y + rowHeight - 6;
-      drawFill(ctx, trackX, trackY, innerWidth, 2.8, 1.4, palette.track);
+      const trackY = y + rowHeight - 6.5;
+      drawFill(ctx, trackX, trackY, innerWidth, 3, 1.5, palette.track);
       if (maxAbs > 0) {
         const ratio = Math.min(1, Math.abs(basisForRow(row)) / maxAbs);
         if (ratio > 0) {
-          drawFill(ctx, trackX, trackY, innerWidth * ratio, 2.8, 1.4, accent);
+          drawFill(ctx, trackX, trackY, innerWidth * ratio, 3, 1.5, accent);
         }
       }
     });
   }
 
   /* Pie ------------------------------------------------------------------- */
+  // Línea divisoria sutil que separa el desglose del pie de tarjeta.
+  drawFill(ctx, pad, layout.footerTop, contentWidth, 1, 0.5, palette.line);
   drawTrackedText(ctx, layout.footerSummaryText, pad, layout.footerSummaryY, {
     size: layout.footerSummarySize,
     weight: 600,
@@ -3096,6 +3184,18 @@ export function drawPerformanceReportInfographic(
   const layout = computePortraitLayout(ctx, report, options);
   drawPortraitInfographic(ctx, report, layout, options);
   return layout;
+}
+
+/**
+ * Alias descriptivo del renderizador para consumidores y pruebas que llaman
+ * «render» al hecho de medir y pintar sobre un contexto Canvas 2D.
+ */
+export function renderPerformanceInfographic(
+  ctx: CanvasRenderingContext2D,
+  report: PerformanceReport,
+  options: ReportInfographicRenderOptions,
+): ReportInfographicLayout {
+  return drawPerformanceReportInfographic(ctx, report, options);
 }
 
 /** Carga explícita de las dos fuentes variables antes de medir o exportar. */

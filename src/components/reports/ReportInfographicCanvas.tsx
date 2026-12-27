@@ -1,6 +1,6 @@
 "use client";
 
-import { ImageDown, LoaderCircle } from "lucide-react";
+import { ImageDown, LoaderCircle, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatAxiMultiplier, formatAxiProfitShare } from "@/lib/axiSelect";
 import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
@@ -183,6 +183,8 @@ export function ReportInfographicCanvas({
   const [requestedRatio, setRequestedRatio] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const descriptionId = `report-description-${useId().replace(/:/g, "")}`;
 
   const copConversion = useMemo(
@@ -204,6 +206,7 @@ export function ReportInfographicCanvas({
     setPreviewReady(false);
     setNotice(null);
     setExportError(null);
+    setPreviewError(null);
 
     async function paintPreview() {
       try {
@@ -217,36 +220,64 @@ export function ReportInfographicCanvas({
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      if (!ctx) {
+        if (!cancelled) {
+          setPreviewReady(false);
+          setPreviewError(
+            "Este navegador no pudo inicializar el lienzo 2D. Prueba con Chrome, Edge o Safari actualizados.",
+          );
+        }
+        return;
+      }
 
-      // Mínimo 2× también en pantallas con DPR 1: la vista previa se muestra
-      // algo más grande que su ancho lógico y debe conservar la nitidez.
-      const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
-      const measured = computeReportInfographicLayout(ctx, report, {
-        displayMode,
-        cop: copConversion,
-        theme: resolvedTheme,
-      });
-      // Redimensionar el canvas reinicia su estado; se pinta justo después.
-      canvas.width = Math.round(measured.width * ratio);
-      canvas.height = Math.round(measured.height * ratio);
-      drawPerformanceReportInfographic(ctx, report, {
-        displayMode,
-        pixelRatio: ratio,
-        cop: copConversion,
-        theme: resolvedTheme,
-      });
-      if (cancelled) return;
+      try {
+        // Mínimo 2× también en pantallas con DPR 1: la vista previa se muestra
+        // algo más grande que su ancho lógico y debe conservar la nitidez.
+        const ratio = Math.min(3, Math.max(2, window.devicePixelRatio || 1));
+        const measured = computeReportInfographicLayout(ctx, report, {
+          displayMode,
+          cop: copConversion,
+          theme: resolvedTheme,
+        });
+        if (
+          !Number.isFinite(measured.width) ||
+          !Number.isFinite(measured.height) ||
+          measured.width <= 0 ||
+          measured.height <= 0
+        ) {
+          throw new Error(
+            `Dimensiones de infografía inválidas: ${measured.width}×${measured.height}.`,
+          );
+        }
+        // Redimensionar el canvas reinicia su estado; se pinta justo después.
+        canvas.width = Math.round(measured.width * ratio);
+        canvas.height = Math.round(measured.height * ratio);
+        drawPerformanceReportInfographic(ctx, report, {
+          displayMode,
+          pixelRatio: ratio,
+          cop: copConversion,
+          theme: resolvedTheme,
+        });
+        if (cancelled) return;
 
-      setLogicalSize({ width: measured.width, height: measured.height });
-      setPreviewReady(true);
+        setLogicalSize({ width: measured.width, height: measured.height });
+        setPreviewError(null);
+        setPreviewReady(true);
+      } catch (caught) {
+        if (cancelled) return;
+        console.error("[racha] No se pudo pintar la vista previa de la infografía:", caught);
+        setPreviewReady(false);
+        setPreviewError(
+          "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
+        );
+      }
     }
 
     void paintPreview();
     return () => {
       cancelled = true;
     };
-  }, [report, displayMode, copConversion, resolvedTheme]);
+  }, [report, displayMode, copConversion, resolvedTheme, previewAttempt]);
 
   const handleDownload = useCallback(async () => {
     if (exporting) return;
@@ -343,34 +374,60 @@ export function ReportInfographicCanvas({
       </div>
 
       <figure
-        className={cn("mx-auto w-full", isMonthly ? "max-w-none" : "max-w-[430px]")}
-        aria-busy={!previewReady}
+        className={cn("mx-auto w-full", isMonthly ? "max-w-none" : "max-w-[450px]")}
+        aria-busy={!previewReady && !previewError}
         aria-describedby={descriptionId}
       >
-        <div
-          className={cn(
-            "overflow-hidden border border-line bg-void shadow-card",
-            isMonthly ? "rounded-[18px] sm:rounded-[22px]" : "rounded-[26px]",
-          )}
-        >
-          <canvas
-            ref={canvasRef}
-            width={shownSize.width}
-            height={shownSize.height}
-            role="img"
-            aria-label={
-              isMonthly
-                ? "Infografía mensual panorámica de rendimiento de Racha"
-                : "Infografía de rendimiento de Racha"
-            }
-            style={{ aspectRatio: `${shownSize.width} / ${shownSize.height}` }}
+        <div className="relative">
+          <div
             className={cn(
-              "block h-auto w-full transition-opacity duration-200",
-              previewReady ? "opacity-100" : "opacity-0",
+              "overflow-hidden border border-line bg-void shadow-card",
+              isMonthly ? "rounded-[18px] sm:rounded-[22px]" : "rounded-[26px]",
             )}
           >
-            {description}
-          </canvas>
+            <canvas
+              ref={canvasRef}
+              width={shownSize.width}
+              height={shownSize.height}
+              role="img"
+              aria-label={
+                isMonthly
+                  ? "Infografía mensual panorámica de rendimiento de Racha"
+                  : "Infografía de rendimiento de Racha"
+              }
+              style={{ aspectRatio: `${shownSize.width} / ${shownSize.height}` }}
+              className={cn(
+                "block h-auto w-full transition-opacity duration-200",
+                previewReady ? "opacity-100" : "opacity-0",
+              )}
+            >
+              {description}
+            </canvas>
+          </div>
+          {previewError ? (
+            <div
+              role="alert"
+              className={cn(
+                "absolute inset-0 flex flex-col items-center justify-center gap-2 border border-coral/25 bg-void px-6 text-center shadow-card",
+                isMonthly ? "rounded-[18px] sm:rounded-[22px]" : "rounded-[26px]",
+              )}
+            >
+              <TriangleAlert className="size-5 text-coral" strokeWidth={1.8} aria-hidden="true" />
+              <p className="text-[13px] font-semibold tracking-[-0.015em] text-ink">
+                No pudimos generar la vista previa
+              </p>
+              <p className="max-w-[320px] text-[11.5px] leading-relaxed text-mist">
+                {previewError}
+              </p>
+              <button
+                type="button"
+                onClick={() => setPreviewAttempt((attempt) => attempt + 1)}
+                className="btn-ghost mt-1 min-h-9 px-3 text-[11.5px]"
+              >
+                Reintentar
+              </button>
+            </div>
+          ) : null}
         </div>
         {isMonthly ? (
           <p className="mt-2 text-center text-[10.5px] leading-relaxed text-dim xl:hidden">

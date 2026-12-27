@@ -27,6 +27,7 @@ import {
   formatCompactReportSession,
   REPORT_INFOGRAPHIC_MONTHLY_HEIGHT,
   REPORT_INFOGRAPHIC_MONTHLY_WIDTH,
+  REPORT_INFOGRAPHIC_MIN_HEIGHT,
   REPORT_INFOGRAPHIC_WIDTH,
 } from "../src/lib/reportInfographicCanvas.ts";
 
@@ -781,11 +782,13 @@ test("formato de R, dinero y porcentaje sigue la convención es-CO de Racha", ()
 });
 
 test("exportación PNG: 3× normal, 2× en informes muy altos y límite de canvas", () => {
-  assert.equal(REPORT_INFOGRAPHIC_WIDTH, 400);
+  // Lienzo base algo más ancho (450 lógicos → 1350 px a 3×) para dar aire.
+  assert.ok(REPORT_INFOGRAPHIC_WIDTH >= 440 && REPORT_INFOGRAPHIC_WIDTH <= 460);
+  assert.equal(REPORT_INFOGRAPHIC_WIDTH, 450);
   assert.equal(chooseReportExportPixelRatio(720), 3);
   assert.equal(chooseReportExportPixelRatio(904), 3);
   // 904 × 3 = 2712 px de alto para un día con 5 operaciones.
-  assert.equal(400 * chooseReportExportPixelRatio(904), 1200);
+  assert.equal(REPORT_INFOGRAPHIC_WIDTH * chooseReportExportPixelRatio(904), 1350);
   // 5400 × 3 supera 16 000 px; se usa 2× (10 800 px de alto).
   assert.equal(chooseReportExportPixelRatio(5400), 2);
   // Listas extraordinariamente largas: nunca se pide un canvas fuera del límite.
@@ -821,7 +824,7 @@ function makeMeasureContext() {
   };
 }
 
-test("infografía diaria/semanal compacta: 1200 px de ancho y ~1250–1500 px de alto a 3×", () => {
+test("infografía diaria/semanal holgada: 450 px lógicos (1350 px a 3×) y aire entre secciones", () => {
   const ctx = makeMeasureContext();
   const cop = { enabled: true, trm: 3850 };
   const dailyTrades = [
@@ -836,9 +839,11 @@ test("infografía diaria/semanal compacta: 1200 px de ancho y ~1250–1500 px de
       { displayMode, cop },
     );
     assert.equal(layout.kind, "portrait");
-    assert.equal(layout.width, 400);
-    // Antes: 720–907 px lógicos (2160–2720 px a 3×). Ahora cabe en ~4:5.
-    assert.ok(layout.height >= 420 && layout.height <= 510, `alto diario ${displayMode}: ${layout.height}`);
+    assert.equal(layout.width, 450);
+    assert.ok(
+      layout.height >= REPORT_INFOGRAPHIC_MIN_HEIGHT && layout.height <= 660,
+      `alto diario ${displayMode}: ${layout.height}`,
+    );
     assert.equal(layout.rows.length, 3);
     // Rejilla de dos columnas: las dos primeras filas comparten altura y no se solapan.
     assert.equal(layout.rows[0].y, layout.rows[1].y);
@@ -848,7 +853,30 @@ test("infografía diaria/semanal compacta: 1200 px de ancho y ~1250–1500 px de
       assert.ok(row.x + row.width <= layout.width);
       assert.ok(row.y + row.height <= layout.height);
     }
-    assert.ok(layout.height * 3 >= 1250 && layout.height * 3 <= 1530);
+    assert.ok(layout.width * 3 >= 1320 && layout.width * 3 <= 1380);
+    assert.ok(layout.height * 3 >= 1680 && layout.height * 3 <= 1980);
+
+    // Separación limpia de 20–26 px lógicos entre las secciones principales.
+    const headerBottom = layout.dateY + layout.dateLines.length * layout.dateLineHeight;
+    const sectionGaps = [
+      layout.heroTop - headerBottom,
+      layout.kpiTop - (layout.heroTop + layout.heroHeight),
+      layout.sectionTitleY - (layout.kpiTop + layout.kpiHeight),
+      layout.footerTop - (layout.rows.at(-1).y + layout.rows.at(-1).height),
+    ];
+    for (const gap of sectionGaps) {
+      assert.ok(gap >= 20 && gap <= 26, `separación entre secciones ${displayMode}: ${gap}`);
+    }
+
+    // Filas de operaciones más altas y con mayor separación entre sí.
+    const [firstRow, , secondGridRow] = layout.rows;
+    assert.ok(firstRow.height >= 42);
+    assert.ok(secondGridRow.y - (firstRow.y + firstRow.height) >= 9);
+    assert.ok(layout.rows[1].x - (layout.rows[0].x + layout.rows[0].width) >= 9);
+
+    // Las 4 tarjetas KPI y el pie también ganaron altura y padding interior.
+    assert.ok(layout.kpiHeight >= 60);
+    assert.ok(layout.kpiGap >= 8);
   }
 
   const weekly = computeReportInfographicLayout(
@@ -857,8 +885,8 @@ test("infografía diaria/semanal compacta: 1200 px de ancho y ~1250–1500 px de
     { displayMode: "BOTH", cop },
   );
   assert.equal(weekly.kind, "portrait");
-  assert.equal(weekly.width, 400);
-  assert.ok(weekly.height <= 510, `alto semanal: ${weekly.height}`);
+  assert.equal(weekly.width, 450);
+  assert.ok(weekly.height >= REPORT_INFOGRAPHIC_MIN_HEIGHT && weekly.height <= 660, `alto semanal: ${weekly.height}`);
   assert.equal(weekly.rows.length, 3);
 });
 
@@ -970,7 +998,7 @@ test("el Hero diario/semanal añade returnPct junto al PnL sin desalinear el pro
   });
   assert.equal(axiLayout.kind, "portrait");
   assert.ok(axiLayout.program);
-  assert.ok(axiLayout.height <= 500, `alto Axi BOTH: ${axiLayout.height}`);
+  assert.ok(axiLayout.height <= 660, `alto Axi BOTH: ${axiLayout.height}`);
   assert.ok(axiLayout.heroReturnPctX + 20 <= axiLayout.program.x);
   assert.ok(
     axiLayout.heroReturnPctY + axiLayout.heroReturnPctSize <=
@@ -1134,7 +1162,7 @@ test("subtarjeta Prop Firm diaria: diseño corto simétrico con objetivo/split y
   assert.equal(layout.kind, "portrait");
   assert.ok(layout.program);
   const program = layout.program;
-  assert.equal(program.width, 214);
+  assert.equal(program.width, 220);
   assert.deepEqual(
     program.cells.map((cell) => cell.labelLines),
     [["PNL DEL PERÍODO"], ["OBJETIVO / SPLIT"], ["ESTADO FASE"], ["NETO RETIRABLE"]],
