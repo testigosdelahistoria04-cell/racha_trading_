@@ -23,6 +23,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { DailyClosingChecklist } from "@/components/bitacora/DailyClosingChecklist";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { QuickTradeButton, TradeRowActions } from "@/components/trades/QuickTradeControls";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -1325,6 +1326,13 @@ export function LogbookView() {
           <Check className="mt-0.5 size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
           <p>{notice}</p>
         </div>
+      ) : null}
+
+      {selectedSystem ? (
+        <DailyClosingChecklist
+          selectedSystemId={selectedSystem.id}
+          onSelectSystem={setSelectedId}
+        />
       ) : null}
 
       <section className="surface-card mt-5 px-4 py-4 sm:px-5" aria-label="Cómo funciona la Bitácora Maestra">

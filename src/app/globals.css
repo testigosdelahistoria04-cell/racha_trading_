@@ -651,6 +651,30 @@ input:-webkit-autofill:focus {
   outline: none;
 }
 
+/*
+ * Asistente de Cierre Diario (/bitacora): resaltado suave de la tarjeta a la
+ * que salta el usuario desde un chip o desde el siguiente pendiente. Usa los
+ * tokens semánticos para funcionar igual en los temas Día y Noche.
+ */
+@keyframes checklist-target-glow {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--racha-mint) 0%, transparent);
+  }
+  30% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--racha-mint) 24%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--racha-mint) 0%, transparent);
+  }
+}
+
+.checklist-target {
+  animation: checklist-target-glow 1.8s cubic-bezier(0.22, 1, 0.36, 1) 1;
+  border-color: color-mix(in srgb, var(--racha-mint) 65%, var(--racha-line));
+  scroll-margin-top: 6rem;
+  scroll-margin-bottom: 6rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
