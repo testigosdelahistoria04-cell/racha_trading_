@@ -13,7 +13,7 @@ import {
 } from "@/lib/currencyCop";
 import { cn } from "@/lib/format";
 import {
-  buildPerformanceReportFilename,
+  buildPerformanceReportFilenameForReport,
   formatReportMoney,
   formatReportMoneyAmount,
   formatReportPercent,
@@ -185,6 +185,7 @@ function resultForMode(
   valueR: number,
   valueUsd: number,
 ): string {
+  if (report.scope === "system") return formatReportR(valueR);
   if (displayMode === "USD") return formatReportMoney(valueUsd, report.currency);
   if (displayMode === "BOTH") {
     return `${formatReportR(valueR)} (${formatReportMoney(valueUsd, report.currency)})`;
@@ -198,6 +199,55 @@ function describeReport(
   cop: CopConversion | null,
 ): string {
   const summary = report.summary;
+  if (report.scope === "system") {
+    const breakdown = report.breakdown
+      .map(
+        (row) =>
+          `${row.label}: ${row.trades} trades, win rate ${formatReportPercent(row.winRatePct)}, ${formatReportR(row.resultR)}`,
+      )
+      .join(". ");
+    const monthly = report.monthly;
+    const monthlyDescription = monthly
+      ? [
+          `Curva de equity acumulada en R: cierra en ${formatReportR(summary.totalR)}.`,
+          `Profit Factor ${formatReportRatio(monthly.profitFactor)}.`,
+          monthly.maxDrawdownR > 0
+            ? `Max Drawdown del mes ${formatReportR(-monthly.maxDrawdownR)} en R.`
+            : "Sin drawdown registrado.",
+          `Días operativos: ${monthly.winningDays} ganadores, ${monthly.losingDays} perdedores y ${monthly.flatDays} neutros.`,
+          `Semanas: ${monthly.weeks
+            .map(
+              (week) =>
+                `${week.label} (${week.rangeLabel}): ${week.trades} operaciones, ${formatReportR(week.resultR)}`,
+            )
+            .join("; ")}.`,
+          monthly.bestDay
+            ? `Mejor día: ${monthly.bestDay.date}, ${formatReportR(monthly.bestDay.resultR)}.`
+            : "",
+          monthly.worstDay
+            ? `Peor día: ${monthly.worstDay.date}, ${formatReportR(monthly.worstDay.resultR)}.`
+            : "",
+          monthly.bestWinStreak
+            ? `Mejor racha ganadora: ${monthly.bestWinStreak.length} operaciones seguidas del ${monthly.bestWinStreak.startDate} al ${monthly.bestWinStreak.endDate}, ${formatReportR(monthly.bestWinStreak.resultR)} acumulados.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
+    return [
+      `${report.reportLabel.toLowerCase()}: ${report.periodLabel}, hora Bogotá.`,
+      `Sistema ${report.systemName ?? report.accountName}. Informe consolidado por sistema con ${report.breakdown.length} activos/sesiones; métricas exclusivamente en R.`,
+      `Resultado neto ${formatReportR(summary.totalR)}, ${report.statusLabel.toLowerCase()}.`,
+      `${summary.totalTrades} operaciones: ${summary.wins} ganadas, ${summary.losses} perdidas y ${summary.breakEven} break even.`,
+      `Win rate ${summary.winRateLabel} (${summary.proportionLabel}).`,
+      monthlyDescription,
+      breakdown.length > 0
+        ? `Desglose: ${breakdown}.`
+        : "Sin operaciones registradas en este período.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   const netResult = resultForMode(
     report,
     displayMode,
@@ -317,6 +367,8 @@ export function ReportInfographicCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { settings: copSettings } = useCopCurrency();
   const { resolvedTheme } = useTheme();
+  const consolidated = report.scope === "system";
+  const effectiveDisplayMode: PerformanceReportDisplayMode = consolidated ? "R" : displayMode;
   const baseSize = reportInfographicBaseSize(report.period);
   const [logicalSize, setLogicalSize] = useState(baseSize);
   const [previewReady, setPreviewReady] = useState(false);
@@ -329,10 +381,10 @@ export function ReportInfographicCanvas({
   const descriptionId = `report-description-${useId().replace(/:/g, "")}`;
 
   const copConversion = useMemo(
-    () => resolveCopConversion(copSettings, report.currency),
-    [copSettings, report.currency],
+    () => (consolidated ? null : resolveCopConversion(copSettings, report.currency)),
+    [consolidated, copSettings, report.currency],
   );
-  const description = describeReport(report, displayMode, copConversion);
+  const description = describeReport(report, effectiveDisplayMode, copConversion);
   const shownSize = previewReady ? logicalSize : baseSize;
   const exportRatio = resolveReportExportPixelRatio(
     shownSize.height,
@@ -375,7 +427,7 @@ export function ReportInfographicCanvas({
         // nodo visible no se toca todavía y no se usa como superficie de
         // dibujo (evita que Chrome borre el buffer al redimensionarlo).
         const frame = renderReportPreviewFrame(report, {
-          displayMode,
+          displayMode: effectiveDisplayMode,
           cop: copConversion,
           theme: resolvedTheme,
           pixelRatio: ratio,
@@ -400,7 +452,9 @@ export function ReportInfographicCanvas({
             console.error("[racha] No se pudo presentar la vista previa de la infografía:", caught);
             setPreviewReady(false);
             setPreviewError(
-              "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
+              consolidated
+                ? "No pudimos dibujar esta infografía consolidada en el lienzo. Cambia el período o vuelve a intentarlo."
+                : "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
             );
           },
         });
@@ -409,7 +463,9 @@ export function ReportInfographicCanvas({
         console.error("[racha] No se pudo pintar la vista previa de la infografía:", caught);
         setPreviewReady(false);
         setPreviewError(
-          "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
+          consolidated
+            ? "No pudimos dibujar esta infografía consolidada en el lienzo. Cambia el período o vuelve a intentarlo."
+            : "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
         );
       }
     }
@@ -419,7 +475,7 @@ export function ReportInfographicCanvas({
       cancelled = true;
       cancelPresentation?.();
     };
-  }, [report, displayMode, copConversion, resolvedTheme, previewAttempt]);
+  }, [report, effectiveDisplayMode, copConversion, resolvedTheme, previewAttempt]);
 
   const handleDownload = useCallback(async () => {
     if (exporting) return;
@@ -430,7 +486,7 @@ export function ReportInfographicCanvas({
     try {
       const downloaded = await downloadPerformanceReportPng(
         report,
-        displayMode,
+        effectiveDisplayMode,
         copConversion,
         resolvedTheme,
         requestedRatio ?? undefined,
@@ -446,7 +502,7 @@ export function ReportInfographicCanvas({
     } finally {
       setExporting(false);
     }
-  }, [copConversion, displayMode, exporting, report, requestedRatio, resolvedTheme]);
+  }, [copConversion, effectiveDisplayMode, exporting, report, requestedRatio, resolvedTheme]);
 
   return (
     <div className="w-full">
@@ -456,7 +512,7 @@ export function ReportInfographicCanvas({
           onClick={() => void handleDownload()}
           disabled={exporting}
           aria-busy={exporting}
-          title={`Descargar ${buildPerformanceReportFilename(report.period, report.anchorDate)}`}
+          title={`Descargar ${buildPerformanceReportFilenameForReport(report)}`}
           className="btn-primary min-h-12 w-full shrink-0 px-4 text-[12.5px] sm:w-auto"
         >
           {exporting ? (

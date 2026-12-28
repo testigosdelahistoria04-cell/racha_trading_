@@ -8,7 +8,7 @@ import {
   type CopConversion,
 } from "./currencyCop";
 import {
-  buildPerformanceReportFilename,
+  buildPerformanceReportFilenameForReport,
   formatReportMoney,
   formatReportMoneyAmount,
   formatReportPercent,
@@ -77,6 +77,9 @@ const PORTRAIT_KPI_SUB_OFFSET = 48;
 const PORTRAIT_ROW_GAP = 9;
 const PORTRAIT_ROW_HEIGHT_BOTH = 46;
 const PORTRAIT_ROW_HEIGHT_SINGLE = 42;
+/** Rejilla consolidada: 12 activos/sesiones en 6 filas con aire suficiente. */
+const PORTRAIT_ROW_HEIGHT_CONSOLIDATED = 50;
+const PORTRAIT_ROW_GAP_CONSOLIDATED = 10;
 const PORTRAIT_FOOTER_DIVIDER_GAP = 14;
 const PORTRAIT_FOOTER_SUMMARY_GAP = 14;
 const PORTRAIT_FOOTER_TRM_GAP = 12;
@@ -316,6 +319,10 @@ export type PortraitInfographicLayout = {
   heroLeftWidth: number;
   heroMainTop: number;
   heroMainSize: number;
+  /** Subtítulo «CONSOLIDADO · N ACTIVOS / SESIONES»; solo en informes de sistema. */
+  heroSystemSubtitleText: string | null;
+  heroSystemSubtitleY: number | null;
+  heroSystemSubtitleSize: number | null;
   heroSecondaryTop: number | null;
   heroSecondarySize: number | null;
   heroCopTop: number | null;
@@ -415,6 +422,7 @@ type MonthlyChartScene = {
     day: number;
     trades: number;
     equityUsd: number;
+    equityR: number;
   }>;
   yTicks: Array<{ value: number; y: number }>;
   baselineY: number;
@@ -1270,9 +1278,11 @@ function computePortraitLayout(
   report: PerformanceReport,
   options: { displayMode: PerformanceReportDisplayMode; cop?: CopConversion | null; theme?: ReportTheme },
 ): PortraitInfographicLayout {
-  const { displayMode } = options;
+  const consolidated = report.scope === "system";
+  // El consolidado es R puro: se ignora cualquier preferencia de moneda o COP.
+  const displayMode: PerformanceReportDisplayMode = consolidated ? "R" : options.displayMode;
   const theme: ReportTheme = options.theme ?? "dark";
-  const cop = resolveCopConversion(options.cop, report.currency);
+  const cop = consolidated ? null : resolveCopConversion(options.cop, report.currency);
   const summary = report.summary;
   const width = REPORT_INFOGRAPHIC_WIDTH;
   const pad = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
@@ -1321,7 +1331,9 @@ function computePortraitLayout(
   const accountAvailableWidth = Math.max(1, labelPill.x - accountX - 8);
   const accountText = truncateText(
     ctx,
-    `Cuenta · ${report.accountName}`,
+    consolidated
+      ? `Sistema · ${report.systemName ?? report.accountName}`
+      : `Cuenta · ${report.accountName}`,
     accountAvailableWidth,
     { size: accountFontSize, weight: 650, color: palette.ink },
   );
@@ -1350,7 +1362,7 @@ function computePortraitLayout(
   const heroPadBottom = 20;
   const heroInnerX = pad + heroPadX;
   const heroInnerWidth = contentWidth - heroPadX * 2;
-  const hasProgram = Boolean(report.axiSelect || report.propFirm);
+  const hasProgram = !consolidated && Boolean(report.axiSelect || report.propFirm);
   const programGap = 18;
   const heroLeftX = heroInnerX;
   const heroLeftWidth = hasProgram ? 132 : heroInnerWidth;
@@ -1358,9 +1370,11 @@ function computePortraitLayout(
   const programX = hasProgram ? heroInnerX + heroLeftWidth + programGap : 0;
 
   let heroY = heroTop + heroPadTop;
-  const heroEyebrowText = report.axiSelect
-    ? "PNL CUENTA BASE · PERÍODO"
-    : "RESULTADO NETO DEL PERÍODO";
+  const heroEyebrowText = consolidated
+    ? "PNL NETO DEL SISTEMA · R"
+    : report.axiSelect
+      ? "PNL CUENTA BASE · PERÍODO"
+      : "RESULTADO NETO DEL PERÍODO";
   const heroEyebrowSize = fitTextSize(
     ctx,
     heroEyebrowText,
@@ -1383,165 +1397,190 @@ function computePortraitLayout(
 
   const rText = formatReportR(summary.totalR);
   const usdText = formatReportMoney(summary.totalUsd, report.currency);
-  const returnPctText = `(${formatReportSignedPercent(report.returnPct)})`;
-
-  if (displayMode === "BOTH") {
-    heroMainSize = fitTextSize(ctx, rText, heroLeftWidth, 34, 16, 750, "sans", -1.0);
-    heroSecondarySize = fitTextSize(
-      ctx,
-      usdText,
-      heroLeftWidth,
-      18,
-      10,
-      650,
-      "sans",
-      -0.3,
-    );
-  } else {
-    const primaryText = displayMode === "R" ? rText : usdText;
-    heroMainSize = fitTextSize(
-      ctx,
-      primaryText,
-      heroLeftWidth,
-      42,
-      16,
-      750,
-      "sans",
-      displayMode === "R" ? -1.4 : -0.9,
-    );
-  }
-
-  // Porcentaje junto al número principal con auto-fit. Primero intenta caber
-  // en la misma línea (reduciendo la fuente si hace falta), después junto al
-  // importe en dinero y, por último, en una línea propia. Cada ancho
-  // disponible se valida antes de usarlo: nunca se mide ni se pinta con un
-  // maxWidth negativo o cero cuando la columna izquierda es estrecha por la
-  // subtarjeta de Axi Select / Prop Firm.
-  const heroPrimaryText = displayMode === "USD" ? usdText : rText;
-  const heroPrimaryTracking =
-    displayMode === "BOTH" ? -1.0 : displayMode === "R" ? -1.4 : -0.9;
-  const heroPrimaryWidth = measureWithStyle(ctx, heroPrimaryText, {
-    size: heroMainSize,
-    weight: 750,
-    tracking: heroPrimaryTracking,
-  });
-  const returnGap = Math.max(4, Math.min(7, heroMainSize * 0.16));
-  const inlineReturnSize = Math.max(10.8, Math.min(15, heroMainSize * 0.36));
-  const ownLineReturnSize = Math.max(11, Math.min(14.5, heroMainSize * 0.34));
-  const minReturnSize = Math.min(9, inlineReturnSize);
-
+  const returnPctText = consolidated ? "" : `(${formatReportSignedPercent(report.returnPct)})`;
   let heroReturnPctX = heroLeftX;
   let heroReturnPctY = 0;
-  let heroReturnPctSize = inlineReturnSize;
-  let returnPctInline = false;
-  let returnPctOnSecondary = false;
+  let heroReturnPctSize = 0;
+  let heroSystemSubtitleText: string | null = null;
+  let heroSystemSubtitleY: number | null = null;
+  let heroSystemSubtitleSize: number | null = null;
+  let heroAssetsLabelY = heroY;
+  let heroAssetsY = heroY;
+  const heroAssetFontSize = 9;
+  const heroAssetLineHeight = 11.2;
+  let heroAssetLines: string[] = [];
 
-  const inlineAvailable = heroLeftWidth - heroPrimaryWidth - returnGap;
-  const inlineFit = fitTextSizeWithin(
-    ctx,
-    returnPctText,
-    inlineAvailable,
-    inlineReturnSize,
-    minReturnSize,
-    650,
-    "sans",
-    -0.2,
-  );
-  if (inlineFit !== null) {
-    heroReturnPctSize = inlineFit;
-    heroReturnPctX = heroLeftX + heroPrimaryWidth + returnGap;
-    heroReturnPctY = heroMainTop + (heroMainSize - heroReturnPctSize) * 0.82;
-    returnPctInline = true;
-  } else if (displayMode === "BOTH" && heroSecondarySize !== null) {
-    const secondaryWidth = measureWithStyle(ctx, usdText, {
-      size: heroSecondarySize,
-      weight: 650,
-      tracking: -0.3,
+  if (consolidated) {
+    heroMainSize = fitTextSize(ctx, rText, heroLeftWidth, 46, 18, 750, "sans", -1.4);
+    heroY = heroMainTop + heroMainSize * 1.06 + 6;
+    heroSystemSubtitleText = `CONSOLIDADO · ${report.breakdown.length} ACTIVOS / SESIONES`;
+    heroSystemSubtitleSize = fitTextSize(
+      ctx,
+      heroSystemSubtitleText,
+      heroLeftWidth,
+      9.2,
+      7.2,
+      650,
+      "mono",
+      0.6,
+    );
+    heroSystemSubtitleY = heroY;
+    heroY += heroSystemSubtitleSize * 1.28;
+  } else {
+    if (displayMode === "BOTH") {
+      heroMainSize = fitTextSize(ctx, rText, heroLeftWidth, 34, 16, 750, "sans", -1.0);
+      heroSecondarySize = fitTextSize(
+        ctx,
+        usdText,
+        heroLeftWidth,
+        18,
+        10,
+        650,
+        "sans",
+        -0.3,
+      );
+    } else {
+      const primaryText = displayMode === "R" ? rText : usdText;
+      heroMainSize = fitTextSize(
+        ctx,
+        primaryText,
+        heroLeftWidth,
+        42,
+        16,
+        750,
+        "sans",
+        displayMode === "R" ? -1.4 : -0.9,
+      );
+    }
+
+    // Porcentaje junto al número principal con auto-fit. Primero intenta caber
+    // en la misma línea (reduciendo la fuente si hace falta), después junto al
+    // importe en dinero y, por último, en una línea propia. Cada ancho
+    // disponible se valida antes de usarlo: nunca se mide ni se pinta con un
+    // maxWidth negativo o cero cuando la columna izquierda es estrecha por la
+    // subtarjeta de Axi Select / Prop Firm.
+    const heroPrimaryText = displayMode === "USD" ? usdText : rText;
+    const heroPrimaryTracking =
+      displayMode === "BOTH" ? -1.0 : displayMode === "R" ? -1.4 : -0.9;
+    const heroPrimaryWidth = measureWithStyle(ctx, heroPrimaryText, {
+      size: heroMainSize,
+      weight: 750,
+      tracking: heroPrimaryTracking,
     });
-    const remainingWidth = heroLeftWidth - secondaryWidth - returnGap;
-    const secondaryFit = fitTextSizeWithin(
+    const returnGap = Math.max(4, Math.min(7, heroMainSize * 0.16));
+    const inlineReturnSize = Math.max(10.8, Math.min(15, heroMainSize * 0.36));
+    const ownLineReturnSize = Math.max(11, Math.min(14.5, heroMainSize * 0.34));
+    const minReturnSize = Math.min(9, inlineReturnSize);
+
+    let returnPctInline = false;
+    let returnPctOnSecondary = false;
+    heroReturnPctSize = inlineReturnSize;
+
+    const inlineAvailable = heroLeftWidth - heroPrimaryWidth - returnGap;
+    const inlineFit = fitTextSizeWithin(
       ctx,
       returnPctText,
-      remainingWidth,
-      Math.max(9.5, Math.min(12.5, heroSecondarySize * 0.62)),
-      8,
+      inlineAvailable,
+      inlineReturnSize,
+      minReturnSize,
       650,
       "sans",
       -0.2,
     );
-    if (secondaryFit !== null) {
-      heroReturnPctSize = secondaryFit;
-      heroReturnPctX = heroLeftX + secondaryWidth + returnGap;
-      returnPctOnSecondary = true;
+    if (inlineFit !== null) {
+      heroReturnPctSize = inlineFit;
+      heroReturnPctX = heroLeftX + heroPrimaryWidth + returnGap;
+      heroReturnPctY = heroMainTop + (heroMainSize - heroReturnPctSize) * 0.82;
+      returnPctInline = true;
+    } else if (displayMode === "BOTH" && heroSecondarySize !== null) {
+      const secondaryWidth = measureWithStyle(ctx, usdText, {
+        size: heroSecondarySize,
+        weight: 650,
+        tracking: -0.3,
+      });
+      const remainingWidth = heroLeftWidth - secondaryWidth - returnGap;
+      const secondaryFit = fitTextSizeWithin(
+        ctx,
+        returnPctText,
+        remainingWidth,
+        Math.max(9.5, Math.min(12.5, heroSecondarySize * 0.62)),
+        8,
+        650,
+        "sans",
+        -0.2,
+      );
+      if (secondaryFit !== null) {
+        heroReturnPctSize = secondaryFit;
+        heroReturnPctX = heroLeftX + secondaryWidth + returnGap;
+        returnPctOnSecondary = true;
+      } else {
+        heroReturnPctSize =
+          fitTextSizeWithin(ctx, returnPctText, heroLeftWidth, ownLineReturnSize, 8, 650, "sans", -0.2) ?? 8;
+        heroReturnPctX = heroLeftX;
+        heroReturnPctY = heroMainTop + heroMainSize * 1.05 + 2;
+      }
     } else {
       heroReturnPctSize =
         fitTextSizeWithin(ctx, returnPctText, heroLeftWidth, ownLineReturnSize, 8, 650, "sans", -0.2) ?? 8;
       heroReturnPctX = heroLeftX;
-      heroReturnPctY = heroMainTop + heroMainSize * 1.05 + 2;
+      heroReturnPctY = heroMainTop + heroMainSize * 1.04 + 1;
     }
-  } else {
-    heroReturnPctSize =
-      fitTextSizeWithin(ctx, returnPctText, heroLeftWidth, ownLineReturnSize, 8, 650, "sans", -0.2) ?? 8;
-    heroReturnPctX = heroLeftX;
-    heroReturnPctY = heroMainTop + heroMainSize * 1.04 + 1;
-  }
 
-  if (displayMode === "BOTH") {
-    if (returnPctOnSecondary) {
-      heroY = heroMainTop + heroMainSize * 1.05 + 2;
-      heroSecondaryTop = heroY;
-      heroY += (heroSecondarySize ?? 0) * 1.14;
-      heroReturnPctY =
-        heroSecondaryTop + ((heroSecondarySize ?? 0) - heroReturnPctSize) * 0.82;
+    if (displayMode === "BOTH") {
+      if (returnPctOnSecondary) {
+        heroY = heroMainTop + heroMainSize * 1.05 + 2;
+        heroSecondaryTop = heroY;
+        heroY += (heroSecondarySize ?? 0) * 1.14;
+        heroReturnPctY =
+          heroSecondaryTop + ((heroSecondarySize ?? 0) - heroReturnPctSize) * 0.82;
+      } else if (returnPctInline) {
+        heroY = heroMainTop + heroMainSize * 1.05 + 2;
+        heroSecondaryTop = heroY;
+        heroY += (heroSecondarySize ?? 0) * 1.14;
+      } else {
+        // Columna demasiado estrecha incluso en la línea secundaria: el
+        // porcentaje ocupa una línea propia antes del importe en dinero.
+        heroY = heroReturnPctY + heroReturnPctSize * 1.2;
+        heroSecondaryTop = heroY;
+        heroY += (heroSecondarySize ?? 0) * 1.14;
+      }
     } else if (returnPctInline) {
-      heroY = heroMainTop + heroMainSize * 1.05 + 2;
-      heroSecondaryTop = heroY;
-      heroY += (heroSecondarySize ?? 0) * 1.14;
+      heroY = heroMainTop + heroMainSize * 1.04;
     } else {
-      // Columna demasiado estrecha incluso en la línea secundaria: el
-      // porcentaje ocupa una línea propia antes del importe en dinero.
       heroY = heroReturnPctY + heroReturnPctSize * 1.2;
-      heroSecondaryTop = heroY;
-      heroY += (heroSecondarySize ?? 0) * 1.14;
     }
-  } else if (returnPctInline) {
-    heroY = heroMainTop + heroMainSize * 1.04;
-  } else {
-    heroY = heroReturnPctY + heroReturnPctSize * 1.2;
-  }
 
-  if (cop && (displayMode === "USD" || displayMode === "BOTH")) {
-    heroY += 4;
-    heroCopTop = heroY;
-    heroCopSize = fitTextSize(
-      ctx,
-      formatCopEquivalent(summary.totalUsd, cop.trm),
-      heroLeftWidth,
-      11.5,
-      8,
-      650,
-      "sans",
-      -0.1,
-    );
-    heroY += heroCopSize * 1.22;
-  }
+    if (cop && (displayMode === "USD" || displayMode === "BOTH")) {
+      heroY += 4;
+      heroCopTop = heroY;
+      heroCopSize = fitTextSize(
+        ctx,
+        formatCopEquivalent(summary.totalUsd, cop.trm),
+        heroLeftWidth,
+        11.5,
+        8,
+        650,
+        "sans",
+        -0.1,
+      );
+      heroY += heroCopSize * 1.22;
+    }
 
-  heroY += 8;
-  const heroAssetsLabelY = heroY;
-  heroY += 7.6 + 3;
-  const assetText =
-    report.operatedAssets.length > 0
-      ? report.operatedAssets.join(" · ")
-      : "Sin activos operados";
-  const heroAssetFontSize = 9;
-  const heroAssetLineHeight = 11.2;
-  const heroAssetLines = wrapText(ctx, assetText, heroLeftWidth, {
-    size: heroAssetFontSize,
-    weight: 600,
-    color: palette.ink,
-  });
-  const heroAssetsY = heroY;
-  heroY += heroAssetLines.length * heroAssetLineHeight;
+    heroY += 8;
+    heroAssetsLabelY = heroY;
+    heroY += 7.6 + 3;
+    const assetText =
+      report.operatedAssets.length > 0
+        ? report.operatedAssets.join(" · ")
+        : "Sin activos operados";
+    heroAssetLines = wrapText(ctx, assetText, heroLeftWidth, {
+      size: heroAssetFontSize,
+      weight: 600,
+      color: palette.ink,
+    });
+    heroAssetsY = heroY;
+    heroY += heroAssetLines.length * heroAssetLineHeight;
+  }
   const heroLeftBottom = heroY;
 
   let program: ProgramSceneLayout | null = null;
@@ -1654,8 +1693,12 @@ function computePortraitLayout(
   const sectionTitleY = cursor;
   cursor += 10.5 + 11;
 
-  const rowHeight = displayMode === "BOTH" ? PORTRAIT_ROW_HEIGHT_BOTH : PORTRAIT_ROW_HEIGHT_SINGLE;
-  const gridGap = PORTRAIT_ROW_GAP;
+  const rowHeight = consolidated
+    ? PORTRAIT_ROW_HEIGHT_CONSOLIDATED
+    : displayMode === "BOTH"
+      ? PORTRAIT_ROW_HEIGHT_BOTH
+      : PORTRAIT_ROW_HEIGHT_SINGLE;
+  const gridGap = consolidated ? PORTRAIT_ROW_GAP_CONSOLIDATED : PORTRAIT_ROW_GAP;
   const cellWidth = (contentWidth - gridGap) / 2;
   const rows: PortraitRowLayout[] = [];
   for (let index = 0; index < report.breakdown.length; index += 1) {
@@ -1790,6 +1833,9 @@ function computePortraitLayout(
     heroLeftWidth,
     heroMainTop,
     heroMainSize,
+    heroSystemSubtitleText,
+    heroSystemSubtitleY,
+    heroSystemSubtitleSize,
     heroSecondaryTop,
     heroSecondarySize,
     heroCopTop,
@@ -1863,8 +1909,10 @@ function drawPortraitInfographic(
   layout: PortraitInfographicLayout,
   options: ReportInfographicRenderOptions,
 ): void {
-  const { displayMode, pixelRatio } = options;
-  const cop = resolveCopConversion(options.cop, report.currency);
+  const consolidated = report.scope === "system";
+  const displayMode: PerformanceReportDisplayMode = consolidated ? "R" : options.displayMode;
+  const { pixelRatio } = options;
+  const cop = consolidated ? null : resolveCopConversion(options.cop, report.currency);
   const width = layout.width;
   const height = layout.height;
   const pad = REPORT_INFOGRAPHIC_HORIZONTAL_PADDING;
@@ -1960,20 +2008,45 @@ function drawPortraitInfographic(
     }, "left", heroMaxWidth);
   }
 
-  drawTrackedText(
-    ctx,
-    layout.heroReturnPctText,
-    layout.heroReturnPctX,
-    layout.heroReturnPctY,
-    {
-      size: layout.heroReturnPctSize,
-      weight: 650,
-      color: style.accent,
-      tracking: -0.2,
-    },
-    "left",
-    heroMaxWidth,
-  );
+  if (!consolidated) {
+    drawTrackedText(
+      ctx,
+      layout.heroReturnPctText,
+      layout.heroReturnPctX,
+      layout.heroReturnPctY,
+      {
+        size: layout.heroReturnPctSize,
+        weight: 650,
+        color: style.accent,
+        tracking: -0.2,
+      },
+      "left",
+      heroMaxWidth,
+    );
+  }
+
+  if (
+    consolidated &&
+    layout.heroSystemSubtitleText &&
+    layout.heroSystemSubtitleY !== null &&
+    layout.heroSystemSubtitleSize !== null
+  ) {
+    drawTrackedText(
+      ctx,
+      layout.heroSystemSubtitleText,
+      layout.heroLeftX,
+      layout.heroSystemSubtitleY,
+      {
+        size: layout.heroSystemSubtitleSize,
+        weight: 650,
+        family: "mono",
+        color: palette.mist,
+        tracking: 0.6,
+      },
+      "left",
+      heroMaxWidth,
+    );
+  }
 
   if (cop && layout.heroCopTop !== null && layout.heroCopSize !== null) {
     drawTrackedText(
@@ -1987,24 +2060,26 @@ function drawPortraitInfographic(
     );
   }
 
-  drawTrackedText(ctx, "ACTIVOS OPERADOS", layout.heroLeftX, layout.heroAssetsLabelY, {
-    size: 7.1,
-    weight: 600,
-    family: "mono",
-    color: palette.dim,
-    tracking: 0.6,
-  }, "left", heroMaxWidth);
-  layout.heroAssetLines.forEach((line, index) => {
-    drawTrackedText(
-      ctx,
-      line,
-      layout.heroLeftX,
-      layout.heroAssetsY + index * layout.heroAssetLineHeight,
-      { size: layout.heroAssetFontSize, weight: 600, color: palette.ink },
-      "left",
-      heroMaxWidth,
-    );
-  });
+  if (!consolidated) {
+    drawTrackedText(ctx, "ACTIVOS OPERADOS", layout.heroLeftX, layout.heroAssetsLabelY, {
+      size: 7.1,
+      weight: 600,
+      family: "mono",
+      color: palette.dim,
+      tracking: 0.6,
+    }, "left", heroMaxWidth);
+    layout.heroAssetLines.forEach((line, index) => {
+      drawTrackedText(
+        ctx,
+        line,
+        layout.heroLeftX,
+        layout.heroAssetsY + index * layout.heroAssetLineHeight,
+        { size: layout.heroAssetFontSize, weight: 600, color: palette.ink },
+        "left",
+        heroMaxWidth,
+      );
+    });
+  }
 
   if (layout.program) drawProgramScene(ctx, layout.program);
 
@@ -2263,9 +2338,11 @@ function computeMonthlyLayout(
   report: PerformanceReport,
   options: { displayMode: PerformanceReportDisplayMode; cop?: CopConversion | null; theme?: ReportTheme },
 ): MonthlyInfographicLayout {
-  const { displayMode } = options;
+  const consolidated = report.scope === "system";
+  // El consolidado es R puro: se ignora cualquier preferencia de moneda o COP.
+  const displayMode: PerformanceReportDisplayMode = consolidated ? "R" : options.displayMode;
   const theme: ReportTheme = options.theme ?? "dark";
-  const cop = resolveCopConversion(options.cop, report.currency);
+  const cop = consolidated ? null : resolveCopConversion(options.cop, report.currency);
   const summary = report.summary;
   const monthly = report.monthly;
   const width = REPORT_INFOGRAPHIC_MONTHLY_WIDTH;
@@ -2413,7 +2490,7 @@ function computeMonthlyLayout(
   const heroInnerX = heroX + 18;
   const heroInnerW = heroW - 36;
   let hy = heroTop + 15;
-  addText("PNL NETO DEL MES", heroInnerX, hy, 8.8, 600, palette.mist, {
+  addText(consolidated ? "PNL NETO DEL MES · R" : "PNL NETO DEL MES", heroInnerX, hy, 8.8, 600, palette.mist, {
     family: "mono",
     tracking: 0.9,
   });
@@ -2421,89 +2498,103 @@ function computeMonthlyLayout(
 
   const rText = formatReportR(summary.totalR);
   const usdText = formatReportMoney(summary.totalUsd, report.currency);
-  const returnPctText = `(${formatReportSignedPercent(report.returnPct)})`;
+  const returnPctText = consolidated ? "" : `(${formatReportSignedPercent(report.returnPct)})`;
   let rSize: number;
-  let usdSize: number;
+  let usdSize = 0;
   let rY: number;
-  let usdY: number;
-  if (displayMode === "USD") {
-    usdSize = fitTextSize(ctx, usdText, heroInnerW, 39, 21, 750, "sans", -0.9);
-    usdY = hy;
-    hy += usdSize * 1.07 + 2;
-    rSize = fitTextSize(ctx, rText, heroInnerW, 25, 14, 650, "sans", -0.5);
+  let usdY = 0;
+  if (consolidated) {
+    rSize = fitTextSize(ctx, rText, heroInnerW, 48, 22, 750, "sans", -1.2);
     rY = hy;
-    hy += rSize * 1.14 + 2;
-  } else if (displayMode === "BOTH") {
-    rSize = fitTextSize(ctx, rText, heroInnerW, 36, 19, 750, "sans", -1.2);
-    rY = hy;
-    hy += rSize * 1.07 + 1;
-    usdSize = fitTextSize(ctx, usdText, heroInnerW, 30, 16, 700, "sans", -0.7);
-    usdY = hy;
-    hy += usdSize * 1.12 + 2;
+    hy += rSize * 1.07 + 4;
+    addText(rText, heroInnerX, rY, rSize, 750, style.accent, { tracking: -1.1 });
+    const subtitle = `CONSOLIDADO · ${report.breakdown.length} ACTIVOS / SESIONES`;
+    const subtitleSize = fitTextSize(ctx, subtitle, heroInnerW, 10.6, 8, 650, "mono", 0.7);
+    addText(subtitle, heroInnerX, hy, subtitleSize, 650, palette.mist, {
+      family: "mono",
+      tracking: 0.7,
+    });
+    hy += subtitleSize * 1.3 + 2;
   } else {
-    rSize = fitTextSize(ctx, rText, heroInnerW, 42, 21, 750, "sans", -1.2);
-    rY = hy;
-    hy += rSize * 1.07 + 2;
-    usdSize = fitTextSize(ctx, usdText, heroInnerW, 25, 14, 650, "sans", -0.4);
-    usdY = hy;
-    hy += usdSize * 1.14 + 2;
-  }
+    if (displayMode === "USD") {
+      usdSize = fitTextSize(ctx, usdText, heroInnerW, 39, 21, 750, "sans", -0.9);
+      usdY = hy;
+      hy += usdSize * 1.07 + 2;
+      rSize = fitTextSize(ctx, rText, heroInnerW, 25, 14, 650, "sans", -0.5);
+      rY = hy;
+      hy += rSize * 1.14 + 2;
+    } else if (displayMode === "BOTH") {
+      rSize = fitTextSize(ctx, rText, heroInnerW, 36, 19, 750, "sans", -1.2);
+      rY = hy;
+      hy += rSize * 1.07 + 1;
+      usdSize = fitTextSize(ctx, usdText, heroInnerW, 30, 16, 700, "sans", -0.7);
+      usdY = hy;
+      hy += usdSize * 1.12 + 2;
+    } else {
+      rSize = fitTextSize(ctx, rText, heroInnerW, 42, 21, 750, "sans", -1.2);
+      rY = hy;
+      hy += rSize * 1.07 + 2;
+      usdSize = fitTextSize(ctx, usdText, heroInnerW, 25, 14, 650, "sans", -0.4);
+      usdY = hy;
+      hy += usdSize * 1.14 + 2;
+    }
 
-  addText(rText, heroInnerX, rY, rSize, 750, displayMode === "USD" ? palette.ink : style.accent, {
-    tracking: -1.1,
-  });
-  const rWidth = measureWithStyle(ctx, rText, {
-    size: rSize,
-    weight: 750,
-    tracking: -1.1,
-  });
-  const returnGap = Math.max(5, rSize * 0.16);
-  const returnPctSize = fitTextSize(
-    ctx,
-    returnPctText,
-    Math.max(20, heroInnerW - rWidth - returnGap),
-    Math.max(12.5, Math.min(17, rSize * 0.42)),
-    9,
-    650,
-    "sans",
-    -0.2,
-  );
-  addText(
-    returnPctText,
-    heroInnerX + rWidth + returnGap,
-    rY + (rSize - returnPctSize) * 0.82,
-    returnPctSize,
-    650,
-    style.accent,
-    { tracking: -0.2 },
-  );
-  addText(usdText, heroInnerX, usdY, usdSize, displayMode === "USD" || displayMode === "BOTH" ? 750 : 650, displayMode === "USD" || displayMode === "BOTH" ? style.accent : palette.ink, {
-    tracking: -0.5,
-  });
+    addText(rText, heroInnerX, rY, rSize, 750, displayMode === "USD" ? palette.ink : style.accent, {
+      tracking: -1.1,
+    });
+    const rWidth = measureWithStyle(ctx, rText, {
+      size: rSize,
+      weight: 750,
+      tracking: -1.1,
+    });
+    const returnGap = Math.max(5, rSize * 0.16);
+    const returnPctSize = fitTextSize(
+      ctx,
+      returnPctText,
+      Math.max(20, heroInnerW - rWidth - returnGap),
+      Math.max(12.5, Math.min(17, rSize * 0.42)),
+      9,
+      650,
+      "sans",
+      -0.2,
+    );
+    addText(
+      returnPctText,
+      heroInnerX + rWidth + returnGap,
+      rY + (rSize - returnPctSize) * 0.82,
+      returnPctSize,
+      650,
+      style.accent,
+      { tracking: -0.2 },
+    );
+    addText(usdText, heroInnerX, usdY, usdSize, displayMode === "USD" || displayMode === "BOTH" ? 750 : 650, displayMode === "USD" || displayMode === "BOTH" ? style.accent : palette.ink, {
+      tracking: -0.5,
+    });
 
-  let copY: number | null = null;
-  let copSize: number | null = null;
-  let copColor = palette.mist;
-  let copText: string | null = null;
-  if (cop) {
-    copText = formatCopEquivalent(summary.totalUsd, cop.trm);
-    copSize = fitTextSize(ctx, copText, heroInnerW, 15.5, 10.5, 650, "sans", -0.15);
-    copY = hy;
-    hy += copSize * 1.2 + 2;
-  } else {
-    copText = "Activa la conversión a COP en Ajustes para ver el equivalente.";
-    copSize = fitTextSize(ctx, copText, heroInnerW, 10.6, 8.6, 550, "sans");
-    copY = hy;
-    copColor = palette.dim;
-    hy += copSize * 1.2 + 2;
-  }
-  if (copText && copSize !== null && copY !== null) {
-    addText(copText, heroInnerX, copY, copSize, 650, copColor, { tracking: -0.15 });
-  }
+    let copY: number | null = null;
+    let copSize: number | null = null;
+    let copColor = palette.mist;
+    let copText: string | null = null;
+    if (cop) {
+      copText = formatCopEquivalent(summary.totalUsd, cop.trm);
+      copSize = fitTextSize(ctx, copText, heroInnerW, 15.5, 10.5, 650, "sans", -0.15);
+      copY = hy;
+      hy += copSize * 1.2 + 2;
+    } else {
+      copText = "Activa la conversión a COP en Ajustes para ver el equivalente.";
+      copSize = fitTextSize(ctx, copText, heroInnerW, 10.6, 8.6, 550, "sans");
+      copY = hy;
+      copColor = palette.dim;
+      hy += copSize * 1.2 + 2;
+    }
+    if (copText && copSize !== null && copY !== null) {
+      addText(copText, heroInnerX, copY, copSize, 650, copColor, { tracking: -0.15 });
+    }
 
-  if (cop) {
-    addText(`TRM aplicada: ${formatCop(cop.trm)} por USD · conversión referencial`, heroInnerX, hy, 8.6, 550, palette.dim);
-    hy += 11;
+    if (cop) {
+      addText(`TRM aplicada: ${formatCop(cop.trm)} por USD · conversión referencial`, heroInnerX, hy, 8.6, 550, palette.dim);
+      hy += 11;
+    }
   }
   const heroHeight = hy + 13 - heroTop;
 
@@ -2511,35 +2602,41 @@ function computeMonthlyLayout(
 
   cursor = heroTop + heroHeight + 12;
 
-  const draft = resolveProgramDraft(report, cop) ?? resolveAccountSummaryDraft(report);
-  const program = buildProgramScene(ctx, draft, {
-    x: leftX,
-    y: cursor,
-    width: leftW,
-    radius: 18,
-    paddingX: 16,
-    paddingY: 14,
-    badgeStart: 8.8,
-    badgeMin: 6.6,
-    badgeGap: 7,
-    labelSize: 7,
-    valueStart: 12.2,
-    emphasisValueStart: 22,
-    heroValueMin: 13,
-    valueMin: 8.2,
-    copStart: 13.5,
-    copMin: 9.4,
-    rowGap: 8,
-    colGap: 16,
-    noteSize: 9,
-    noteLineHeight: 11.2,
-    noteGap: 4,
-    heroPadX: 10,
-    heroPadY: 10,
-    heroGutter: 8,
-    heroRadius: 11,
-  });
-  cursor += program.height + 14;
+  let program: ProgramSceneLayout | null = null;
+  if (consolidated) {
+    // Sin bloques de fondeo ni resúmenes de cuenta en el consolidado.
+    cursor += 12;
+  } else {
+    const draft = resolveProgramDraft(report, cop) ?? resolveAccountSummaryDraft(report);
+    program = buildProgramScene(ctx, draft, {
+      x: leftX,
+      y: cursor,
+      width: leftW,
+      radius: 18,
+      paddingX: 16,
+      paddingY: 14,
+      badgeStart: 8.8,
+      badgeMin: 6.6,
+      badgeGap: 7,
+      labelSize: 7,
+      valueStart: 12.2,
+      emphasisValueStart: 22,
+      heroValueMin: 13,
+      valueMin: 8.2,
+      copStart: 13.5,
+      copMin: 9.4,
+      rowGap: 8,
+      colGap: 16,
+      noteSize: 9,
+      noteLineHeight: 11.2,
+      noteGap: 4,
+      heroPadX: 10,
+      heroPadY: 10,
+      heroGutter: 8,
+      heroRadius: 11,
+    });
+    cursor += program.height + 14;
+  }
 
   /* KPIs del mes ----------------------------------------------------------- */
   addText("MÉTRICAS DEL MES", leftX, cursor, 8.9, 600, palette.mist, {
@@ -2594,12 +2691,18 @@ function computeMonthlyLayout(
     },
     {
       label: "MAX DRAWDOWN DEL MES",
-      value:
-        monthly?.maxDrawdownPct !== null && monthly?.maxDrawdownPct !== undefined
+      value: consolidated
+        ? summary.totalTrades > 0
+          ? formatReportR(-Math.abs(monthly?.maxDrawdownR ?? 0))
+          : "—"
+        : monthly?.maxDrawdownPct !== null && monthly?.maxDrawdownPct !== undefined
           ? formatReportPercent(monthly.maxDrawdownPct)
           : "—",
-      sub:
-        monthly?.maxDrawdownPct !== null && monthly?.maxDrawdownPct !== undefined
+      sub: consolidated
+        ? summary.totalTrades > 0
+          ? "Caída máxima desde el pico en R"
+          : "Sin actividad en el mes"
+        : monthly?.maxDrawdownPct !== null && monthly?.maxDrawdownPct !== undefined
           ? `Caída máxima ${formatReportMoney(-monthly.maxDrawdownUsd, report.currency)}`
           : "Sin actividad en el mes",
       valueColor: palette.ink,
@@ -2668,7 +2771,7 @@ function computeMonthlyLayout(
     family: "mono",
     tracking: 1.1,
   });
-  addText(`CURVA DE EQUITY · ${report.currency}`, centerX + centerW, cy + 0.4, 8.6, 500, palette.dim, {
+  addText(`CURVA DE EQUITY · ${consolidated ? "R" : report.currency}`, centerX + centerW, cy + 0.4, 8.6, 500, palette.dim, {
     align: "right",
   });
 
@@ -2678,42 +2781,75 @@ function computeMonthlyLayout(
 
   const chartInnerX = centerX + 18;
   const chartInnerW = centerW - 36;
-  addText("EQUITY ACUMULADA", chartInnerX, chartTop + 15, 8.6, 600, palette.mist, {
+  addText(consolidated ? "EQUITY ACUMULADA · R" : "EQUITY ACUMULADA", chartInnerX, chartTop + 15, 8.6, 600, palette.mist, {
     family: "mono",
     tracking: 0.9,
   });
   const initialEquity = monthly?.initialEquityUsd ?? report.capitalBase;
   const finalEquity = monthly?.finalEquityUsd ?? report.capitalBase;
-  const rightHeader = `Inicio ${formatReportMoneyAmount(initialEquity, report.currency)}  →  Cierre ${formatReportMoneyAmount(finalEquity, report.currency)}`;
+  const rightHeader = consolidated
+    ? `Inicio ${formatReportR(0)}  →  Cierre ${formatReportR(summary.totalR)}`
+    : `Inicio ${formatReportMoneyAmount(initialEquity, report.currency)}  →  Cierre ${formatReportMoneyAmount(finalEquity, report.currency)}`;
   const rightHeaderSize = fitTextSize(ctx, rightHeader, chartInnerW - 140, 9.2, 7.5, 550, "sans");
   addText(rightHeader, centerX + centerW - 18, chartTop + 15, rightHeaderSize, 550, palette.mist, {
     align: "right",
   });
 
-  const periodReturn = report.returnPct;
-  const returnText = formatReportSignedPercent(periodReturn, 2);
-  const returnColor =
-    periodReturn < 0 ? palette.coral : periodReturn > 0 ? palette.mint : palette.mist;
-  addText(returnText, chartInnerX, chartTop + 31, 24, 750, returnColor, { tracking: -0.6 });
-  const returnWidth = measureWithStyle(ctx, returnText, { size: 24, weight: 750, tracking: -0.6 });
-  addText("retorno del mes", chartInnerX + returnWidth + 8, chartTop + 43, 9, 550, palette.dim);
+  const headlineText = consolidated
+    ? formatReportR(summary.totalR)
+    : formatReportSignedPercent(report.returnPct, 2);
+  const headlineSize = consolidated ? 27 : 24;
+  const returnColor = consolidated
+    ? summary.totalR < 0
+      ? palette.coral
+      : summary.totalR > 0
+        ? palette.mint
+        : palette.mist
+    : report.returnPct < 0
+      ? palette.coral
+      : report.returnPct > 0
+        ? palette.mint
+        : palette.mist;
+  addText(headlineText, chartInnerX, chartTop + 31, headlineSize, 750, returnColor, { tracking: -0.6 });
+  const returnWidth = measureWithStyle(ctx, headlineText, {
+    size: headlineSize,
+    weight: 750,
+    tracking: -0.6,
+  });
+  addText(
+    consolidated ? "PnL neto acumulado en R" : "retorno del mes",
+    chartInnerX + returnWidth + 8,
+    chartTop + 43,
+    9,
+    550,
+    palette.dim,
+  );
 
-  const plotX = chartInnerX + 48;
-  const plotWidth = chartInnerW - 48;
+  const plotLeftInset = consolidated ? 64 : 48;
+  const plotX = chartInnerX + plotLeftInset;
+  const plotWidth = chartInnerW - plotLeftInset;
   const plotY = chartTop + 76;
   const plotBottom = chartTop + chartH - 30;
   const plotHeight = plotBottom - plotY;
 
   const equityData = monthly?.equity ?? [];
-  let minEquity = initialEquity;
-  let maxEquity = initialEquity;
+  const metricOfPoint = (point: (typeof equityData)[number]): number =>
+    consolidated ? point.cumulativeR : point.equityUsd;
+  let minEquity = consolidated ? 0 : initialEquity;
+  let maxEquity = consolidated ? 0 : initialEquity;
   for (const point of equityData) {
-    if (point.equityUsd < minEquity) minEquity = point.equityUsd;
-    if (point.equityUsd > maxEquity) maxEquity = point.equityUsd;
+    const metric = metricOfPoint(point);
+    if (metric < minEquity) minEquity = metric;
+    if (metric > maxEquity) maxEquity = metric;
   }
   const equityRange = maxEquity - minEquity;
-  const equityPad =
-    equityRange > 1e-9 ? equityRange * 0.1 : Math.max(1, Math.abs(maxEquity) * 0.015);
+  const equityPad = consolidated
+    ? equityRange > 1e-9
+      ? equityRange * 0.12
+      : Math.max(0.5, Math.abs(maxEquity) * 0.05)
+    : equityRange > 1e-9
+      ? equityRange * 0.1
+      : Math.max(1, Math.abs(maxEquity) * 0.015);
   const yMin = minEquity - equityPad;
   const yMax = maxEquity + equityPad;
   const equityToY = (value: number): number =>
@@ -2721,18 +2857,29 @@ function computeMonthlyLayout(
   const count = equityData.length;
   const points = equityData.map((point, index) => ({
     x: plotX + (count <= 1 ? 0 : (index / (count - 1)) * plotWidth),
-    y: equityToY(point.equityUsd),
+    y: equityToY(metricOfPoint(point)),
     day: point.day,
     trades: point.trades,
     equityUsd: point.equityUsd,
+    equityR: point.cumulativeR,
   }));
 
   const yTicks = [yMax, yMax - (yMax - yMin) / 3, yMax - ((yMax - yMin) * 2) / 3, yMin].map(
     (value) => ({ value, y: equityToY(value) }),
   );
   for (const tick of yTicks) {
-    const tickText = formatReportMoneyAmount(tick.value, report.currency);
-    const tickSize = fitTextSize(ctx, tickText, 46, 8.3, 6.8, 550, "sans");
+    const tickText = consolidated
+      ? formatReportR(tick.value)
+      : formatReportMoneyAmount(tick.value, report.currency);
+    const tickSize = fitTextSize(
+      ctx,
+      tickText,
+      consolidated ? 64 : 46,
+      8.3,
+      6.8,
+      550,
+      "sans",
+    );
     addText(tickText, plotX - 8, tick.y - 4.4, tickSize, 550, palette.dim, { align: "right" });
   }
   const tickDays = Array.from(new Set([1, 8, 15, 22, Math.max(1, lastDay)])).filter(
@@ -2750,7 +2897,7 @@ function computeMonthlyLayout(
     plotHeight,
     points,
     yTicks,
-    baselineY: equityToY(initialEquity),
+    baselineY: equityToY(consolidated ? 0 : initialEquity),
     accent: style.accent,
     hasActivity: summary.totalTrades > 0,
   };
@@ -2766,9 +2913,19 @@ function computeMonthlyLayout(
     family: "mono",
     tracking: 1.1,
   });
-  addText("OPERACIONES Y PNL NETO POR SEMANA", centerX + centerW, weeksTopBase + 0.4, 8.3, 500, palette.dim, {
+  addText(
+    consolidated
+      ? "OPERACIONES Y PNL NETO (R) POR SEMANA"
+      : "OPERACIONES Y PNL NETO POR SEMANA",
+    centerX + centerW,
+    weeksTopBase + 0.4,
+    8.3,
+    500,
+    palette.dim,
+    {
     align: "right",
-  });
+    },
+  );
 
   const weeksTop = weeksTopBase + 12 + 8;
   const weeks = monthly?.weeks ?? [];
@@ -2807,43 +2964,54 @@ function computeMonthlyLayout(
       palette.dim,
     );
 
-    const rValueX = centerX + 452;
+    const rValueX = consolidated ? centerX + centerW - 18 : centerX + 452;
     addText("PNL NETO · R", rValueX, y + 13, 6.9, 600, palette.dim, {
       family: "mono",
       tracking: 0.6,
       align: "right",
     });
     const weekRText = formatReportR(week.resultR);
-    const weekRSize = fitTextSize(ctx, weekRText, 150, 19, 12, 700, "sans", -0.4);
-    addText(weekRText, rValueX, y + 25, weekRSize, 700, accent, { tracking: -0.4, align: "right" });
-    const weekReturnPctText = `(${formatReportSignedPercent(week.returnPct)})`;
-    const weekReturnPctSize = fitTextSize(
+    const weekRSize = fitTextSize(
       ctx,
-      weekReturnPctText,
-      150,
-      9.8,
-      8,
-      600,
+      weekRText,
+      consolidated ? 180 : 150,
+      consolidated ? 22 : 19,
+      12,
+      700,
       "sans",
-      -0.1,
+      -0.4,
     );
-    addText(weekReturnPctText, rValueX, y + 48, weekReturnPctSize, 600, accent, {
-      tracking: -0.1,
-      align: "right",
-    });
+    addText(weekRText, rValueX, y + 25, weekRSize, 700, accent, { tracking: -0.4, align: "right" });
+    if (!consolidated) {
+      const weekReturnPctText = `(${formatReportSignedPercent(week.returnPct)})`;
+      const weekReturnPctSize = fitTextSize(
+        ctx,
+        weekReturnPctText,
+        150,
+        9.8,
+        8,
+        600,
+        "sans",
+        -0.1,
+      );
+      addText(weekReturnPctText, rValueX, y + 48, weekReturnPctSize, 600, accent, {
+        tracking: -0.1,
+        align: "right",
+      });
 
-    const usdValueX = centerX + centerW - 18;
-    addText("PNL NETO · USD", usdValueX, y + 13, 6.9, 600, palette.dim, {
-      family: "mono",
-      tracking: 0.6,
-      align: "right",
-    });
-    const weekUsdText = formatReportMoney(week.resultUsd, report.currency);
-    const weekUsdSize = fitTextSize(ctx, weekUsdText, 135, 13.6, 9.5, 650, "sans", -0.2);
-    addText(weekUsdText, usdValueX, y + 27, weekUsdSize, 650, accent, {
-      tracking: -0.2,
-      align: "right",
-    });
+      const usdValueX = centerX + centerW - 18;
+      addText("PNL NETO · USD", usdValueX, y + 13, 6.9, 600, palette.dim, {
+        family: "mono",
+        tracking: 0.6,
+        align: "right",
+      });
+      const weekUsdText = formatReportMoney(week.resultUsd, report.currency);
+      const weekUsdSize = fitTextSize(ctx, weekUsdText, 135, 13.6, 9.5, 650, "sans", -0.2);
+      addText(weekUsdText, usdValueX, y + 27, weekUsdSize, 650, accent, {
+        tracking: -0.2,
+        align: "right",
+      });
+    }
 
     const barX = centerX + 18;
     const barW = centerW - 36;
@@ -2856,10 +3024,20 @@ function computeMonthlyLayout(
 
   /* ── Columna derecha: activos/sesiones y extremos ───────────────────────── */
   let ry = colTop;
-  addText("RENDIMIENTO POR ACTIVO / SESIÓN", rightX, ry, 9.1, 600, palette.mint, {
+  addText(
+    consolidated
+      ? "RANKING POR ACTIVO / SESIÓN · R"
+      : "RENDIMIENTO POR ACTIVO / SESIÓN",
+    rightX,
+    ry,
+    9.1,
+    600,
+    palette.mint,
+    {
     family: "mono",
     tracking: 1.0,
-  });
+    },
+  );
   addText(
     `${report.breakdown.length} ${report.breakdown.length === 1 ? "grupo" : "grupos"}`,
     rightX + rightW,
@@ -2953,11 +3131,19 @@ function computeMonthlyLayout(
       );
 
       const rText = formatReportR(row.resultR);
-      const usdText = formatReportMoney(row.resultUsd, report.currency);
       const fittedR = fitTextSize(ctx, rText, rightWidth, valueSize, 7.4, 700, "sans", -0.2);
-      const fittedUsd = fitTextSize(ctx, usdText, rightWidth, usdSize, 6.8, 650, "sans", -0.1);
-      addText(rText, valueRightX, valueY, fittedR, 700, accent, { tracking: -0.2, align: "right" });
-      addText(usdText, valueRightX, usdY, fittedUsd, 650, accent, { tracking: -0.1, align: "right" });
+      if (consolidated) {
+        const centeredY = y + Math.max(5, (rowH - fittedR * 1.08) / 2);
+        addText(rText, valueRightX, centeredY, fittedR, 700, accent, {
+          tracking: -0.2,
+          align: "right",
+        });
+      } else {
+        const usdText = formatReportMoney(row.resultUsd, report.currency);
+        const fittedUsd = fitTextSize(ctx, usdText, rightWidth, usdSize, 6.8, 650, "sans", -0.1);
+        addText(rText, valueRightX, valueY, fittedR, 700, accent, { tracking: -0.2, align: "right" });
+        addText(usdText, valueRightX, usdY, fittedUsd, 650, accent, { tracking: -0.1, align: "right" });
+      }
 
       const barX = x + leftPad;
       const barW = colW - leftPad - rightPad;
@@ -3026,7 +3212,7 @@ function computeMonthlyLayout(
           subtitle: daySubtitle(bestDay.date, bestDay.day, bestDay.trades, bestDay.winRatePct),
           primary: formatReportR(bestDay.resultR),
           primaryColor: rowColor(signOfValue(bestDay.resultR)),
-          secondary: formatReportMoney(bestDay.resultUsd, report.currency),
+          secondary: consolidated ? "" : formatReportMoney(bestDay.resultUsd, report.currency),
           secondaryColor: palette.mist,
           style: signStyle(signOfValue(bestDay.resultR)),
         }
@@ -3047,7 +3233,7 @@ function computeMonthlyLayout(
           subtitle: daySubtitle(worstDay.date, worstDay.day, worstDay.trades, worstDay.winRatePct),
           primary: formatReportR(worstDay.resultR),
           primaryColor: rowColor(signOfValue(worstDay.resultR)),
-          secondary: formatReportMoney(worstDay.resultUsd, report.currency),
+          secondary: consolidated ? "" : formatReportMoney(worstDay.resultUsd, report.currency),
           secondaryColor: palette.mist,
           style: signStyle(signOfValue(worstDay.resultR)),
         }
@@ -3117,7 +3303,9 @@ function computeMonthlyLayout(
       : "0 de 0 ganados (—)";
   const balanceText = `Ganado ${formatReportR(summary.grossProfitR)} · Perdido ${formatReportR(-summary.grossLossR)}`;
   addText(`EFICIENCIA · ${efficiencyText}     BALANCE · ${balanceText}`, padX, 874, 9.2, 600, palette.mist);
-  const accountMeta = `Cuenta ${report.accountName} · Hora Bogotá (UTC−5)`;
+  const accountMeta = consolidated
+    ? `Sistema ${report.systemName ?? report.accountName} · Consolidado · Hora Bogotá (UTC−5)`
+    : `Cuenta ${report.accountName} · Hora Bogotá (UTC−5)`;
   const accountMetaSize = fitTextSize(ctx, accountMeta, 430, 9.2, 7.2, 550, "sans");
   addText(accountMeta, width - padX, 874, accountMetaSize, 550, palette.dim, { align: "right" });
 
@@ -3503,7 +3691,7 @@ export async function downloadPerformanceReportPng(
     );
   });
 
-  const filename = buildPerformanceReportFilename(report.period, report.anchorDate);
+  const filename = buildPerformanceReportFilenameForReport(report);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

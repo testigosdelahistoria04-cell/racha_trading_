@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileChartColumnIncreasing,
+  Layers,
   WalletCards,
   type LucideIcon,
 } from "lucide-react";
@@ -33,7 +34,9 @@ import {
 } from "@/lib/propFirmAccount";
 import {
   buildPerformanceReport,
+  buildSystemPerformanceReport,
   formatReportMoney,
+  formatReportR,
   formatReportRWithReturnPct,
   hasTradesInReportPeriod,
   isReportWeekend,
@@ -70,6 +73,15 @@ const DISPLAY_MODES: Array<{
   { id: "USD", label: "USD ($)", title: "Mostrar los resultados principales en dinero" },
   { id: "BOTH", label: "Ambos", title: "Mostrar los resultados principales en R y en dinero" },
 ];
+
+type ReportScope = "account" | "system";
+
+/** Etiqueta directa del selector de sistemas: 0.5 → «Sistema 1:0.50». */
+function reportSystemLabel(system: { nombre: string; rr_objetivo: number }): string {
+  const rr = Number(system.rr_objetivo);
+  if (!Number.isFinite(rr)) return system.nombre || "Sistema";
+  return `Sistema 1:${rr.toFixed(2)}`;
+}
 
 type ReportPreviewBoundaryState = { failed: boolean };
 type ReportPreviewBoundaryProps = { children: ReactNode; resetKey: string };
@@ -128,6 +140,9 @@ export function ReportsPageView() {
     activePortfolio,
     simulationPortfolio,
     portfolioTrades,
+    trades,
+    systems,
+    systemAssets,
   } = useWorkspace();
   const { settings: copSettings } = useCopCurrency();
 
@@ -137,13 +152,66 @@ export function ReportsPageView() {
   );
   const [displayMode, setDisplayMode] = useState<PerformanceReportDisplayMode>("R");
   const [dateNotice, setDateNotice] = useState<string | null>(null);
+  const [scope, setScope] = useState<ReportScope>("account");
+  const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
 
   const today = getBogotaDateTime().date;
+  const isConsolidated = scope === "system";
   const reportingPortfolio = simulationPortfolio ?? activePortfolio;
-  const propFirmSettings = reportingPortfolio
-    ? resolvePropFirmAccountSettings(reportingPortfolio)
-    : null;
+  const propFirmSettings =
+    !isConsolidated && reportingPortfolio
+      ? resolvePropFirmAccountSettings(reportingPortfolio)
+      : null;
+
+  const reportSystems = useMemo(
+    () =>
+      [...systems].sort(
+        (a, b) =>
+          Number(a.rr_objetivo) - Number(b.rr_objetivo) ||
+          a.nombre.localeCompare(b.nombre, "es"),
+      ),
+    [systems],
+  );
+  const defaultSystem = useMemo(
+    () =>
+      reportSystems.find((system) => Math.abs(Number(system.rr_objetivo) - 0.5) < 0.0005) ??
+      reportSystems.find((system) => Math.abs(Number(system.rr_objetivo) - 0.75) < 0.0005) ??
+      reportSystems[0] ??
+      null,
+    [reportSystems],
+  );
+  const selectedSystem =
+    reportSystems.find((system) => system.id === selectedSystemId) ?? defaultSystem;
+  const consolidatedAssets = useMemo(() => {
+    if (!selectedSystem) return [];
+    return systemAssets
+      .filter((configured) => configured.system_id === selectedSystem.id)
+      .map((configured) => ({
+        symbol: configured.asset?.simbolo ?? "Activo",
+        session: configured.sesion,
+        order: configured.orden_intradia,
+      }));
+  }, [selectedSystem, systemAssets]);
+  const consolidatedTrades = useMemo(() => {
+    if (!selectedSystem) return [];
+    // Bitácora Maestra completa: solo operaciones reales del sistema elegido.
+    return trades.filter(
+      (trade) => trade.es_demo === false && trade.system_id === selectedSystem.id,
+    );
+  }, [selectedSystem, trades]);
+
   const report = useMemo(() => {
+    if (scope === "system") {
+      if (!selectedSystem) return null;
+      return buildSystemPerformanceReport({
+        trades: consolidatedTrades,
+        system: selectedSystem,
+        assets: consolidatedAssets,
+        period,
+        anchorDate,
+        now: new Date(),
+      });
+    }
     if (!reportingPortfolio) return null;
     return buildPerformanceReport({
       trades: portfolioTrades,
@@ -152,16 +220,28 @@ export function ReportsPageView() {
       anchorDate,
       now: new Date(),
     });
-  }, [anchorDate, period, portfolioTrades, reportingPortfolio]);
-  const copConversion = report
-    ? resolveCopConversion(copSettings, report.currency)
-    : null;
+  }, [
+    anchorDate,
+    consolidatedAssets,
+    consolidatedTrades,
+    period,
+    portfolioTrades,
+    reportingPortfolio,
+    scope,
+    selectedSystem,
+  ]);
+  const copConversion =
+    report && report.scope === "account"
+      ? resolveCopConversion(copSettings, report.currency)
+      : null;
+  const effectiveTrades = isConsolidated ? consolidatedTrades : portfolioTrades;
+  const effectiveDisplayMode: PerformanceReportDisplayMode = isConsolidated ? "R" : displayMode;
 
   const normalizedAnchor = normalizeReportAnchor(period, anchorDate);
   const currentAnchor = normalizeReportAnchor(period, today);
-  const hasCurrentData = hasTradesInReportPeriod(portfolioTrades, period, currentAnchor);
-  const latestDataAnchor = latestReportAnchor(portfolioTrades, period);
-  const middleAnchor = resolveCurrentOrLatestReportAnchor(period, portfolioTrades);
+  const hasCurrentData = hasTradesInReportPeriod(effectiveTrades, period, currentAnchor);
+  const latestDataAnchor = latestReportAnchor(effectiveTrades, period);
+  const middleAnchor = resolveCurrentOrLatestReportAnchor(period, effectiveTrades);
   const middleLabel = hasCurrentData || latestDataAnchor === null ? "Actual" : "Último con datos";
   const canGoNext = shiftReportAnchor(period, anchorDate, 1) <= currentAnchor;
   const isOnMiddleAnchor = normalizedAnchor === middleAnchor;
@@ -277,11 +357,126 @@ export function ReportsPageView() {
             Tu rendimiento, <span className="text-mint">listo para compartir.</span>
           </>
         }
-        description="Convierte el período que elijas en una infografía nítida de Racha: resultado neto, KPIs, desglose y balance, lista para consultar en pantalla o descargar en PNG de alta resolución. Se calcula en vivo con los datos ya cargados de tu cuenta activa, sin tocar Supabase."
-        action={portfolios.length > 0 ? <AccountSwitcher /> : undefined}
+        description={
+          isConsolidated
+            ? "Convierte un sistema completo en una infografía nítida de Racha: todos sus activos y sesiones en R, listos para consultar o descargar en PNG de alta resolución. Se calcula en vivo con la Bitácora Maestra, sin tocar Supabase."
+            : "Convierte el período que elijas en una infografía nítida de Racha: resultado neto, KPIs, desglose y balance, lista para consultar en pantalla o descargar en PNG de alta resolución. Se calcula en vivo con los datos ya cargados de tu cuenta activa, sin tocar Supabase."
+        }
+        action={!isConsolidated && portfolios.length > 0 ? <AccountSwitcher /> : undefined}
       />
 
-      {!reportingPortfolio || !report ? (
+      <section
+        className="mt-6 rounded-2xl border border-line bg-veil-soft p-3 sm:p-4"
+        aria-label="Alcance del informe"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
+              Alcance del informe
+            </p>
+            <p className="mt-1 text-[11px] leading-relaxed text-mist">
+              {isConsolidated
+                ? "Todos los trades reales de un sistema completo, sin filtros ni fechas de inicio de cuentas."
+                : "Usa la cuenta activa y sus reglas actuales de operación."}
+            </p>
+          </div>
+          <div
+            role="group"
+            aria-label="Alcance del informe"
+            className="grid w-full shrink-0 grid-cols-2 gap-1.5 rounded-[16px] border border-line bg-inset p-1.5 sm:w-auto"
+          >
+            <button
+              type="button"
+              aria-pressed={!isConsolidated}
+              onClick={() => setScope("account")}
+              className={cn(
+                "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                !isConsolidated
+                  ? "border-mint/25 bg-mint/[0.1] text-mint"
+                  : "border-transparent text-mist hover:bg-veil hover:text-ink",
+              )}
+            >
+              <WalletCards className="size-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+              Cuenta activa
+            </button>
+            <button
+              type="button"
+              aria-pressed={isConsolidated}
+              onClick={() => setScope("system")}
+              className={cn(
+                "inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                isConsolidated
+                  ? "border-mint/25 bg-mint/[0.1] text-mint"
+                  : "border-transparent text-mist hover:bg-veil hover:text-ink",
+              )}
+            >
+              <Layers className="size-4 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+              Consolidado por Sistema
+            </button>
+          </div>
+        </div>
+
+        {isConsolidated ? (
+          <div className="mt-3 rounded-2xl border border-line bg-surface/60 px-3.5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
+                Sistema del informe
+              </p>
+              <span className="rounded-full border border-line px-2 py-1 font-mono text-[8px] uppercase tracking-[0.12em] text-dim">
+                {selectedSystem ? reportSystemLabel(selectedSystem) : "Sin sistema"}
+              </span>
+            </div>
+            {reportSystems.length > 0 ? (
+              <div
+                role="group"
+                aria-label="Sistema del informe consolidado"
+                className={cn(
+                  "mt-2 grid gap-1.5 rounded-[16px] border border-line bg-inset p-1.5",
+                  reportSystems.length <= 2
+                    ? "grid-cols-2"
+                    : "grid-cols-2 sm:grid-cols-3",
+                )}
+              >
+                {reportSystems.map((system) => {
+                  const selected = selectedSystem?.id === system.id;
+                  return (
+                    <button
+                      key={system.id}
+                      type="button"
+                      aria-pressed={selected}
+                      title={system.nombre}
+                      onClick={() => setSelectedSystemId(system.id)}
+                      className={cn(
+                        "min-h-12 rounded-xl border px-3 py-2 text-left transition-colors duration-150",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                        selected
+                          ? "border-mint/25 bg-mint/[0.1] text-mint"
+                          : "border-transparent text-mist hover:bg-veil hover:text-ink",
+                      )}
+                    >
+                      <span className="block text-[12px] font-bold tracking-[-0.01em]">
+                        {reportSystemLabel(system)}
+                      </span>
+                      <span className="mt-0.5 block font-mono text-[8px] uppercase tracking-[0.1em] text-dim">
+                        {system.activo ? "Activo" : "Pausado"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-2 text-[11.5px] leading-relaxed text-mist">
+                No hay sistemas configurados en la Bitácora Maestra. Crea o activa un sistema
+                para generar un consolidado.
+              </p>
+            )}
+          </div>
+        ) : null}
+      </section>
+
+      {!report ? (
         <section
           className="surface-card rise-late mt-7 overflow-hidden"
           aria-labelledby="reports-no-account-title"
@@ -292,22 +487,30 @@ export function ReportsPageView() {
               <WalletCards className="size-5" strokeWidth={1.7} aria-hidden="true" />
             </span>
             <div>
-              <p className="eyebrow text-mint">Cuenta pendiente</p>
+              <p className="eyebrow text-mint">
+                {isConsolidated ? "Sistema pendiente" : "Cuenta pendiente"}
+              </p>
               <h2
                 id="reports-no-account-title"
                 className="mt-2.5 text-[22px] font-semibold tracking-[-0.035em] text-ink"
               >
-                Los informes necesitan una cuenta activa
+                {isConsolidated
+                  ? "No hay un sistema disponible"
+                  : "Los informes necesitan una cuenta activa"}
               </h2>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-mist">
-                No encontramos un portafolio para tu usuario. Crea una cuenta en Cuentas y
-                registra tus operaciones para generar tu primera infografía. No hace falta
-                cambiar nada en la base de datos.
+                {isConsolidated
+                  ? "No encontramos sistemas en tu Bitácora Maestra. Crea o activa un sistema para generar su informe consolidado."
+                  : "No encontramos un portafolio para tu usuario. Crea una cuenta en Cuentas y registra tus operaciones para generar tu primera infografía. No hace falta cambiar nada en la base de datos."}
               </p>
             </div>
-            <Link href="/cuentas" className="btn-ghost px-4">
-              <WalletCards className="size-4" strokeWidth={1.8} aria-hidden="true" />
-              Ir a Cuentas
+            <Link href={isConsolidated ? "/bitacora" : "/cuentas"} className="btn-ghost px-4">
+              {isConsolidated ? (
+                <Layers className="size-4" strokeWidth={1.8} aria-hidden="true" />
+              ) : (
+                <WalletCards className="size-4" strokeWidth={1.8} aria-hidden="true" />
+              )}
+              {isConsolidated ? "Ir a Bitácora" : "Ir a Cuentas"}
             </Link>
           </div>
         </section>
@@ -335,7 +538,9 @@ export function ReportsPageView() {
                     : "text-gold",
               )}
             >
-              {formatReportRWithReturnPct(report.summary.totalR, report.returnPct)}
+              {report.scope === "system"
+                ? formatReportR(report.summary.totalR)
+                : formatReportRWithReturnPct(report.summary.totalR, report.returnPct)}
             </p>
           </div>
 
@@ -369,7 +574,7 @@ export function ReportsPageView() {
                 </span>
               </div>
 
-              <CopTrmChip className="mt-3" />
+              {!isConsolidated ? <CopTrmChip className="mt-3" /> : null}
 
               <div
                 role="tablist"
@@ -483,48 +688,64 @@ export function ReportsPageView() {
                 </div>
               </div>
 
-              <div className="mt-5 border-t border-line pt-4">
-                <div className="flex items-center justify-between gap-3">
-                  <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
-                    Resultados principales
+              {!isConsolidated ? (
+                <div className="mt-5 border-t border-line pt-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
+                      Resultados principales
+                    </p>
+                    <span className="rounded-full border border-line px-2 py-1 font-mono text-[8px] uppercase tracking-[0.12em] text-dim">
+                      {report.currency}
+                    </span>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Formato de los resultados principales"
+                    className="mt-2 grid grid-cols-3 gap-1.5 rounded-[16px] border border-line bg-inset p-1.5"
+                  >
+                    {DISPLAY_MODES.map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        aria-pressed={displayMode === mode.id}
+                        title={mode.title}
+                        onClick={() => setDisplayMode(mode.id)}
+                        className={cn(
+                          "min-h-11 rounded-xl border px-2 py-2 text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
+                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
+                          displayMode === mode.id
+                            ? "border-mint/25 bg-mint/[0.1] text-mint"
+                            : "border-transparent text-mist hover:bg-veil hover:text-ink",
+                        )}
+                      >
+                        {mode.id === "USD"
+                          ? `${report.currency} (${reportCurrencySymbol(report.currency)})`
+                          : mode.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
+                    {period === "monthly"
+                      ? "El informe mensual muestra siempre el PnL en R, USD y COP (cuando la conversión está activa). El selector destaca la moneda principal."
+                      : "El hero y el desglose cambian de moneda. Los KPIs de ganancias y pérdidas y el balance del pie siempre se expresan en R."}
                   </p>
-                  <span className="rounded-full border border-line px-2 py-1 font-mono text-[8px] uppercase tracking-[0.12em] text-dim">
-                    {report.currency}
-                  </span>
                 </div>
-                <div
-                  role="group"
-                  aria-label="Formato de los resultados principales"
-                  className="mt-2 grid grid-cols-3 gap-1.5 rounded-[16px] border border-line bg-inset p-1.5"
-                >
-                  {DISPLAY_MODES.map((mode) => (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      aria-pressed={displayMode === mode.id}
-                      title={mode.title}
-                      onClick={() => setDisplayMode(mode.id)}
-                      className={cn(
-                        "min-h-11 rounded-xl border px-2 py-2 text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
-                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
-                        displayMode === mode.id
-                          ? "border-mint/25 bg-mint/[0.1] text-mint"
-                          : "border-transparent text-mist hover:bg-veil hover:text-ink",
-                      )}
-                    >
-                      {mode.id === "USD"
-                        ? `${report.currency} (${reportCurrencySymbol(report.currency)})`
-                        : mode.label}
-                    </button>
-                  ))}
+              ) : (
+                <div className="mt-5 rounded-2xl border border-mint/20 bg-mint/[0.05] px-3.5 py-3.5">
+                  <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
+                    Métrica exclusiva
+                  </p>
+                  <p className="mt-1.5 font-mono text-[22px] font-semibold leading-none tracking-[-0.04em] text-mint">
+                    R
+                  </p>
+                  <p className="mt-2 text-[10.5px] leading-relaxed text-mist">
+                    El informe consolidado expresa todos los resultados, KPIs y el desglose en
+                    múltiplos de R.
+                  </p>
                 </div>
-                <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
-                  {period === "monthly"
-                    ? "El informe mensual muestra siempre el PnL en R, USD y COP (cuando la conversión está activa). El selector destaca la moneda principal."
-                    : "El hero y el desglose cambian de moneda. Los KPIs de ganancias y pérdidas y el balance del pie siempre se expresan en R."}
-                </p>
-              </div>
+              )}
 
+              {!isConsolidated ? (
               <div className="mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5">
                 <div className="flex items-center gap-2">
                   <WalletCards className="size-3.5 text-mint" strokeWidth={1.8} aria-hidden="true" />
@@ -534,7 +755,7 @@ export function ReportsPageView() {
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5">
                   <p className="break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
-                    {reportingPortfolio.nombre}
+                    {reportingPortfolio?.nombre ?? report.accountName}
                   </p>
                   {propFirmSettings?.activa ? (
                     <PropFirmBadge label={propFirmBadgeLabel(propFirmSettings)} />
@@ -544,8 +765,8 @@ export function ReportsPageView() {
                   ) : null}
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-mist">
-                  Riesgo {formatPercent(reportingPortfolio.riesgo_por_operacion, { fraction: true, decimals: 2 })} por operación ·{" "}
-                  {reportingPortfolio.interes_compuesto ? "interés compuesto" : "riesgo fijo"} ·{" "}
+                  Riesgo {formatPercent(reportingPortfolio?.riesgo_por_operacion ?? report.riskPerOperation, { fraction: true, decimals: 2 })} por operación ·{" "}
+                  {(reportingPortfolio?.interes_compuesto ?? report.compounding) ? "interés compuesto" : "riesgo fijo"} ·{" "}
                   {report.currency}
                 </p>
                 {report.axiSelect ? (
@@ -633,6 +854,28 @@ export function ReportsPageView() {
                   </p>
                 ) : null}
               </div>
+              ) : (
+                <div className="mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5">
+                  <div className="flex items-center gap-2">
+                    <Layers className="size-3.5 text-mint" strokeWidth={1.8} aria-hidden="true" />
+                    <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
+                      Consolidado por sistema
+                    </p>
+                  </div>
+                  <p className="mt-2 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
+                    {selectedSystem ? reportSystemLabel(selectedSystem) : report.accountName}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-mist">
+                    {report.breakdown.length} activos / sesiones configurados ·{" "}
+                    {report.summary.totalTrades} trades reales en el período
+                  </p>
+                  <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
+                    Toma todas las operaciones reales de la Bitácora Maestra pertenecientes a
+                    este sistema. No aplica filtros ni fechas de inicio de cuentas individuales
+                    y no modifica ni guarda datos en Supabase.
+                  </p>
+                </div>
+              )}
             </div>
           </section>
 
@@ -644,12 +887,12 @@ export function ReportsPageView() {
             )}
           >
             <ReportPreviewBoundary
-              resetKey={`${report.period}:${report.anchorDate}:${displayMode}`}
+              resetKey={`${report.scope}:${report.period}:${report.anchorDate}:${effectiveDisplayMode}:${selectedSystem?.id ?? ""}`}
             >
               <ReportInfographicCanvas
-                key={report.period}
+                key={`${report.scope}:${report.period}:${selectedSystem?.id ?? ""}`}
                 report={report}
-                displayMode={displayMode}
+                displayMode={effectiveDisplayMode}
               />
             </ReportPreviewBoundary>
           </div>

@@ -44,6 +44,10 @@ export type PerformanceReportPeriod = (typeof PERFORMANCE_REPORT_PERIODS)[number
 export const PERFORMANCE_REPORT_DISPLAY_MODES = ["R", "USD", "BOTH"] as const;
 export type PerformanceReportDisplayMode = (typeof PERFORMANCE_REPORT_DISPLAY_MODES)[number];
 
+/** Alcance del informe: una cuenta concreta o un sistema completo consolidado. */
+export const PERFORMANCE_REPORT_SCOPES = ["account", "system"] as const;
+export type PerformanceReportScope = (typeof PERFORMANCE_REPORT_SCOPES)[number];
+
 export type PerformanceReportSign = "positive" | "negative" | "flat";
 export type PerformanceReportStatus = "current" | "closed" | "future";
 
@@ -52,9 +56,42 @@ export type PerformanceReportTrade = Pick<
   Trade,
   "id" | "fecha_operativa" | "resultado_r" | "created_at"
 > & {
+  /** Solo las operaciones reales alimentan el informe consolidado por sistema. */
+  es_demo?: boolean;
+  system_id?: string | null;
   system_asset_id?: number | null;
   sesion?: string | null;
   asset: { simbolo?: string | null; orden_intradia?: number | null } | null;
+};
+
+/** Sistema mínimo para construir el informe consolidado. */
+export type PerformanceReportSystem = {
+  id: string;
+  nombre: string;
+  rr_objetivo: number;
+};
+
+/**
+ * Activo/sesión configurado en el sistema. El informe consolidado lo incluye
+ * siempre en el desglose, aunque en el período consultado no tenga trades.
+ */
+export type PerformanceReportSystemAsset = {
+  symbol: string;
+  session?: string | null;
+  order?: number | null;
+};
+
+/** Entrada del informe consolidado de un sistema completo (Bitácora Maestra). */
+export type SystemPerformanceReportInput = {
+  trades: readonly PerformanceReportTrade[];
+  system: PerformanceReportSystem;
+  /** Configuración completa de activos/sesiones del sistema. */
+  assets?: readonly PerformanceReportSystemAsset[];
+  period: PerformanceReportPeriod;
+  /** Cualquier fecha ISO del período que se quiere consultar. */
+  anchorDate: string;
+  /** Inyectable para pruebas; por defecto, el instante actual. */
+  now?: Date | string | number;
 };
 
 export type PerformanceReportPortfolio = Pick<
@@ -209,6 +246,8 @@ export type PerformanceReportMonthly = {
   profitFactor: number | null;
   maxDrawdownPct: number | null;
   maxDrawdownUsd: number;
+  /** Máximo drawdown del mes medido en múltiplos de R. */
+  maxDrawdownR: number;
   winningDays: number;
   losingDays: number;
   flatDays: number;
@@ -255,6 +294,12 @@ export type PerformanceReport = {
   propFirm: PropFirmReportSummary | null;
   /** Analítica mensual enriquecida; null en los informes diario y semanal. */
   monthly: PerformanceReportMonthly | null;
+  /** Una cuenta concreta o un sistema completo consolidado. */
+  scope: PerformanceReportScope;
+  /** Nombre del sistema; null en los informes de cuenta. */
+  systemName: string | null;
+  /** R:R objetivo del sistema; null en los informes de cuenta. */
+  systemRr: number | null;
 };
 
 /* ========================================================================== */
@@ -615,13 +660,45 @@ export function formatReportRWithReturnPct(totalR: number, returnPct: number): s
 export function buildPerformanceReportFilename(
   period: PerformanceReportPeriod,
   anchorDate: string,
+  options?: {
+    scope?: PerformanceReportScope;
+    systemName?: string | null;
+    systemRr?: number | null;
+  },
 ): string {
   const range = reportPeriodRange(period, anchorDate);
+  const consolidated = options?.scope === "system";
+  const rr = Number(options?.systemRr);
+  const rrSlug = Number.isFinite(rr)
+    ? String(Math.round(rr * 1000) / 1000).replace(".", "-")
+    : "sistema";
+  const scopePrefix = consolidated ? `racha-informe-consolidado-rr-${rrSlug}` : "racha-informe";
+  if (consolidated) {
+    if (period === "daily") return `${scopePrefix}-diario-${range.startDate}.png`;
+    if (period === "weekly") {
+      return `${scopePrefix}-semanal-${range.startDate}_a_${range.endDate}.png`;
+    }
+    return `${scopePrefix}-mensual-${range.startDate.slice(0, 7)}.png`;
+  }
   if (period === "daily") return `racha-informe-diario-${range.startDate}.png`;
   if (period === "weekly") {
     return `racha-informe-semanal-${range.startDate}_a_${range.endDate}.png`;
   }
   return `racha-informe-mensual-${range.startDate.slice(0, 7)}.png`;
+}
+
+/** Nombre del PNG a partir del propio informe (incluye el alcance consolidado). */
+export function buildPerformanceReportFilenameForReport(
+  report: Pick<
+    PerformanceReport,
+    "period" | "anchorDate" | "scope" | "systemName" | "systemRr"
+  >,
+): string {
+  return buildPerformanceReportFilename(report.period, report.anchorDate, {
+    scope: report.scope,
+    systemName: report.systemName,
+    systemRr: report.systemRr,
+  });
 }
 
 /* ========================================================================== */
@@ -860,6 +937,9 @@ function buildMonthlyAnalytics(
   let simulatedEquity = equityAtPeriodStart;
   let maxDrawdownUsd = 0;
   let maxDrawdownPct = 0;
+  let peakR = 0;
+  let cumulativeRForDrawdown = 0;
+  let maxDrawdownR = 0;
   for (const trade of periodTrades) {
     simulatedEquity += trade.resultUsd;
     if (simulatedEquity > peakEquity) peakEquity = simulatedEquity;
@@ -867,6 +947,10 @@ function buildMonthlyAnalytics(
     const drawdownPct = peakEquity > 0 ? (drawdownUsd / peakEquity) * 100 : 0;
     if (drawdownUsd > maxDrawdownUsd) maxDrawdownUsd = drawdownUsd;
     if (drawdownPct > maxDrawdownPct) maxDrawdownPct = drawdownPct;
+    cumulativeRForDrawdown += trade.resultR;
+    if (cumulativeRForDrawdown > peakR) peakR = cumulativeRForDrawdown;
+    const drawdownR = Math.max(0, peakR - cumulativeRForDrawdown);
+    if (drawdownR > maxDrawdownR) maxDrawdownR = drawdownR;
   }
 
   const finalEquityUsd = equityAtPeriodStart + summary.totalUsd;
@@ -889,6 +973,7 @@ function buildMonthlyAnalytics(
     profitFactor,
     maxDrawdownPct: summary.totalTrades > 0 ? maxDrawdownPct : null,
     maxDrawdownUsd: summary.totalTrades > 0 ? maxDrawdownUsd : 0,
+    maxDrawdownR: summary.totalTrades > 0 ? maxDrawdownR : 0,
     winningDays,
     losingDays,
     flatDays,
@@ -1196,5 +1281,250 @@ export function buildPerformanceReport(input: PerformanceReportInput): Performan
       breached: cycleBreached,
     }),
     monthly,
+    scope: "account",
+    systemName: null,
+    systemRr: null,
+  };
+}
+
+/**
+ * Construye el Informe Consolidado por Sistema (Bitácora Maestra).
+ *
+ * Decisiones:
+ *  · Toma únicamente operaciones reales (`es_demo = false`) del sistema
+ *    indicado, sin aplicar reglas de cuenta ni fechas de inicio individuales.
+ *  · La métrica es exclusivamente R: no se calculan montos en dinero, retorno
+ *    porcentual de cuenta, Axi Select ni Prop Firm.
+ *  · El desglose agrupa siempre por activo + sesión. Los activos/sesiones
+ *    configurados del sistema se incluyen aunque no tengan trades en el
+ *    período, para que el ranking y la rejilla muestren el sistema completo.
+ */
+export function buildSystemPerformanceReport(
+  input: SystemPerformanceReportInput,
+): PerformanceReport {
+  const range = reportPeriodRange(input.period, normalizeReportAnchor(input.period, input.anchorDate));
+  const generatedAtBogota = getBogotaDateTime(input.now);
+  const todayBogota = generatedAtBogota.date;
+  const systemId = String(input.system.id ?? "");
+  const systemRrValue = Number(input.system.rr_objetivo);
+  const systemRr = Number.isFinite(systemRrValue) ? systemRrValue : null;
+  const systemName =
+    String(input.system.nombre ?? "").trim() ||
+    (systemRr !== null ? `Sistema 1:${systemRr}` : "Sistema");
+
+  // 1) Normalizar, filtrar operaciones reales del sistema y ordenar.
+  const prepared: PreparedTrade[] = [];
+  input.trades.forEach((rawTrade, originalIndex) => {
+    const date = String(rawTrade.fecha_operativa ?? "");
+    const resultR = Number(rawTrade.resultado_r);
+    if (!isValidIsoDate(date) || !Number.isFinite(resultR)) return;
+    // El consolidado nunca mezcla datos demo.
+    if (rawTrade.es_demo === true) return;
+    // Si el trade trae sistema, debe ser el sistema seleccionado.
+    if (
+      rawTrade.system_id !== undefined &&
+      rawTrade.system_id !== null &&
+      systemId &&
+      String(rawTrade.system_id) !== systemId
+    ) {
+      return;
+    }
+
+    const rawOrder = Number(rawTrade.asset?.orden_intradia);
+    const symbol = String(rawTrade.asset?.simbolo ?? "").trim() || "Activo";
+    const session = String(rawTrade.sesion ?? "").trim() || "Única";
+    prepared.push({
+      id: String(rawTrade.id ?? `trade-${originalIndex}`),
+      date,
+      resultR,
+      assetOrder: Number.isFinite(rawOrder) ? rawOrder : 0,
+      createdAt: String(rawTrade.created_at ?? ""),
+      originalIndex,
+      symbol,
+      session,
+    });
+  });
+
+  prepared.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.assetOrder - b.assetOrder ||
+      a.createdAt.localeCompare(b.createdAt) ||
+      a.id.localeCompare(b.id) ||
+      a.originalIndex - b.originalIndex,
+  );
+
+  // 2) Ventana del período. Sin equity en dinero ni corte por fecha_inicio.
+  const periodTrades: PeriodTrade[] = [];
+  for (const trade of prepared) {
+    if (trade.date < range.startDate || trade.date > range.endDate) continue;
+    periodTrades.push({ ...trade, resultUsd: 0 });
+  }
+
+  // 3) Totales en R.
+  let wins = 0;
+  let losses = 0;
+  let breakEven = 0;
+  let totalR = 0;
+  let grossProfitR = 0;
+  let grossLossR = 0;
+  for (const trade of periodTrades) {
+    totalR += trade.resultR;
+    if (trade.resultR > 0) {
+      wins += 1;
+      grossProfitR += trade.resultR;
+    } else if (trade.resultR < 0) {
+      losses += 1;
+      grossLossR += Math.abs(trade.resultR);
+    } else {
+      breakEven += 1;
+    }
+  }
+
+  const totalTrades = periodTrades.length;
+  const winRatePct = totalTrades > 0 ? (wins / totalTrades) * 100 : null;
+  const summary: PerformanceReportSummary = {
+    totalTrades,
+    wins,
+    losses,
+    breakEven,
+    totalR,
+    totalUsd: 0,
+    grossProfitR,
+    grossLossR,
+    grossProfitUsd: 0,
+    grossLossUsd: 0,
+    winRatePct,
+    winRateLabel: formatReportPercent(winRatePct),
+    proportionLabel: `${wins} / ${totalTrades} trades`,
+    returnPct: 0,
+  };
+
+  // 4) Ranking completo por activo + sesión, en R.
+  type Group = {
+    symbol: string;
+    session: string;
+    trades: number;
+    wins: number;
+    losses: number;
+    breakEven: number;
+    resultR: number;
+  };
+  const groups = new Map<string, Group>();
+  const ensureGroup = (rawSymbol: string, rawSession: string | null | undefined): Group => {
+    const symbol = String(rawSymbol ?? "").trim() || "Activo";
+    const session = String(rawSession ?? "").trim() || "Única";
+    const key = `${symbol}\u0000${session}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        symbol,
+        session,
+        trades: 0,
+        wins: 0,
+        losses: 0,
+        breakEven: 0,
+        resultR: 0,
+      };
+      groups.set(key, group);
+    }
+    return group;
+  };
+
+  // Primero la configuración completa del sistema (aunque no haya operado).
+  for (const configured of input.assets ?? []) {
+    ensureGroup(configured.symbol, configured.session);
+  }
+  for (const trade of periodTrades) {
+    const group = ensureGroup(trade.symbol, trade.session);
+    group.trades += 1;
+    group.resultR += trade.resultR;
+    if (trade.resultR > 0) group.wins += 1;
+    else if (trade.resultR < 0) group.losses += 1;
+    else group.breakEven += 1;
+  }
+
+  const breakdown: PerformanceReportRow[] = [...groups.values()]
+    .map((group) => {
+      const groupWinRate = group.trades > 0 ? (group.wins / group.trades) * 100 : null;
+      return {
+        key: `${group.symbol}::${group.session}`,
+        label: `${group.symbol} · ${group.session}`,
+        symbol: group.symbol,
+        session: group.session,
+        detailLabel: groupedRowLabel(group.trades, groupWinRate),
+        trades: group.trades,
+        wins: group.wins,
+        losses: group.losses,
+        breakEven: group.breakEven,
+        winRatePct: groupWinRate,
+        resultR: group.resultR,
+        resultUsd: 0,
+        sign: signOfResult(group.resultR),
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.resultR - a.resultR ||
+        b.trades - a.trades ||
+        a.label.localeCompare(b.label, REPORT_LOCALE),
+    );
+
+  const status: PerformanceReportStatus =
+    range.endDate < todayBogota
+      ? "closed"
+      : range.startDate > todayBogota
+        ? "future"
+        : "current";
+  const operatedAssets = [...new Set(periodTrades.map((trade) => trade.symbol))].sort((a, b) =>
+    a.localeCompare(b, REPORT_LOCALE),
+  );
+  const monthlyBase =
+    range.period === "monthly"
+      ? buildMonthlyAnalytics(range, periodTrades, 0, summary, {
+          compounding: false,
+          capitalBase: 0,
+          riskPerOperation: 0,
+        })
+      : null;
+  const monthly: PerformanceReportMonthly | null = monthlyBase
+    ? {
+        ...monthlyBase,
+        // El consolidado no mide retorno porcentual de cuenta.
+        netReturnPct: null,
+        maxDrawdownPct: null,
+      }
+    : null;
+
+  return {
+    period: range.period,
+    anchorDate: range.anchorDate,
+    startDate: range.startDate,
+    endDate: range.endDate,
+    reportLabel: REPORT_LABELS[range.period],
+    title: REPORT_TITLES[range.period],
+    periodLabel: reportPeriodLabel(range.period, range.anchorDate),
+    accountName: systemName,
+    currency: "R",
+    capitalBase: 0,
+    riskPerOperation: 0,
+    compounding: false,
+    hasActivity: totalTrades > 0,
+    operatedAssets,
+    summary,
+    returnPct: 0,
+    breakdown,
+    breakdownLabel: "Por activo y sesión",
+    sign: signOfResult(totalR),
+    status,
+    statusLabel: STATUS_LABELS[range.period][status],
+    todayBogota,
+    generatedAtBogota,
+    axiSelect: null,
+    propFirm: null,
+    monthly,
+    scope: "system",
+    systemName,
+    systemRr,
   };
 }
