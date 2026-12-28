@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleCheck,
+  History,
   ListChecks,
   LoaderCircle,
   Minus,
@@ -213,9 +214,12 @@ function SystemProgressTile({
 export function DailyClosingChecklist({
   selectedSystemId,
   onSelectSystem,
+  onOpenHistory,
 }: {
   selectedSystemId: string | null;
   onSelectSystem: (systemId: string) => void;
+  /** Activa la sesión en el filtro del historial y lleva hasta sus operaciones. */
+  onOpenHistory?: (systemAssetId: number) => void;
 }) {
   const { systems, systemAssets, trades, createTrade } = useWorkspace();
   const sortedSystems = useMemo(() => sortSystems(systems), [systems]);
@@ -1163,6 +1167,21 @@ export function DailyClosingChecklist({
                       ) : null}
                     </>
                   )}
+
+                  {onOpenHistory ? (
+                    <div className="mt-2.5 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => onOpenHistory(task.systemAssetId)}
+                        aria-label={`Ver historial de ${task.code} ${cardLabel}`}
+                        title={`Ver historial completo de ${task.code} ${cardLabel}`}
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-[10px] font-semibold text-dim transition-colors hover:bg-mint/[0.07] hover:text-mint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint"
+                      >
+                        <History className="size-3.5" strokeWidth={1.9} aria-hidden="true" />
+                        Historial
+                      </button>
+                    </div>
+                  ) : null}
                 </li>
               );
             })}

@@ -3,6 +3,7 @@
 import {
   BookOpenText,
   Check,
+  ChevronDown,
   ChevronRight,
   Layers,
   LoaderCircle,
@@ -18,12 +19,14 @@ import Link from "next/link";
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
   type RefObject,
 } from "react";
 import { DailyClosingChecklist } from "@/components/bitacora/DailyClosingChecklist";
+import { SessionHistorySummaryBar } from "@/components/bitacora/SessionHistorySummary";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { QuickTradeButton, TradeRowActions } from "@/components/trades/QuickTradeControls";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -50,6 +53,11 @@ import {
   SESSION_LABEL_PRESETS,
   sessionLabelError,
 } from "@/lib/portfolio/session";
+import {
+  buildHistorySessionOptions,
+  filterTradesBySystemAsset,
+  summarizeSessionHistory,
+} from "@/lib/logbookHistory";
 import {
   isTradeIncludedByPortfolioStartDate,
   normalizePortfolioStartDate,
@@ -1184,6 +1192,13 @@ export function LogbookView() {
   // La Bitácora siempre abre con todo el histórico. Este filtro opcional solo
   // se ofrece cuando la cuenta activa tiene un corte operativo configurado.
   const [onlyFromStart, setOnlyFromStart] = useState(false);
+  // Filtro del historial por Activo · Sesión (system_asset_id exacto).
+  // null = todos los activos/sesiones del sistema seleccionado.
+  const [historySessionId, setHistorySessionId] = useState<number | null>(null);
+  const historySectionRef = useRef<HTMLElement | null>(null);
+  const historyResultsRef = useRef<HTMLDivElement | null>(null);
+  const historySelectRef = useRef<HTMLSelectElement | null>(null);
+  const pendingHistoryScrollRef = useRef(false);
 
   const sortedSystems = useMemo(() => sortSystems(systems), [systems]);
   const selectedSystem =
@@ -1196,6 +1211,19 @@ export function LogbookView() {
         ? sortSystemAssets(systemAssets.filter((configured) => configured.system_id === selectedSystem.id))
         : [],
     [selectedSystem, systemAssets],
+  );
+  const historySessionOptions = useMemo(
+    () => buildHistorySessionOptions(selectedAssets),
+    [selectedAssets],
+  );
+  const selectedHistorySession = useMemo(
+    () =>
+      historySessionId === null
+        ? null
+        : historySessionOptions.find(
+            (option) => option.systemAssetId === historySessionId,
+          ) ?? null,
+    [historySessionId, historySessionOptions],
   );
 
   const accountStartDate = normalizePortfolioStartDate(activePortfolio?.fecha_inicio);
@@ -1221,6 +1249,23 @@ export function LogbookView() {
           )
         : [],
     [selectedSystem, visibleTrades],
+  );
+  const historySessionTrades = useMemo(
+    () =>
+      selectedHistorySession
+        ? filterTradesBySystemAsset(
+            selectedTrades,
+            selectedHistorySession.systemAssetId,
+          )
+        : [],
+    [selectedTrades, selectedHistorySession],
+  );
+  const historySessionSummary = useMemo(
+    () =>
+      selectedHistorySession
+        ? summarizeSessionHistory(historySessionTrades)
+        : null,
+    [selectedHistorySession, historySessionTrades],
   );
   const hiddenDemoInSystem = useMemo(
     () =>
@@ -1282,6 +1327,30 @@ export function LogbookView() {
     setToggleError(null);
   }, [effectiveSelectedId]);
 
+  useEffect(() => {
+    pendingHistoryScrollRef.current = false;
+    setHistorySessionId(null);
+  }, [effectiveSelectedId]);
+
+  useEffect(() => {
+    if (historySessionId === null) return;
+    if (
+      !historySessionOptions.some(
+        (option) => option.systemAssetId === historySessionId,
+      )
+    ) {
+      pendingHistoryScrollRef.current = false;
+      setHistorySessionId(null);
+    }
+  }, [historySessionId, historySessionOptions]);
+
+  useEffect(() => {
+    if (!pendingHistoryScrollRef.current) return;
+    if (!selectedHistorySession) return;
+    pendingHistoryScrollRef.current = false;
+    scrollToHistoryResults();
+  }, [selectedHistorySession]);
+
   async function handleToggleSystem(system: System) {
     if (togglingSystem) return;
     setToggleError(null);
@@ -1298,7 +1367,34 @@ export function LogbookView() {
     setNotice(`Sistema «${label}» creado. Ahora añádele sus activos.`);
   }
 
+  function handleOpenHistory(systemAssetId: number) {
+    if (!selectedAssets.some((configured) => configured.id === systemAssetId)) return;
+    if (historySessionId === systemAssetId) {
+      scrollToHistoryResults();
+      return;
+    }
+    pendingHistoryScrollRef.current = true;
+    setHistorySessionId(systemAssetId);
+  }
+
+  function scrollToHistoryResults() {
+    const prefersReducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.requestAnimationFrame(() => {
+      (historyResultsRef.current ?? historySectionRef.current)?.scrollIntoView({
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+        block: "start",
+      });
+      historySelectRef.current?.focus({ preventScroll: true });
+    });
+  }
+
   const latestTrades = selectedTrades.slice(0, 12);
+  const displayedTrades = selectedHistorySession ? historySessionTrades : latestTrades;
+  const selectedHistorySessionTitle = selectedHistorySession
+    ? `${selectedHistorySession.code} ${selectedHistorySession.label}`
+    : null;
   const existingSystemForModal =
     systemModal && systemModal.kind !== "new-system" ? systemModal.system : null;
 
@@ -1332,6 +1428,7 @@ export function LogbookView() {
         <DailyClosingChecklist
           selectedSystemId={selectedSystem.id}
           onSelectSystem={setSelectedId}
+          onOpenHistory={handleOpenHistory}
         />
       ) : null}
 
@@ -1658,7 +1755,12 @@ export function LogbookView() {
           </section>
 
           {/* Operaciones del sistema en la Bitácora Maestra */}
-          <section className="surface-card overflow-hidden" aria-labelledby="system-log-title">
+          <section
+            ref={historySectionRef}
+            id="bitacora-historial"
+            className="surface-card scroll-mt-24 overflow-hidden"
+            aria-labelledby="system-log-title"
+          >
             <div className="flex flex-col gap-4 px-5 pb-3 pt-5 sm:flex-row sm:items-start sm:justify-between sm:px-6 sm:pt-6">
               <div>
                 <p className="eyebrow text-mint">Registro maestro · {selectedSystem.nombre}</p>
@@ -1672,6 +1774,46 @@ export function LogbookView() {
                   Se registran una vez aquí. Editar o eliminar una fila recalcula todas las cuentas
                   que lean su par Activo + Sistema R:R.
                 </p>
+                <div className="mt-4 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                  <label
+                    htmlFor="history-session-filter"
+                    className="shrink-0 text-[10px] font-medium uppercase tracking-[0.09em] text-dim"
+                  >
+                    Activo · Sesión
+                  </label>
+                  <div className="relative w-full sm:max-w-[340px]">
+                    <select
+                      ref={historySelectRef}
+                      id="history-session-filter"
+                      value={
+                        selectedHistorySession
+                          ? String(selectedHistorySession.systemAssetId)
+                          : "all"
+                      }
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setHistorySessionId(value === "all" ? null : Number(value));
+                      }}
+                      aria-label="Filtrar historial por Activo · Sesión"
+                      className="field h-11 min-h-11 w-full cursor-pointer appearance-none pl-3 pr-9 text-[12px] font-medium"
+                    >
+                      <option value="all">Todos los activos/sesiones</option>
+                      {historySessionOptions.map((option) => (
+                        <option
+                          key={option.systemAssetId}
+                          value={option.systemAssetId}
+                        >
+                          {option.code} {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown
+                      className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-dim"
+                      strokeWidth={1.9}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </div>
                 <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
                   <div
                     role="group"
@@ -1738,6 +1880,21 @@ export function LogbookView() {
               />
             </div>
 
+            <div
+              ref={historyResultsRef}
+              data-history-results
+              className="scroll-mt-24"
+            >
+              {selectedHistorySession &&
+              historySessionSummary &&
+              selectedHistorySessionTitle ? (
+                <SessionHistorySummaryBar
+                  title={selectedHistorySessionTitle}
+                  summary={historySessionSummary}
+                  onClear={() => setHistorySessionId(null)}
+                />
+              ) : null}
+
             {selectedTrades.length === 0 ? (
               <div className="flex flex-col items-center px-6 pb-10 pt-4 text-center">
                 <span className="flex size-12 items-center justify-center rounded-2xl border border-line bg-veil text-mint">
@@ -1774,43 +1931,69 @@ export function LogbookView() {
               </div>
             ) : (
               <>
-                <div className="mx-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-line bg-inset px-4 py-3 text-[11.5px] text-mist sm:mx-6">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
-                    <strong className="font-semibold text-ink">{tradeSummary.total}</strong>{" "}
-                    {tradeSummary.total === 1 ? "operación" : "operaciones"}
-                  </span>
-                  <span className="text-faint" aria-hidden="true">/</span>
-                  <span>
-                    R acumulado{" "}
-                    <strong
-                      className={cn(
-                        "font-mono font-semibold",
-                        tradeSummary.totalR > 0 ? "text-mint" : tradeSummary.totalR < 0 ? "text-coral" : "text-ink",
-                      )}
-                    >
-                      {formatR(tradeSummary.totalR)}
-                    </strong>
-                  </span>
-                  <span className="text-faint" aria-hidden="true">/</span>
-                  <span>
-                    Acierto{" "}
-                    <strong className="font-mono font-semibold text-ink">
-                      {tradeSummary.winRate === null
-                        ? "—"
-                        : formatPercent(tradeSummary.winRate, { decimals: 1 })}
-                    </strong>
-                  </span>
-                </div>
+                {!selectedHistorySession ? (
+                  <div className="mx-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-line bg-inset px-4 py-3 text-[11.5px] text-mist sm:mx-6">
+                    <span className="inline-flex items-center gap-2">
+                      <span className="size-1.5 rounded-full bg-mint" aria-hidden="true" />
+                      <strong className="font-semibold text-ink">{tradeSummary.total}</strong>{" "}
+                      {tradeSummary.total === 1 ? "operación" : "operaciones"}
+                    </span>
+                    <span className="text-faint" aria-hidden="true">/</span>
+                    <span>
+                      R acumulado{" "}
+                      <strong
+                        className={cn(
+                          "font-mono font-semibold",
+                          tradeSummary.totalR > 0 ? "text-mint" : tradeSummary.totalR < 0 ? "text-coral" : "text-ink",
+                        )}
+                      >
+                        {formatR(tradeSummary.totalR)}
+                      </strong>
+                    </span>
+                    <span className="text-faint" aria-hidden="true">/</span>
+                    <span>
+                      Acierto{" "}
+                      <strong className="font-mono font-semibold text-ink">
+                        {tradeSummary.winRate === null
+                          ? "—"
+                          : formatPercent(tradeSummary.winRate, { decimals: 1 })}
+                      </strong>
+                    </span>
+                  </div>
+                ) : null}
 
-                <ul className="mt-3 px-5 pb-1 sm:px-6">
-                  {latestTrades.map((trade) => {
+                {displayedTrades.length === 0 ? (
+                  <div className="flex flex-col items-center px-6 pb-8 pt-5 text-center">
+                    <span className="flex size-11 items-center justify-center rounded-2xl border border-line bg-veil text-dim">
+                      <BookOpenText
+                        className="size-[19px]"
+                        strokeWidth={1.7}
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <h3 className="mt-3 text-[14.5px] font-semibold tracking-[-0.02em] text-ink">
+                      Sin operaciones visibles en esta sesión
+                    </h3>
+                    <p className="mt-1.5 max-w-[380px] text-[12px] leading-relaxed text-mist">
+                      No hay operaciones de {selectedHistorySessionTitle ?? "esta sesión"} con los
+                      filtros actuales. Puedes cambiar entre «Solo reales» e «Incluir demo»,
+                      ajustar el corte de cuenta o limpiar el filtro de sesión.
+                    </p>
+                  </div>
+                ) : (
+                  <ul
+                    className="mt-3 px-5 pb-1 sm:px-6"
+                    data-history-trade-list
+                    aria-label="Operaciones del historial"
+                  >
+                    {displayedTrades.map((trade) => {
                     const result = Number(trade.resultado_r);
                     const rawSymbol = trade.asset?.simbolo ?? "—";
                     const symbol = formatTradeSessionLabel(rawSymbol, trade.sesion);
                     return (
                       <li
                         key={trade.id}
+                        data-system-asset-id={trade.system_asset_id}
                         className="flex items-center justify-between gap-2 border-t border-line py-3 first:border-t-0"
                       >
                         <div className="flex min-w-0 items-center gap-3">
@@ -1851,16 +2034,23 @@ export function LogbookView() {
                         </div>
                       </li>
                     );
-                  })}
-                </ul>
+                    })}
+                  </ul>
+                )}
 
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line bg-veil-soft px-5 py-3 text-[10.5px] text-dim sm:px-6">
                   <span>
-                    {selectedTrades.length > latestTrades.length
-                      ? `Mostrando las últimas ${latestTrades.length} de ${selectedTrades.length} operaciones.`
-                      : showDemo
-                        ? "Todas las operaciones visibles de este sistema (reales y demo)."
-                        : "Todas las operaciones reales visibles de este sistema."}
+                    {selectedHistorySessionTitle
+                      ? displayedTrades.length > 0
+                        ? `Mostrando todas las ${displayedTrades.length} ${
+                            displayedTrades.length === 1 ? "operación" : "operaciones"
+                          } de ${selectedHistorySessionTitle}.`
+                        : `Sin operaciones visibles para ${selectedHistorySessionTitle} con los filtros actuales.`
+                      : selectedTrades.length > latestTrades.length
+                        ? `Mostrando las últimas ${latestTrades.length} de ${selectedTrades.length} operaciones.`
+                        : showDemo
+                          ? "Todas las operaciones visibles de este sistema (reales y demo)."
+                          : "Todas las operaciones reales visibles de este sistema."}
                   </span>
                   <Link
                     href="/historial"
@@ -1872,7 +2062,8 @@ export function LogbookView() {
                   </Link>
                 </div>
               </>
-            )}
+              )}
+            </div>
           </section>
         </div>
       ) : null}
