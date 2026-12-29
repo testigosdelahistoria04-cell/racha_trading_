@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   REPORT_LIGHTBOX_PIXEL_RATIO,
+  REPORT_LIGHTBOX_ZOOM,
   reportLightboxMonthLabel,
 } from "../src/lib/reportLightbox.ts";
 import { reportInfographicBaseSize } from "../src/lib/reportInfographicCanvas.ts";
@@ -24,6 +25,7 @@ test("visor mensual: etiqueta «Diciembre 2026» y render a 3× (1600×900 → 4
   assert.equal(reportLightboxMonthLabel("2026-12-01"), monthLabelEs("2026-12"));
 
   assert.equal(REPORT_LIGHTBOX_PIXEL_RATIO, 3);
+  assert.equal(REPORT_LIGHTBOX_ZOOM, 1.6);
   const base = reportInfographicBaseSize("monthly");
   assert.deepEqual(base, { width: 1600, height: 900 });
   assert.equal(base.width * REPORT_LIGHTBOX_PIXEL_RATIO, 4800);
@@ -160,13 +162,50 @@ test("Lightbox mensual: overlay fijo, Escape, flechas, indicador de mes y cierre
     "resolvedTheme",
     "ensureReportFonts",
     "renderPerformanceReportToCanvas",
+    "max-h-[calc(100dvh-52px)]",
+    "max-w-[98vw]",
+    "object-contain",
+    "p-1 sm:p-2",
+    "h-[var(--lightbox-bar-height)]",
+    "data-lightbox-zoomed",
+    "data-lightbox-pan-x",
+    "REPORT_LIGHTBOX_ZOOM",
+    "onPointerDown={handleCanvasPointerDown}",
+    "onPointerUp={handleCanvasPointerUp}",
+    "DOUBLE_TAP_WINDOW_MS",
+    "Arrastra para mover",
+    "Anterior",
+    "Siguiente",
+    "Vista normal",
+    "Cerrar",
   ]) {
     assert.ok(lightbox.includes(token), `ReportMonthlyLightbox debe incluir «${token}»`);
   }
-  assert.ok(lightbox.includes("min-h-11"), "los controles del visor deben ser táctiles (≥ 44 px)");
+  for (const token of [
+    "max-w-[760px]",
+    "p-3 pb-2 sm:p-6 sm:pb-3",
+    "max-h-full w-auto max-w-full",
+    "pb-[calc(env(safe-area-inset-bottom)+0.75rem)]",
+  ]) {
+    assert.equal(lightbox.includes(token), false, `el visor no debe conservar «${token}»`);
+  }
   assert.match(
     lightbox,
     /const effectiveDisplayMode: PerformanceReportDisplayMode = consolidated \? "R" : displayMode;/,
     "el visor respeta R puro en consolidado y Ambos en cuenta activa",
   );
+});
+
+test("visor mensual compacto: barra de 44 px y gesto de zoom definidos en globals.css", () => {
+  const css = readSource("src/app/globals.css");
+  assert.match(css, /--lightbox-bar-height:\s*2\.75rem;/);
+  assert.match(css, /--lightbox-zoom-transition:\s*180ms/);
+  assert.match(css, /\.report-lightbox\s*\{[\s\S]*?overscroll-behavior:\s*contain;/);
+
+  const lightbox = readSource("src/components/reports/ReportMonthlyLightbox.tsx");
+  assert.match(lightbox, /const DOUBLE_TAP_WINDOW_MS = 400;/);
+  assert.match(lightbox, /const DOUBLE_TAP_DISTANCE_PX = 32;/);
+  assert.match(lightbox, /const DRAG_THRESHOLD_PX = 6;/);
+  assert.match(lightbox, /scale\(\$\{\s*zoomed \? REPORT_LIGHTBOX_ZOOM : 1\s*\}\)/);
+  assert.match(lightbox, /clampPan\(/);
 });

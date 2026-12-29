@@ -7,19 +7,27 @@ import {
   Minimize2,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
 import { useTheme } from "@/components/providers/ThemeProvider";
+import { describeReport } from "@/components/reports/ReportInfographicCanvas";
 import { resolveCopConversion } from "@/lib/currencyCop";
 import { cn } from "@/lib/format";
-import { describeReport } from "@/components/reports/ReportInfographicCanvas";
 import type {
   PerformanceReport,
   PerformanceReportDisplayMode,
 } from "@/lib/performanceReport";
 import {
   REPORT_LIGHTBOX_PIXEL_RATIO,
+  REPORT_LIGHTBOX_ZOOM,
   reportLightboxMonthLabel,
 } from "@/lib/reportLightbox";
 import {
@@ -27,6 +35,23 @@ import {
   renderPerformanceReportToCanvas,
   reportInfographicBaseSize,
 } from "@/lib/reportInfographicCanvas";
+
+/** Ventana y tolerancia para reconocer un doble clic / doble toque. */
+const DOUBLE_TAP_WINDOW_MS = 400;
+const DOUBLE_TAP_DISTANCE_PX = 32;
+const DRAG_THRESHOLD_PX = 6;
+
+type PanOffset = { x: number; y: number };
+
+type DragState = {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startPanX: number;
+  startPanY: number;
+  startedAt: number;
+  moved: boolean;
+};
 
 type ReportMonthlyLightboxProps = {
   report: PerformanceReport;
@@ -43,6 +68,11 @@ type ReportMonthlyLightboxProps = {
  * Visor inmersivo del informe mensual. Monta su propio canvas a 3× (4800×2700
  * reales) para que la panorámica de 1600×900 se vea nítida ocupando todo el
  * espacio disponible, y permite navegar entre meses sin salir del visor.
+ *
+ * El área útil es el viewport menos una barra inferior de 44 px: el canvas usa
+ * `max-w-[98vw]` y `max-h-[calc(100dvh-52px)]`. Un doble clic (escritorio) o
+ * doble toque (móvil) alterna entre la vista ajustada y un zoom de 1,6× que se
+ * puede recorrer arrastrando.
  */
 export function ReportMonthlyLightbox({
   report,
@@ -54,8 +84,11 @@ export function ReportMonthlyLightbox({
   onClose,
 }: ReportMonthlyLightboxProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const { settings: copSettings } = useCopCurrency();
   const { resolvedTheme } = useTheme();
   const titleId = `report-lightbox-title-${useId().replace(/:/g, "")}`;
@@ -64,6 +97,9 @@ export function ReportMonthlyLightbox({
   const [paintedKey, setPaintedKey] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [zoomed, setZoomed] = useState(false);
+  const [pan, setPan] = useState<PanOffset>({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
 
   const consolidated = report.scope === "system";
   const effectiveDisplayMode: PerformanceReportDisplayMode = consolidated ? "R" : displayMode;
@@ -72,6 +108,7 @@ export function ReportMonthlyLightbox({
     [consolidated, copSettings, report.currency],
   );
   const monthLabel = reportLightboxMonthLabel(anchorDate);
+  const zoomLabel = `${REPORT_LIGHTBOX_ZOOM.toFixed(1).replace(".", ",")}×`;
   const description = describeReport(report, effectiveDisplayMode, copConversion);
   const frameKey = `${report.scope}:${report.period}:${report.anchorDate}:${effectiveDisplayMode}:${resolvedTheme}:${copConversion?.trm ?? "none"}`;
   const busy = paintedKey !== frameKey;
@@ -79,6 +116,119 @@ export function ReportMonthlyLightbox({
   // Callbacks siempre frescos para los listeners de teclado sin re-suscribirlos.
   const handlersRef = useRef({ onClose, onPreviousMonth, onNextMonth, canGoNext });
   handlersRef.current = { onClose, onPreviousMonth, onNextMonth, canGoNext };
+
+  /** Mantiene visible siempre una parte de la infografía al arrastrarla. */
+  function clampPan(next: PanOffset, zoomLevel: number): PanOffset {
+    const canvas = canvasRef.current;
+    const stage = stageRef.current;
+    if (!canvas || !stage) return next;
+    const maxX = Math.max(0, (canvas.offsetWidth * zoomLevel - stage.clientWidth) / 2);
+    const maxY = Math.max(0, (canvas.offsetHeight * zoomLevel - stage.clientHeight) / 2);
+    return {
+      x: Math.max(-maxX, Math.min(maxX, next.x)),
+      y: Math.max(-maxY, Math.min(maxY, next.y)),
+    };
+  }
+
+  function toggleZoom(clientX?: number, clientY?: number): void {
+    if (zoomed) {
+      setZoomed(false);
+      setPan({ x: 0, y: 0 });
+      setDragging(false);
+      lastTapRef.current = null;
+      return;
+    }
+
+    let nextPan: PanOffset = { x: 0, y: 0 };
+    const canvas = canvasRef.current;
+    if (canvas && typeof clientX === "number" && typeof clientY === "number") {
+      // Amplía hacia el punto pulsado: ese detalle queda bajo el dedo/cursor.
+      const rect = canvas.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      nextPan = clampPan(
+        {
+          x: -(clientX - centerX) * (REPORT_LIGHTBOX_ZOOM - 1),
+          y: -(clientY - centerY) * (REPORT_LIGHTBOX_ZOOM - 1),
+        },
+        REPORT_LIGHTBOX_ZOOM,
+      );
+    }
+    setPan(nextPan);
+    setZoomed(true);
+  }
+
+  function handleCanvasPointerDown(event: ReactPointerEvent<HTMLCanvasElement>): void {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startPanX: pan.x,
+      startPanY: pan.y,
+      startedAt: performance.now(),
+      moved: false,
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Algunos entornos sintéticos no permiten capturar el puntero.
+    }
+    if (zoomed) setDragging(true);
+  }
+
+  function handleCanvasPointerMove(event: ReactPointerEvent<HTMLCanvasElement>): void {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) drag.moved = true;
+    if (!zoomed || !drag.moved) return;
+    setPan(
+      clampPan(
+        { x: drag.startPanX + dx, y: drag.startPanY + dy },
+        REPORT_LIGHTBOX_ZOOM,
+      ),
+    );
+  }
+
+  function handleCanvasPointerUp(event: ReactPointerEvent<HTMLCanvasElement>): void {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    if (zoomed) setDragging(false);
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // La captura ya se perdió (pointercancel) o no era capturable.
+    }
+
+    const now = performance.now();
+    if (drag.moved || now - drag.startedAt > DOUBLE_TAP_WINDOW_MS) {
+      lastTapRef.current = null;
+      return;
+    }
+
+    const lastTap = lastTapRef.current;
+    if (
+      lastTap &&
+      now - lastTap.time <= DOUBLE_TAP_WINDOW_MS &&
+      Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) <=
+        DOUBLE_TAP_DISTANCE_PX
+    ) {
+      lastTapRef.current = null;
+      toggleZoom(event.clientX, event.clientY);
+      return;
+    }
+    lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
+  }
+
+  function handleCanvasPointerCancel(event: ReactPointerEvent<HTMLCanvasElement>): void {
+    if (dragRef.current?.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+    lastTapRef.current = null;
+  }
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -129,6 +279,16 @@ export function ReportMonthlyLightbox({
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+
+  // Si cambia el viewport (rotación, resize), el desplazamiento sigue acotado.
+  useEffect(() => {
+    if (!zoomed) return;
+    function handleResize(): void {
+      setPan((current) => clampPan(current, REPORT_LIGHTBOX_ZOOM));
+    }
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, [zoomed]);
 
   useEffect(() => {
     let cancelled = false;
@@ -207,10 +367,12 @@ export function ReportMonthlyLightbox({
       aria-modal="true"
       aria-labelledby={titleId}
       data-report-lightbox
-      className="report-lightbox fixed inset-0 z-50 flex flex-col bg-[var(--lightbox-backdrop)] text-[var(--lightbox-text)] backdrop-blur-md"
+      className="report-lightbox fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--lightbox-backdrop)] text-[var(--lightbox-text)] backdrop-blur-md"
     >
       <div
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-3 pb-2 sm:p-6 sm:pb-3"
+        ref={stageRef}
+        data-lightbox-stage
+        className="relative flex min-h-0 flex-1 touch-none select-none items-center justify-center overflow-hidden p-1 sm:p-2"
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -219,17 +381,57 @@ export function ReportMonthlyLightbox({
           ref={canvasRef}
           role="img"
           aria-label={`Infografía mensual de ${monthLabel} a pantalla completa`}
+          title={
+            zoomed
+              ? "Doble clic o doble toque para volver a la vista ajustada"
+              : "Doble clic o doble toque para ampliar y arrastrar"
+          }
           aria-busy={busy && !failed}
           data-report-lightbox-canvas
           data-report-lightbox-frame={paintedKey ?? "pending"}
-          style={{ aspectRatio: `${frameSize.width} / ${frameSize.height}` }}
+          data-lightbox-zoomed={zoomed ? "true" : "false"}
+          data-lightbox-zoom={REPORT_LIGHTBOX_ZOOM}
+          data-lightbox-pan-x={Math.round(pan.x)}
+          data-lightbox-pan-y={Math.round(pan.y)}
+          draggable={false}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerCancel={handleCanvasPointerCancel}
+          onContextMenu={(event) => event.preventDefault()}
+          onDragStart={(event) => event.preventDefault()}
+          style={{
+            aspectRatio: `${frameSize.width} / ${frameSize.height}`,
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${
+              zoomed ? REPORT_LIGHTBOX_ZOOM : 1
+            })`,
+            transformOrigin: "center center",
+            transition: dragging
+              ? "opacity 200ms ease"
+              : "transform var(--lightbox-zoom-transition), opacity 200ms ease",
+          }}
           className={cn(
-            "block h-auto max-h-full w-auto max-w-full rounded-xl border border-[var(--lightbox-border)] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.85)] transition-opacity duration-200 sm:rounded-2xl",
+            "block h-auto w-auto max-h-[calc(100dvh-52px)] max-w-[98vw] touch-none select-none object-contain rounded-md border border-[var(--lightbox-border)] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.85)] sm:rounded-lg",
             paintedKey ? "opacity-100" : "opacity-0",
+            zoomed
+              ? dragging
+                ? "cursor-grabbing"
+                : "cursor-grab"
+              : "cursor-zoom-in",
           )}
         >
           {description}
         </canvas>
+
+        {zoomed ? (
+          <span
+            data-lightbox-zoom-badge
+            role="status"
+            className="pointer-events-none absolute right-2 top-2 z-10 rounded-full border border-[var(--lightbox-border)] bg-[var(--lightbox-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--lightbox-text)] backdrop-blur-xl"
+          >
+            {zoomLabel} · Arrastra para mover
+          </span>
+        ) : null}
 
         {busy && !failed ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6">
@@ -270,55 +472,54 @@ export function ReportMonthlyLightbox({
         ) : null}
       </div>
 
-      <div className="relative shrink-0 px-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:px-6 sm:pb-5">
-        <div
-          data-lightbox-controls
-          className="mx-auto flex w-full max-w-[760px] flex-col items-stretch gap-2 rounded-2xl border border-[var(--lightbox-border)] bg-[var(--lightbox-surface)] p-2 shadow-pop backdrop-blur-xl sm:flex-row sm:items-center sm:justify-center"
+      <div
+        data-lightbox-controls
+        className="relative z-10 flex h-[var(--lightbox-bar-height)] shrink-0 items-center justify-center gap-1 px-1.5 sm:gap-1.5"
+      >
+        <button
+          type="button"
+          onClick={onPreviousMonth}
+          aria-label="Mes anterior"
+          title="Mes anterior"
+          className="inline-flex h-full min-w-11 items-center justify-center gap-1 rounded-xl border border-[var(--lightbox-border)] bg-[var(--lightbox-surface)] px-2 text-xs font-semibold text-[var(--lightbox-muted)] transition-colors duration-150 hover:bg-[var(--lightbox-hover)] hover:text-[var(--lightbox-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--lightbox-accent)] sm:px-2.5"
         >
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1.5 sm:flex sm:items-center sm:justify-center">
-            <button
-              type="button"
-              onClick={onPreviousMonth}
-              aria-label="Mes anterior"
-              title="Mes anterior"
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--lightbox-border)] bg-[var(--lightbox-control)] px-2.5 text-[12px] font-semibold text-[var(--lightbox-muted)] transition-colors duration-150 hover:bg-[var(--lightbox-hover)] hover:text-[var(--lightbox-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--lightbox-accent)] sm:px-3.5"
-            >
-              <ChevronLeft className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
-              <span className="hidden sm:inline">Mes anterior</span>
-            </button>
+          <ChevronLeft className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+          <span className="hidden sm:inline">Anterior</span>
+        </button>
 
-            <p
-              id={titleId}
-              aria-live="polite"
-              data-lightbox-month
-              className="min-w-[8.5rem] px-1 text-center text-[13.5px] font-semibold tracking-[-0.015em] text-[var(--lightbox-text)] sm:min-w-[9.5rem] sm:text-[14px]"
-            >
-              {monthLabel}
-            </p>
+        <p
+          id={titleId}
+          aria-live="polite"
+          data-lightbox-month
+          className="min-w-[5.75rem] px-1 text-center text-xs font-semibold tracking-[-0.01em] text-[var(--lightbox-text)] sm:min-w-[7rem] sm:text-[13px]"
+        >
+          {monthLabel}
+        </p>
 
-            <button
-              type="button"
-              onClick={onNextMonth}
-              disabled={!canGoNext}
-              aria-label="Mes siguiente"
-              title={canGoNext ? "Mes siguiente" : "Ya estás en el mes actual"}
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--lightbox-border)] bg-[var(--lightbox-control)] px-2.5 text-[12px] font-semibold text-[var(--lightbox-muted)] transition-colors duration-150 hover:bg-[var(--lightbox-hover)] hover:text-[var(--lightbox-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--lightbox-accent)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-[var(--lightbox-control)] sm:px-3.5"
-            >
-              <span className="hidden sm:inline">Mes siguiente</span>
-              <ChevronRight className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
-            </button>
-          </div>
+        <button
+          type="button"
+          onClick={onNextMonth}
+          disabled={!canGoNext}
+          aria-label="Mes siguiente"
+          title={canGoNext ? "Mes siguiente" : "Ya estás en el mes actual"}
+          className="inline-flex h-full min-w-11 items-center justify-center gap-1 rounded-xl border border-[var(--lightbox-border)] bg-[var(--lightbox-surface)] px-2 text-xs font-semibold text-[var(--lightbox-muted)] transition-colors duration-150 hover:bg-[var(--lightbox-hover)] hover:text-[var(--lightbox-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--lightbox-accent)] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-[var(--lightbox-surface)] sm:px-2.5"
+        >
+          <span className="hidden sm:inline">Siguiente</span>
+          <ChevronRight className="size-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+        </button>
 
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[var(--lightbox-accent-border)] bg-[var(--lightbox-accent-soft)] px-4 text-[12px] font-bold tracking-[-0.01em] text-[var(--lightbox-accent)] transition-colors duration-150 hover:bg-[var(--lightbox-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--lightbox-accent)]"
-          >
-            <Minimize2 className="size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
-            Volver a vista normal
-          </button>
-        </div>
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          aria-label="Volver a vista normal"
+          title="Volver a vista normal (Escape)"
+          className="inline-flex h-full items-center justify-center gap-1 rounded-xl border border-[var(--lightbox-accent-border)] bg-[var(--lightbox-accent-soft)] px-2 text-xs font-bold tracking-[-0.01em] text-[var(--lightbox-accent)] transition-colors duration-150 hover:bg-[var(--lightbox-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--lightbox-accent)] sm:px-2.5"
+        >
+          <Minimize2 className="size-3.5 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+          <span className="hidden sm:inline">Vista normal</span>
+          <span className="sm:hidden">Cerrar</span>
+        </button>
       </div>
     </div>,
     document.body,

@@ -240,6 +240,7 @@ function readState(page) {
     const mobileNav = document.querySelector(".mobile-nav");
     const lightbox = document.querySelector("[data-report-lightbox]");
     const lightboxStyle = lightbox ? getComputedStyle(lightbox) : null;
+    const lightboxStage = lightbox?.querySelector("[data-lightbox-stage]") ?? null;
     const lightboxCanvas = lightbox?.querySelector("canvas") ?? null;
     const controls = lightbox?.querySelector("[data-lightbox-controls]") ?? null;
     const buttons = lightbox
@@ -278,6 +279,7 @@ function readState(page) {
                 lightbox.querySelector("[data-lightbox-month]")?.textContent?.trim() ?? "",
               bodyOverflow: document.body.style.overflow,
               controls: box(controls),
+              stage: box(lightboxStage),
               buttons,
               canvas: lightboxCanvas
                 ? {
@@ -286,6 +288,11 @@ function readState(page) {
                     box: box(lightboxCanvas),
                     busy: lightboxCanvas.getAttribute("aria-busy"),
                     frame: lightboxCanvas.getAttribute("data-report-lightbox-frame"),
+                    zoomed: lightboxCanvas.getAttribute("data-lightbox-zoomed"),
+                    zoomLevel: Number(lightboxCanvas.getAttribute("data-lightbox-zoom")),
+                    panX: Number(lightboxCanvas.getAttribute("data-lightbox-pan-x")),
+                    panY: Number(lightboxCanvas.getAttribute("data-lightbox-pan-y")),
+                    transform: getComputedStyle(lightboxCanvas).transform,
                   }
                 : null,
             }
@@ -547,6 +554,14 @@ test(
               ) >= 0.8,
               "la infografía debe aprovechar el espacio disponible",
             );
+            assert.ok(
+              canvasBox.width / opened.viewport.width >= 0.92,
+              `la infografía debe ocupar ≥ 92 % del ancho del viewport: ${(canvasBox.width / opened.viewport.width * 100).toFixed(1)} %`,
+            );
+            assert.ok(
+              canvasBox.height / opened.viewport.height >= 0.92,
+              `la infografía debe ocupar ≥ 92 % de la altura del viewport: ${(canvasBox.height / opened.viewport.height * 100).toFixed(1)} %`,
+            );
 
             const previousButton = opened.lightbox.buttons.find((button) =>
               button.name.includes("Mes anterior"),
@@ -578,10 +593,106 @@ test(
               "la barra de controles debe quedar en la parte inferior",
             );
             assert.ok(
+              Math.abs(controlsBox.height - 44) <= 2,
+              `la barra de controles debe medir ~44 px: ${controlsBox.height}`,
+            );
+            assert.ok(
+              opened.viewport.height - controlsBox.bottom <= 1,
+              "no debe quedar espacio muerto debajo de la barra",
+            );
+            assert.ok(
               controlsBox.top >= canvasBox.bottom - 1,
               "la barra de controles debe quedar debajo de la infografía",
             );
             assert.equal(opened.overflowX, 0);
+
+            // 4b) Zoom de inspección 1,6× con doble clic y desplazamiento arrastrando.
+            step = "zoom con doble clic";
+            assert.equal(opened.lightbox.canvas.zoomed, "false");
+            assert.equal(opened.lightbox.canvas.zoomLevel, 1.6);
+            const lightboxCanvas = page.locator("[data-report-lightbox] canvas");
+            await lightboxCanvas.dblclick();
+            await page.waitForFunction(
+              () => {
+                const canvas = document.querySelector("[data-report-lightbox] canvas");
+                if (!canvas || canvas.getAttribute("data-lightbox-zoomed") !== "true") {
+                  return false;
+                }
+                const matrix = new DOMMatrixReadOnly(getComputedStyle(canvas).transform);
+                return Math.abs(matrix.a - 1.6) < 0.02;
+              },
+              undefined,
+              { timeout: 5_000 },
+            );
+            await page.waitForTimeout(250);
+            const zoomed = await readState(page);
+            assert.equal(zoomed.lightbox.canvas.zoomed, "true");
+            assert.ok(
+              zoomed.lightbox.canvas.box.width >= canvasBox.width * 1.55,
+              `el ancho debe ampliarse 1,6×: ${canvasBox.width} → ${zoomed.lightbox.canvas.box.width}`,
+            );
+            assert.ok(
+              zoomed.lightbox.canvas.box.height >= canvasBox.height * 1.55,
+              `la altura debe ampliarse 1,6×: ${canvasBox.height} → ${zoomed.lightbox.canvas.box.height}`,
+            );
+            assert.ok(
+              await page.locator("[data-lightbox-zoom-badge]").isVisible(),
+              "debe mostrarse el indicador de zoom con la pista de arrastre",
+            );
+            assert.equal(
+              await page.locator("[data-report-lightbox]").evaluate((dialog) =>
+                dialog.textContent?.includes("Arrastra para mover"),
+              ),
+              true,
+            );
+
+            step = "arrastrar infografía ampliada";
+            const centerX = opened.viewport.width / 2;
+            const centerY = opened.viewport.height / 2;
+            await page.mouse.move(centerX, centerY);
+            await page.mouse.down();
+            await page.mouse.move(centerX - 140, centerY - 90, { steps: 8 });
+            await page.mouse.up();
+            await settle(page);
+            const panned = await readState(page);
+            assert.ok(
+              Math.abs(panned.lightbox.canvas.panX) >= 100 &&
+                Math.abs(panned.lightbox.canvas.panY) >= 60,
+              `el arrastre debe desplazar la infografía: (${panned.lightbox.canvas.panX}, ${panned.lightbox.canvas.panY})`,
+            );
+            assert.ok(
+              Math.abs(
+                panned.lightbox.canvas.box.left -
+                  zoomed.lightbox.canvas.box.left -
+                  panned.lightbox.canvas.panX,
+              ) <= 2,
+              "el lienzo debe seguir al puntero al arrastrar",
+            );
+
+            step = "volver a 1× con doble clic";
+            await page.mouse.dblclick(centerX, centerY);
+            await page.waitForFunction(
+              () => {
+                const canvas = document.querySelector("[data-report-lightbox] canvas");
+                if (!canvas || canvas.getAttribute("data-lightbox-zoomed") !== "false") {
+                  return false;
+                }
+                const matrix = new DOMMatrixReadOnly(getComputedStyle(canvas).transform);
+                return Math.abs(matrix.a - 1) < 0.02;
+              },
+              undefined,
+              { timeout: 5_000 },
+            );
+            await page.waitForTimeout(250);
+            await settle(page);
+            const unzoomed = await readState(page);
+            assert.equal(unzoomed.lightbox.canvas.zoomed, "false");
+            assert.ok(
+              Math.abs(unzoomed.lightbox.canvas.box.width - canvasBox.width) <= 1,
+              "el doble clic debe restaurar la vista ajustada",
+            );
+            assert.equal(unzoomed.lightbox.canvas.panX, 0);
+            assert.equal(unzoomed.lightbox.canvas.panY, 0);
 
             // 5) Navegar meses desde el visor: botón, teclado y botón siguiente.
             step = "mes anterior";
@@ -858,6 +969,14 @@ test(
               "la barra de controles está en la parte inferior",
             );
             assert.ok(
+              Math.abs(opened.lightbox.controls.height - 44) <= 2,
+              `la barra compacta debe medir ~44 px: ${opened.lightbox.controls.height}`,
+            );
+            assert.ok(
+              844 - opened.lightbox.controls.bottom <= 1,
+              "sin espacio muerto debajo de la barra en móvil",
+            );
+            assert.ok(
               opened.lightbox.controls.top >= box.bottom - 1,
               "la barra queda debajo de la infografía",
             );
@@ -906,6 +1025,199 @@ test(
             await waitForLightboxFrame(page, `${previousMonthKey}-01`);
             await page.keyboard.press("Escape");
             await lightbox.waitFor({ state: "detached", timeout: 10_000 });
+
+            assert.deepEqual(pageErrors, [], "La página no debe lanzar errores de JavaScript");
+          } catch (error) {
+            error.message = `[${step}] ${error.message}`;
+            throw error;
+          } finally {
+            await context.close();
+          }
+        },
+      );
+
+      await t.test(
+        "móvil horizontal 844x390: infografía al máximo, barra de 44 px y doble toque con zoom",
+        async () => {
+          const context = await browser.newContext({
+            viewport: { width: 844, height: 390 },
+            locale: "es-CO",
+            hasTouch: true,
+            isMobile: true,
+          });
+          await context.addCookies([cookie]);
+          const page = await context.newPage();
+          const pageErrors = [];
+          page.on("pageerror", (error) => pageErrors.push(error.stack ?? String(error)));
+          let step = "carga inicial";
+
+          try {
+            await openReports(page, nextDev.baseUrl);
+            const monthlyTab = page.getByRole("tab", { name: "Mensual", exact: true });
+            const expandButton = page.locator("[data-report-expand]");
+            const lightbox = page.locator("[data-report-lightbox]");
+            const currentMonthKey = bogotaToday().slice(0, 7);
+            const currentMonthLabel = monthLabelFromKey(currentMonthKey);
+
+            await monthlyTab.click();
+            await waitForPreview(page);
+            await expandButton.waitFor({ state: "visible", timeout: 30_000 });
+            await expandButton.click();
+            await lightbox.waitFor({ state: "visible", timeout: 30_000 });
+            await waitForLightboxFrame(page, `${currentMonthKey}-01`);
+            const opened = await readState(page);
+            assert.equal(opened.lightbox.position, "fixed");
+            assert.equal(opened.lightbox.zIndex, "50");
+            assert.equal(Math.round(opened.lightbox.box.width), 844);
+            assert.equal(Math.round(opened.lightbox.box.height), 390);
+            assert.equal(opened.lightbox.canvas.intrinsicWidth, 4800);
+            assert.equal(opened.lightbox.canvas.intrinsicHeight, 2700);
+            assert.equal(opened.lightbox.month, currentMonthLabel);
+
+            const controlsBox = opened.lightbox.controls;
+            assert.ok(
+              Math.abs(controlsBox.height - 44) <= 2,
+              `la barra compacta debe medir ~44 px: ${controlsBox.height}`,
+            );
+            assert.ok(
+              390 - controlsBox.bottom <= 1,
+              "sin espacio muerto debajo de la barra en horizontal",
+            );
+            assert.ok(
+              Math.abs(controlsBox.left + controlsBox.width / 2 - 422) <= 2,
+              "la barra de controles debe estar centrada",
+            );
+            assert.ok(
+              opened.lightbox.stage &&
+                Math.abs(opened.lightbox.stage.height - (390 - 44)) <= 2,
+              "el área de la infografía debe ser el viewport menos la barra de 44 px",
+            );
+
+            const box = opened.lightbox.canvas.box;
+            assert.ok(box.width <= 844 && box.height <= 390, "la infografía cabe en horizontal");
+            assert.ok(
+              Math.abs(box.width / box.height - 16 / 9) < 0.02,
+              "la proporción 1600×900 se conserva",
+            );
+            assert.ok(
+              box.height >= 330,
+              `la infografía debe llenar la altura útil horizontal: ${box.height}`,
+            );
+            assert.ok(
+              box.width >= 590,
+              `la infografía debe ganar todo el ancho posible en horizontal: ${box.width}`,
+            );
+            assert.ok(
+              box.height / (opened.viewport.height - controlsBox.height) >= 0.97,
+              `la infografía debe llenar casi toda la altura libre: ${box.height} de ${
+                opened.viewport.height - controlsBox.height
+              }`,
+            );
+            assert.equal(opened.overflowX, 0);
+
+            const previousButton = opened.lightbox.buttons.find((button) =>
+              button.name.includes("Mes anterior"),
+            );
+            const nextButton = opened.lightbox.buttons.find((button) =>
+              button.name.includes("Mes siguiente"),
+            );
+            const closeButton = opened.lightbox.buttons.find((button) =>
+              button.name.includes("Volver a vista normal"),
+            );
+            assert.ok(previousButton && nextButton && closeButton);
+            for (const control of [previousButton, nextButton, closeButton]) {
+              assert.ok(control.box.height >= 44, `«${control.name}» debe ser táctil (alto)`);
+              assert.ok(control.box.width >= 44, `«${control.name}» debe ser táctil (ancho)`);
+            }
+            assert.equal(nextButton.disabled, true);
+
+            step = "doble toque para zoom en horizontal";
+            const tapX = opened.viewport.width / 2;
+            const tapY = opened.lightbox.stage.top + opened.lightbox.stage.height / 2;
+            await page.touchscreen.tap(tapX, tapY);
+            await page.touchscreen.tap(tapX, tapY);
+            await page.waitForFunction(
+              () => {
+                const canvas = document.querySelector("[data-report-lightbox] canvas");
+                if (!canvas || canvas.getAttribute("data-lightbox-zoomed") !== "true") {
+                  return false;
+                }
+                const matrix = new DOMMatrixReadOnly(getComputedStyle(canvas).transform);
+                return Math.abs(matrix.a - 1.6) < 0.02;
+              },
+              undefined,
+              { timeout: 5_000 },
+            );
+            await page.waitForTimeout(250);
+            const zoomed = await readState(page);
+            assert.equal(zoomed.lightbox.canvas.zoomed, "true");
+            assert.ok(
+              zoomed.lightbox.canvas.box.width >= box.width * 1.55,
+              `el ancho debe ampliarse 1,6×: ${box.width} → ${zoomed.lightbox.canvas.box.width}`,
+            );
+            assert.ok(
+              zoomed.lightbox.canvas.box.height >= box.height * 1.55,
+              `la altura debe ampliarse 1,6×: ${box.height} → ${zoomed.lightbox.canvas.box.height}`,
+            );
+            assert.ok(
+              await page.locator("[data-lightbox-zoom-badge]").isVisible(),
+              "debe mostrarse el indicador de zoom con la pista de arrastre",
+            );
+
+            step = "arrastrar en horizontal";
+            await page.mouse.move(tapX, tapY);
+            await page.mouse.down();
+            await page.mouse.move(tapX - 60, tapY - 40, { steps: 6 });
+            await page.mouse.up();
+            await settle(page);
+            const panned = await readState(page);
+            assert.ok(
+              Math.abs(panned.lightbox.canvas.panX) >= 40,
+              `el arrastre horizontal debe desplazar la infografía: ${panned.lightbox.canvas.panX}`,
+            );
+            assert.ok(
+              Math.abs(panned.lightbox.canvas.panY) >= 30,
+              `el arrastre vertical debe desplazar la infografía: ${panned.lightbox.canvas.panY}`,
+            );
+            assert.ok(
+              panned.lightbox.canvas.box.left <= 1 &&
+                panned.lightbox.canvas.box.right >= opened.viewport.width - 1,
+              "el desplazamiento no debe dejar huecos vacíos en los bordes horizontales",
+            );
+            assert.ok(
+              panned.lightbox.canvas.box.top <= opened.lightbox.stage.top + 1 &&
+                panned.lightbox.canvas.box.bottom >=
+                  opened.lightbox.stage.top + opened.lightbox.stage.height - 1,
+              "el desplazamiento no debe dejar huecos vacíos en los bordes verticales",
+            );
+
+            step = "doble toque para volver a 1×";
+            await page.touchscreen.tap(tapX, tapY);
+            await page.touchscreen.tap(tapX, tapY);
+            await page.waitForFunction(
+              () => {
+                const canvas = document.querySelector("[data-report-lightbox] canvas");
+                if (!canvas || canvas.getAttribute("data-lightbox-zoomed") !== "false") {
+                  return false;
+                }
+                const matrix = new DOMMatrixReadOnly(getComputedStyle(canvas).transform);
+                return Math.abs(matrix.a - 1) < 0.02;
+              },
+              undefined,
+              { timeout: 5_000 },
+            );
+            await page.waitForTimeout(250);
+            const unzoomed = await readState(page);
+            assert.equal(unzoomed.lightbox.canvas.zoomed, "false");
+            assert.ok(
+              Math.abs(unzoomed.lightbox.canvas.box.height - box.height) <= 1,
+              "el doble toque debe restaurar la vista ajustada",
+            );
+
+            step = "escape en horizontal";
+            await page.keyboard.press("Escape");
+            await lightbox.waitFor({ state: "detached", timeout: 10_000 });
+            assert.equal((await readState(page)).lightbox, null);
 
             assert.deepEqual(pageErrors, [], "La página no debe lanzar errores de JavaScript");
           } catch (error) {

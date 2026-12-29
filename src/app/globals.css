@@ -682,8 +682,10 @@ input:-webkit-autofill:focus {
  * de los tokens claros/oscuros de la app.
  */
 .report-lightbox {
+  --lightbox-bar-height: 2.75rem;
+  --lightbox-zoom-transition: 180ms cubic-bezier(0.22, 1, 0.36, 1);
   --lightbox-backdrop: rgba(2, 7, 5, 0.92);
-  --lightbox-surface: rgba(2, 7, 5, 0.68);
+  --lightbox-surface: rgba(2, 7, 5, 0.72);
   --lightbox-border: rgba(255, 255, 255, 0.16);
   --lightbox-text: #f4f8f5;
   --lightbox-muted: rgba(244, 248, 245, 0.76);
@@ -696,6 +698,7 @@ input:-webkit-autofill:focus {
   --lightbox-danger: #ff8a7d;
   background-color: var(--lightbox-backdrop);
   color: var(--lightbox-text);
+  overscroll-behavior: contain;
 }
 
 @media (prefers-reduced-motion: reduce) {
