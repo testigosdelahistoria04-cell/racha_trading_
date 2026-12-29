@@ -675,6 +675,29 @@ input:-webkit-autofill:focus {
   scroll-margin-bottom: 6rem;
 }
 
+/*
+ * Visor a pantalla completa de /informes (Mensual). El fondo y los controles
+ * se mantienen oscuros en ambos temas para que la infografía —que sí usa la
+ * paleta Día/Noche resuelta— destaque; por eso estas utilidades no dependen
+ * de los tokens claros/oscuros de la app.
+ */
+.report-lightbox {
+  --lightbox-backdrop: rgba(2, 7, 5, 0.92);
+  --lightbox-surface: rgba(2, 7, 5, 0.68);
+  --lightbox-border: rgba(255, 255, 255, 0.16);
+  --lightbox-text: #f4f8f5;
+  --lightbox-muted: rgba(244, 248, 245, 0.76);
+  --lightbox-control: rgba(255, 255, 255, 0.07);
+  --lightbox-hover: rgba(255, 255, 255, 0.14);
+  --lightbox-accent: #84efb3;
+  --lightbox-accent-soft: rgba(132, 239, 179, 0.14);
+  --lightbox-accent-border: rgba(132, 239, 179, 0.42);
+  --lightbox-accent-hover: rgba(132, 239, 179, 0.24);
+  --lightbox-danger: #ff8a7d;
+  background-color: var(--lightbox-backdrop);
+  color: var(--lightbox-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

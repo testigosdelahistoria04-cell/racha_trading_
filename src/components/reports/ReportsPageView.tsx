@@ -8,14 +8,15 @@ import {
   ChevronRight,
   FileChartColumnIncreasing,
   Layers,
+  Maximize2,
   WalletCards,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import {
   Component,
-  useEffect,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -23,14 +24,13 @@ import {
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { CopTrmChip } from "@/components/currency/CopTrmChip";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
-import { useSidebar } from "@/components/layout/SidebarContext";
 import { PropFirmBadge } from "@/components/prop-firm/PropFirmBadge";
 import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { ReportInfographicCanvas } from "@/components/reports/ReportInfographicCanvas";
+import { ReportMonthlyLightbox } from "@/components/reports/ReportMonthlyLightbox";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { cn, formatPercent } from "@/lib/format";
-import { sidebarCollapsedForReportPeriod } from "@/lib/sidebar";
 import {
   formatCop,
   formatCopEquivalent,
@@ -51,7 +51,6 @@ import {
   isReportWeekend,
   latestReportAnchor,
   normalizeReportAnchor,
-  reportCurrencySymbol,
   reportPeriodLabel,
   reportPeriodRange,
   resolveCurrentOrLatestReportAnchor,
@@ -71,16 +70,6 @@ const PERIOD_TABS: PeriodTab[] = [
   { id: "daily", label: "Diario", icon: CalendarClock },
   { id: "weekly", label: "Semanal", icon: CalendarRange },
   { id: "monthly", label: "Mensual", icon: CalendarDays },
-];
-
-const DISPLAY_MODES: Array<{
-  id: PerformanceReportDisplayMode;
-  label: string;
-  title: string;
-}> = [
-  { id: "R", label: "R", title: "Mostrar los resultados principales en múltiplos de R" },
-  { id: "USD", label: "USD ($)", title: "Mostrar los resultados principales en dinero" },
-  { id: "BOTH", label: "Ambos", title: "Mostrar los resultados principales en R y en dinero" },
 ];
 
 type ReportScope = "account" | "system";
@@ -133,8 +122,7 @@ class ReportPreviewBoundary extends Component<
             No pudimos mostrar la vista previa
           </p>
           <p className="max-w-[320px] text-[11.5px] leading-relaxed text-mist">
-            Este período no se pudo dibujar. Cambia la fecha o el formato de los resultados e
-            inténtalo de nuevo.
+            Este período no se pudo dibujar. Cambia la fecha o el alcance e inténtalo de nuevo.
           </p>
         </div>
       );
@@ -154,29 +142,16 @@ export function ReportsPageView() {
     systemAssets,
   } = useWorkspace();
   const { settings: copSettings } = useCopCurrency();
-  const { isDesktop, setCollapsed, setReportsMonthlyLayout } = useSidebar();
 
   const [period, setPeriod] = useState<PerformanceReportPeriod>("daily");
   const [anchorDate, setAnchorDate] = useState<string>(() =>
     normalizeReportAnchor("daily", getBogotaDateTime().date),
   );
-  const [displayMode, setDisplayMode] = useState<PerformanceReportDisplayMode>("R");
   const [dateNotice, setDateNotice] = useState<string | null>(null);
   const [scope, setScope] = useState<ReportScope>("account");
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
-
-  // El layout a ancho completo de /informes solo existe en Mensual de
-  // escritorio. Diario, Semanal y móvil conservan el contenedor histórico.
-  useEffect(() => {
-    setReportsMonthlyLayout(isDesktop && period === "monthly");
-  }, [isDesktop, period, setReportsMonthlyLayout]);
-
-  useEffect(
-    () => () => {
-      setReportsMonthlyLayout(false);
-    },
-    [setReportsMonthlyLayout],
-  );
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const lightboxTriggerRef = useRef<HTMLButtonElement>(null);
 
   const today = getBogotaDateTime().date;
   const isConsolidated = scope === "system";
@@ -258,7 +233,9 @@ export function ReportsPageView() {
       ? resolveCopConversion(copSettings, report.currency)
       : null;
   const effectiveTrades = isConsolidated ? consolidatedTrades : portfolioTrades;
-  const effectiveDisplayMode: PerformanceReportDisplayMode = isConsolidated ? "R" : displayMode;
+  // Cuenta activa: siempre R + USD (+ COP cuando la conversión está activa).
+  // Consolidado por Sistema: métricas exclusivamente en R.
+  const effectiveDisplayMode: PerformanceReportDisplayMode = isConsolidated ? "R" : "BOTH";
 
   const normalizedAnchor = normalizeReportAnchor(period, anchorDate);
   const currentAnchor = normalizeReportAnchor(period, today);
@@ -298,12 +275,6 @@ export function ReportsPageView() {
     }
     setPeriod(nextPeriod);
     setAnchorDate(nextAnchor);
-
-    // En escritorio, Mensual usa el rail compacto para ensanchar la vista
-    // previa; Diario y Semanal restauran la barra completa. En móvil el
-    // helper devuelve null y la navegación actual no cambia.
-    const nextCollapsed = sidebarCollapsedForReportPeriod(nextPeriod, isDesktop);
-    if (nextCollapsed !== null) setCollapsed(nextCollapsed);
   }
 
   function handleTabKeyDown(
@@ -354,6 +325,11 @@ export function ReportsPageView() {
     setAnchorDate(middleAnchor);
   }
 
+  function closeLightbox() {
+    setLightboxOpen(false);
+    window.requestAnimationFrame(() => lightboxTriggerRef.current?.focus());
+  }
+
   const isMonthly = period === "monthly";
 
   const dateField =
@@ -380,7 +356,6 @@ export function ReportsPageView() {
   return (
     <div className="pb-1">
       <PageHeader
-        compact={isMonthly}
         eyebrow="Informes visuales"
         title={
           <>
@@ -390,24 +365,16 @@ export function ReportsPageView() {
         description={
           isConsolidated
             ? "Convierte un sistema completo en una infografía nítida de Racha: todos sus activos y sesiones en R, listos para consultar o descargar en PNG de alta resolución. Se calcula en vivo con la Bitácora Maestra, sin tocar Supabase."
-            : "Convierte el período que elijas en una infografía nítida de Racha: resultado neto, KPIs, desglose y balance, lista para consultar en pantalla o descargar en PNG de alta resolución. Se calcula en vivo con los datos ya cargados de tu cuenta activa, sin tocar Supabase."
+            : "Convierte el período que elijas en una infografía nítida de Racha: resultado neto en R y USD (con su equivalente en COP cuando la conversión está activa), KPIs, desglose y balance, lista para consultar en pantalla o descargar en PNG de alta resolución. Se calcula en vivo con los datos ya cargados de tu cuenta activa, sin tocar Supabase."
         }
         action={!isConsolidated && portfolios.length > 0 ? <AccountSwitcher /> : undefined}
       />
 
       <section
-        className={cn(
-          "mt-6 rounded-2xl border border-line bg-veil-soft p-3 sm:p-4",
-          isMonthly && "lg:mt-3 lg:px-3.5 lg:py-2.5",
-        )}
+        className="mt-6 rounded-2xl border border-line bg-veil-soft p-3 sm:p-4"
         aria-label="Alcance del informe"
       >
-        <div
-          className={cn(
-            "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between",
-            isMonthly && "lg:gap-2",
-          )}
-        >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
               Alcance del informe
@@ -555,27 +522,14 @@ export function ReportsPageView() {
       ) : (
         <>
           <div
-            className={cn(
-              "mt-6 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-line bg-veil-soft px-4 py-3 sm:px-5",
-              isMonthly && "lg:mt-3 lg:gap-x-4 lg:py-2",
-            )}
+            className="mt-6 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-line bg-veil-soft px-4 py-3 sm:px-5"
             aria-label="Resumen del período"
           >
-            <div
-              className={cn(
-                "min-w-0",
-                isMonthly && "lg:flex lg:items-baseline lg:gap-2.5",
-              )}
-            >
+            <div className="min-w-0">
               <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
                 Resumen del período
               </p>
-              <p
-                className={cn(
-                  "mt-1 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink",
-                  isMonthly && "lg:mt-0",
-                )}
-              >
+              <p className="mt-1 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
                 {reportPeriodLabel(period, anchorDate)}
               </p>
             </div>
@@ -595,15 +549,7 @@ export function ReportsPageView() {
             </p>
           </div>
 
-          <div
-          data-report-layout={isMonthly ? "monthly" : "compact"}
-          className={cn(
-            "grid items-start gap-6",
-            isMonthly
-              ? "mt-4 lg:mt-3 xl:grid-cols-[minmax(0,290px)_minmax(0,1fr)] xl:gap-4"
-              : "mt-4 xl:mt-5 xl:grid-cols-[minmax(0,390px)_minmax(0,450px)] xl:justify-center xl:gap-9",
-          )}
-          >
+          <div className="mt-4 grid items-start gap-6 xl:mt-5 xl:grid-cols-[minmax(0,390px)_minmax(0,450px)] xl:justify-center xl:gap-9">
           {/* Controles del informe */}
           <section
             className="surface-card overflow-hidden"
@@ -611,7 +557,7 @@ export function ReportsPageView() {
             data-report-config
           >
             <div className="hairline-top" aria-hidden="true" />
-            <div className={cn("p-4 sm:p-5", isMonthly && "lg:p-3.5")}>
+            <div className="p-4 sm:p-5">
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="eyebrow text-mint">Configura tu informe</p>
@@ -627,17 +573,12 @@ export function ReportsPageView() {
                 </span>
               </div>
 
-              {!isConsolidated ? (
-                <CopTrmChip className={cn("mt-3", isMonthly && "lg:mt-2")} />
-              ) : null}
+              {!isConsolidated ? <CopTrmChip className="mt-3" /> : null}
 
               <div
                 role="tablist"
                 aria-label="Temporalidad del informe"
-                className={cn(
-                  "mt-4 grid grid-cols-3 gap-1.5 rounded-[18px] border border-line bg-inset p-1.5",
-                  isMonthly && "lg:mt-3",
-                )}
+                className="mt-4 grid grid-cols-3 gap-1.5 rounded-[18px] border border-line bg-inset p-1.5"
               >
                 {PERIOD_TABS.map((tab, index) => {
                   const Icon = tab.icon;
@@ -677,7 +618,7 @@ export function ReportsPageView() {
                 id="report-period-panel"
                 role="tabpanel"
                 aria-labelledby={`report-tab-${period}`}
-                className={cn("mt-4", isMonthly && "lg:mt-3")}
+                className="mt-4"
               >
                 <label
                   htmlFor="report-date"
@@ -703,12 +644,7 @@ export function ReportsPageView() {
                   </p>
                 ) : null}
 
-                <div
-                  className={cn(
-                    "mt-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2",
-                    isMonthly && "lg:mt-3",
-                  )}
-                >
+                <div className="mt-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2">
                   <button
                     type="button"
                     onClick={() => goToAnchor(-1)}
@@ -751,54 +687,7 @@ export function ReportsPageView() {
                 </div>
               </div>
 
-              {!isConsolidated ? (
-                <div
-                  className={cn(
-                    "mt-5 border-t border-line pt-4",
-                    isMonthly && "lg:mt-4 lg:pt-3",
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
-                      Resultados principales
-                    </p>
-                    <span className="rounded-full border border-line px-2 py-1 font-mono text-[8px] uppercase tracking-[0.12em] text-dim">
-                      {report.currency}
-                    </span>
-                  </div>
-                  <div
-                    role="group"
-                    aria-label="Formato de los resultados principales"
-                    className="mt-2 grid grid-cols-3 gap-1.5 rounded-[16px] border border-line bg-inset p-1.5"
-                  >
-                    {DISPLAY_MODES.map((mode) => (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        aria-pressed={displayMode === mode.id}
-                        title={mode.title}
-                        onClick={() => setDisplayMode(mode.id)}
-                        className={cn(
-                          "min-h-11 rounded-xl border px-2 py-2 text-[12px] font-bold tracking-[-0.01em] transition-colors duration-150",
-                          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
-                          displayMode === mode.id
-                            ? "border-mint/25 bg-mint/[0.1] text-mint"
-                            : "border-transparent text-mist hover:bg-veil hover:text-ink",
-                        )}
-                      >
-                        {mode.id === "USD"
-                          ? `${report.currency} (${reportCurrencySymbol(report.currency)})`
-                          : mode.label}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-[10.5px] leading-relaxed text-dim">
-                    {period === "monthly"
-                      ? "El informe mensual muestra siempre el PnL en R, USD y COP (cuando la conversión está activa). El selector destaca la moneda principal."
-                      : "El hero y el desglose cambian de moneda. Los KPIs de ganancias y pérdidas y el balance del pie siempre se expresan en R."}
-                  </p>
-                </div>
-              ) : (
+              {isConsolidated ? (
                 <div className="mt-5 rounded-2xl border border-mint/20 bg-mint/[0.05] px-3.5 py-3.5">
                   <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
                     Métrica exclusiva
@@ -811,15 +700,10 @@ export function ReportsPageView() {
                     múltiplos de R.
                   </p>
                 </div>
-              )}
+              ) : null}
 
               {!isConsolidated ? (
-              <div
-                className={cn(
-                  "mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5",
-                  isMonthly && "lg:mt-4 lg:px-3 lg:py-3",
-                )}
-              >
+              <div className="mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5">
                 <div className="flex items-center gap-2">
                   <WalletCards className="size-3.5 text-mint" strokeWidth={1.8} aria-hidden="true" />
                   <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
@@ -928,12 +812,7 @@ export function ReportsPageView() {
                 ) : null}
               </div>
               ) : (
-                <div
-                  className={cn(
-                    "mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5",
-                    isMonthly && "lg:mt-4 lg:px-3 lg:py-3",
-                  )}
-                >
+                <div className="mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5">
                   <div className="flex items-center gap-2">
                     <Layers className="size-3.5 text-mint" strokeWidth={1.8} aria-hidden="true" />
                     <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
@@ -958,15 +837,7 @@ export function ReportsPageView() {
           </section>
 
           {/* Lienzo y descarga */}
-          <div
-            data-report-preview
-            className={cn(
-              "mx-auto w-full",
-              isMonthly
-                ? "max-w-[980px] lg:max-w-none"
-                : "max-w-[450px]",
-            )}
-          >
+          <div data-report-preview className="mx-auto w-full max-w-[450px]">
             <ReportPreviewBoundary
               resetKey={`${report.scope}:${report.period}:${report.anchorDate}:${effectiveDisplayMode}:${selectedSystem?.id ?? ""}`}
             >
@@ -976,10 +847,34 @@ export function ReportsPageView() {
                 displayMode={effectiveDisplayMode}
               />
             </ReportPreviewBoundary>
+            {isMonthly ? (
+              <button
+                ref={lightboxTriggerRef}
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                data-report-expand
+                className="btn-primary mt-4 min-h-12 w-full justify-center px-5 text-[12.5px]"
+              >
+                <Maximize2 className="size-4 shrink-0" strokeWidth={1.9} aria-hidden="true" />
+                Ampliar a pantalla completa
+              </button>
+            ) : null}
           </div>
           </div>
         </>
       )}
+
+      {isMonthly && lightboxOpen && report ? (
+        <ReportMonthlyLightbox
+          report={report}
+          displayMode={effectiveDisplayMode}
+          anchorDate={normalizedAnchor}
+          canGoNext={canGoNext}
+          onPreviousMonth={() => goToAnchor(-1)}
+          onNextMonth={() => goToAnchor(1)}
+          onClose={closeLightbox}
+        />
+      ) : null}
     </div>
   );
 }

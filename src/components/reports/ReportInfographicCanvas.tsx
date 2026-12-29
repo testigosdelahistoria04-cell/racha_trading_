@@ -193,7 +193,7 @@ function resultForMode(
   return formatReportR(valueR);
 }
 
-function describeReport(
+export function describeReport(
   report: PerformanceReport,
   displayMode: PerformanceReportDisplayMode,
   cop: CopConversion | null,
@@ -454,7 +454,7 @@ export function ReportInfographicCanvas({
             setPreviewError(
               consolidated
                 ? "No pudimos dibujar esta infografía consolidada en el lienzo. Cambia el período o vuelve a intentarlo."
-                : "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
+                : "No pudimos dibujar esta infografía en el lienzo. Vuelve a intentarlo.",
             );
           },
         });
@@ -465,7 +465,7 @@ export function ReportInfographicCanvas({
         setPreviewError(
           consolidated
             ? "No pudimos dibujar esta infografía consolidada en el lienzo. Cambia el período o vuelve a intentarlo."
-            : "No pudimos dibujar esta infografía en el lienzo. Prueba a cambiar el formato de los resultados (R, USD o Ambos) o vuelve a intentarlo.",
+            : "No pudimos dibujar esta infografía en el lienzo. Vuelve a intentarlo.",
         );
       }
     }
@@ -572,17 +572,12 @@ export function ReportInfographicCanvas({
       </div>
 
       <figure
-        className={cn("mx-auto w-full", isMonthly ? "max-w-none" : "max-w-[450px]")}
+        className="mx-auto w-full max-w-[450px]"
         aria-busy={!previewReady && !previewError}
         aria-describedby={descriptionId}
       >
         <div className="relative">
-          <div
-            className={cn(
-              "overflow-hidden border border-line bg-void shadow-card",
-              isMonthly ? "rounded-[18px] sm:rounded-[22px]" : "rounded-[26px]",
-            )}
-          >
+          <div className="overflow-hidden rounded-[26px] border border-line bg-void shadow-card">
             {/* Sin width/height como props de React: el buffer se dimensiona y
                 se pinta desde el frame offscreen; un re-render no debe reiniciarlo. */}
             <canvas
@@ -605,10 +600,7 @@ export function ReportInfographicCanvas({
           {previewError ? (
             <div
               role="alert"
-              className={cn(
-                "absolute inset-0 flex flex-col items-center justify-center gap-2 border border-coral/25 bg-void px-6 text-center shadow-card",
-                isMonthly ? "rounded-[18px] sm:rounded-[22px]" : "rounded-[26px]",
-              )}
+              className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-[26px] border border-coral/25 bg-void px-6 text-center shadow-card"
             >
               <TriangleAlert className="size-5 text-coral" strokeWidth={1.8} aria-hidden="true" />
               <p className="text-[13px] font-semibold tracking-[-0.015em] text-ink">
@@ -628,8 +620,9 @@ export function ReportInfographicCanvas({
           ) : null}
         </div>
         {isMonthly ? (
-          <p className="mt-2 text-center text-[10.5px] leading-relaxed text-dim xl:hidden">
-            La panorámica se ajusta al ancho disponible. Descarga el PNG para verla a tamaño completo.
+          <p className="mt-2 text-center text-[10.5px] leading-relaxed text-dim">
+            La panorámica se ajusta al ancho de la vista previa. Ábrela a pantalla completa para
+            verla en grande.
           </p>
         ) : null}
         <figcaption id={descriptionId} className="sr-only">
