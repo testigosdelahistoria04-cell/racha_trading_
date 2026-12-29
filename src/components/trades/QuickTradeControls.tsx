@@ -11,12 +11,15 @@ export function QuickTradeButton({
   label = "Registrar trade",
   fullWidth = false,
   systemId,
+  iconOnly = false,
 }: {
   className?: string;
   label?: string;
   fullWidth?: boolean;
   /** Sistema que se preselecciona al abrir la Bitácora. */
   systemId?: string | null;
+  /** Variante compacta del rail: solo el icono +, con etiqueta accesible. */
+  iconOnly?: boolean;
 }) {
   const { openNewTrade } = useQuickTrade();
 
@@ -24,9 +27,12 @@ export function QuickTradeButton({
     <button
       type="button"
       onClick={() => openNewTrade(systemId)}
+      aria-label={iconOnly ? label : undefined}
+      title={iconOnly ? label : undefined}
       className={cn(
-        "btn-primary group cursor-pointer px-5",
-        fullWidth ? "w-full" : "w-full sm:w-auto",
+        "btn-primary group cursor-pointer",
+        iconOnly ? "px-0" : "px-5",
+        iconOnly || fullWidth ? "w-full" : "w-full sm:w-auto",
         className,
       )}
     >
@@ -35,7 +41,7 @@ export function QuickTradeButton({
         strokeWidth={2.3}
         aria-hidden="true"
       />
-      {label}
+      {iconOnly ? null : label}
     </button>
   );
 }

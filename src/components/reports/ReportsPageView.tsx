@@ -16,12 +16,14 @@ import { Component, useMemo, useState, type KeyboardEvent, type ReactNode } from
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { CopTrmChip } from "@/components/currency/CopTrmChip";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
+import { useSidebar } from "@/components/layout/SidebarContext";
 import { PropFirmBadge } from "@/components/prop-firm/PropFirmBadge";
 import { useCopCurrency } from "@/components/providers/CopCurrencyProvider";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { ReportInfographicCanvas } from "@/components/reports/ReportInfographicCanvas";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { cn, formatPercent } from "@/lib/format";
+import { sidebarCollapsedForReportPeriod } from "@/lib/sidebar";
 import {
   formatCop,
   formatCopEquivalent,
@@ -145,6 +147,7 @@ export function ReportsPageView() {
     systemAssets,
   } = useWorkspace();
   const { settings: copSettings } = useCopCurrency();
+  const { isDesktop, setCollapsed } = useSidebar();
 
   const [period, setPeriod] = useState<PerformanceReportPeriod>("daily");
   const [anchorDate, setAnchorDate] = useState<string>(() =>
@@ -275,6 +278,12 @@ export function ReportsPageView() {
     }
     setPeriod(nextPeriod);
     setAnchorDate(nextAnchor);
+
+    // En escritorio, Mensual usa el rail compacto para ensanchar la vista
+    // previa; Diario y Semanal restauran la barra completa. En móvil el
+    // helper devuelve null y la navegación actual no cambia.
+    const nextCollapsed = sidebarCollapsedForReportPeriod(nextPeriod, isDesktop);
+    if (nextCollapsed !== null) setCollapsed(nextCollapsed);
   }
 
   function handleTabKeyDown(
@@ -545,6 +554,7 @@ export function ReportsPageView() {
           </div>
 
           <div
+          data-report-layout={isMonthly ? "monthly" : "compact"}
           className={cn(
             "mt-4 grid items-start gap-6 xl:mt-5",
             isMonthly
@@ -556,6 +566,7 @@ export function ReportsPageView() {
           <section
             className="surface-card overflow-hidden"
             aria-labelledby="report-controls-title"
+            data-report-config
           >
             <div className="hairline-top" aria-hidden="true" />
             <div className="p-4 sm:p-5">
@@ -881,6 +892,7 @@ export function ReportsPageView() {
 
           {/* Lienzo y descarga */}
           <div
+            data-report-preview
             className={cn(
               "mx-auto w-full",
               isMonthly ? "max-w-[980px] xl:max-w-none" : "max-w-[450px]",

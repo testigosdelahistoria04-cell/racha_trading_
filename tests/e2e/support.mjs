@@ -166,7 +166,8 @@ const FIXTURES = {
  * (`/rest/v1/*`) con datos de ejemplo. Permite probar la UI real sin red ni
  * credenciales del proyecto.
  */
-export async function startFakeSupabase() {
+export async function startFakeSupabase(overrides = {}) {
+  const fixtures = { ...FIXTURES, ...overrides };
   const server = http.createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const headers = {
@@ -183,8 +184,8 @@ export async function startFakeSupabase() {
       return;
     }
 
-    const send = (status, body) => {
-      response.writeHead(status, headers);
+    const send = (status, body, extraHeaders = {}) => {
+      response.writeHead(status, { ...headers, ...extraHeaders });
       response.end(body === undefined ? "" : JSON.stringify(body));
     };
 
@@ -207,7 +208,39 @@ export async function startFakeSupabase() {
 
     if (url.pathname.startsWith("/rest/v1/")) {
       const table = url.pathname.slice("/rest/v1/".length).split("/")[0];
-      send(200, FIXTURES[table] ?? []);
+      const rows = fixtures[table] ?? [];
+      // PostgREST pagina con `offset`/`limit` (supabase-js 2.121) o con
+      // `Range: from-to`; respetarlo evita que `fetchAllTrades` reciba la
+      // misma página para siempre.
+      const limitParam = url.searchParams.get("limit");
+      const offsetParam = url.searchParams.get("offset");
+      if (Array.isArray(rows) && limitParam !== null) {
+        const offset = Math.max(0, Number(offsetParam ?? "0") || 0);
+        const limit = Math.max(0, Number(limitParam) || 0);
+        const page = rows.slice(offset, offset + limit);
+        send(200, page, {
+          "content-range": page.length
+            ? `${offset}-${offset + page.length - 1}/${rows.length}`
+            : `*/${rows.length}`,
+        });
+        return;
+      }
+      const range = request.headers.range;
+      if (Array.isArray(rows) && typeof range === "string") {
+        const match = /^(\d+)-(\d+)$/.exec(range);
+        if (match) {
+          const from = Number(match[1]);
+          const to = Number(match[2]);
+          const page = rows.slice(from, to + 1);
+          send(200, page, {
+            "content-range": page.length
+              ? `${from}-${from + page.length - 1}/${rows.length}`
+              : `*/${rows.length}`,
+          });
+          return;
+        }
+      }
+      send(200, rows);
       return;
     }
 
