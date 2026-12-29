@@ -16,8 +16,14 @@ type SidebarContextValue = {
   collapsed: boolean;
   /** True en viewports de escritorio (>= 1024 px). En móvil no se colapsa nada. */
   isDesktop: boolean;
+  /**
+   * True solo con /informes en período Mensual sobre escritorio. AppShell lo
+   * usa para liberar el ancho completo y compactar el padding del contenido.
+   */
+  reportsMonthlyLayout: boolean;
   setCollapsed: (collapsed: boolean) => void;
   toggleCollapsed: () => void;
+  setReportsMonthlyLayout: (active: boolean) => void;
 };
 
 const SidebarContext = createContext<SidebarContextValue | null>(null);
@@ -29,13 +35,17 @@ const SidebarContext = createContext<SidebarContextValue | null>(null);
 export function SidebarProvider({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsedState] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
+  const [reportsMonthlyLayout, setReportsMonthlyLayoutState] = useState(false);
 
   useEffect(() => {
     const media = window.matchMedia(DESKTOP_SIDEBAR_MEDIA_QUERY);
     const sync = () => {
       setIsDesktop(media.matches);
       // En móvil la barra lateral no existe: nunca dejamos un colapso activo.
-      if (!media.matches) setCollapsedState(false);
+      if (!media.matches) {
+        setCollapsedState(false);
+        setReportsMonthlyLayoutState(false);
+      }
     };
     sync();
     media.addEventListener("change", sync);
@@ -47,10 +57,28 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     () => setCollapsedState((current) => !current),
     [],
   );
+  const setReportsMonthlyLayout = useCallback(
+    (active: boolean) => setReportsMonthlyLayoutState(active),
+    [],
+  );
 
   const value = useMemo(
-    () => ({ collapsed, isDesktop, setCollapsed, toggleCollapsed }),
-    [collapsed, isDesktop, setCollapsed, toggleCollapsed],
+    () => ({
+      collapsed,
+      isDesktop,
+      reportsMonthlyLayout,
+      setCollapsed,
+      toggleCollapsed,
+      setReportsMonthlyLayout,
+    }),
+    [
+      collapsed,
+      isDesktop,
+      reportsMonthlyLayout,
+      setCollapsed,
+      toggleCollapsed,
+      setReportsMonthlyLayout,
+    ],
   );
 
   return <SidebarContext.Provider value={value}>{children}</SidebarContext.Provider>;

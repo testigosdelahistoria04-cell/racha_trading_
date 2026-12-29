@@ -12,7 +12,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { Component, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Component,
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { AxiSelectBadge } from "@/components/axi/AxiSelectBadge";
 import { CopTrmChip } from "@/components/currency/CopTrmChip";
 import { AccountSwitcher } from "@/components/dashboard/AccountSwitcher";
@@ -147,7 +154,7 @@ export function ReportsPageView() {
     systemAssets,
   } = useWorkspace();
   const { settings: copSettings } = useCopCurrency();
-  const { isDesktop, setCollapsed } = useSidebar();
+  const { isDesktop, setCollapsed, setReportsMonthlyLayout } = useSidebar();
 
   const [period, setPeriod] = useState<PerformanceReportPeriod>("daily");
   const [anchorDate, setAnchorDate] = useState<string>(() =>
@@ -157,6 +164,19 @@ export function ReportsPageView() {
   const [dateNotice, setDateNotice] = useState<string | null>(null);
   const [scope, setScope] = useState<ReportScope>("account");
   const [selectedSystemId, setSelectedSystemId] = useState<string | null>(null);
+
+  // El layout a ancho completo de /informes solo existe en Mensual de
+  // escritorio. Diario, Semanal y móvil conservan el contenedor histórico.
+  useEffect(() => {
+    setReportsMonthlyLayout(isDesktop && period === "monthly");
+  }, [isDesktop, period, setReportsMonthlyLayout]);
+
+  useEffect(
+    () => () => {
+      setReportsMonthlyLayout(false);
+    },
+    [setReportsMonthlyLayout],
+  );
 
   const today = getBogotaDateTime().date;
   const isConsolidated = scope === "system";
@@ -360,6 +380,7 @@ export function ReportsPageView() {
   return (
     <div className="pb-1">
       <PageHeader
+        compact={isMonthly}
         eyebrow="Informes visuales"
         title={
           <>
@@ -375,10 +396,18 @@ export function ReportsPageView() {
       />
 
       <section
-        className="mt-6 rounded-2xl border border-line bg-veil-soft p-3 sm:p-4"
+        className={cn(
+          "mt-6 rounded-2xl border border-line bg-veil-soft p-3 sm:p-4",
+          isMonthly && "lg:mt-3 lg:px-3.5 lg:py-2.5",
+        )}
         aria-label="Alcance del informe"
       >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          className={cn(
+            "flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between",
+            isMonthly && "lg:gap-2",
+          )}
+        >
           <div className="min-w-0">
             <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
               Alcance del informe
@@ -526,14 +555,27 @@ export function ReportsPageView() {
       ) : (
         <>
           <div
-            className="mt-6 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-line bg-veil-soft px-4 py-3 sm:px-5"
+            className={cn(
+              "mt-6 flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-2xl border border-line bg-veil-soft px-4 py-3 sm:px-5",
+              isMonthly && "lg:mt-3 lg:gap-x-4 lg:py-2",
+            )}
             aria-label="Resumen del período"
           >
-            <div className="min-w-0">
+            <div
+              className={cn(
+                "min-w-0",
+                isMonthly && "lg:flex lg:items-baseline lg:gap-2.5",
+              )}
+            >
               <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
                 Resumen del período
               </p>
-              <p className="mt-1 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink">
+              <p
+                className={cn(
+                  "mt-1 break-words text-[13px] font-semibold tracking-[-0.015em] text-ink",
+                  isMonthly && "lg:mt-0",
+                )}
+              >
                 {reportPeriodLabel(period, anchorDate)}
               </p>
             </div>
@@ -556,10 +598,10 @@ export function ReportsPageView() {
           <div
           data-report-layout={isMonthly ? "monthly" : "compact"}
           className={cn(
-            "mt-4 grid items-start gap-6 xl:mt-5",
+            "grid items-start gap-6",
             isMonthly
-              ? "xl:grid-cols-[minmax(0,340px)_minmax(0,1fr)] xl:gap-6"
-              : "xl:grid-cols-[minmax(0,390px)_minmax(0,450px)] xl:justify-center xl:gap-9",
+              ? "mt-4 lg:mt-3 xl:grid-cols-[minmax(0,290px)_minmax(0,1fr)] xl:gap-4"
+              : "mt-4 xl:mt-5 xl:grid-cols-[minmax(0,390px)_minmax(0,450px)] xl:justify-center xl:gap-9",
           )}
           >
           {/* Controles del informe */}
@@ -569,7 +611,7 @@ export function ReportsPageView() {
             data-report-config
           >
             <div className="hairline-top" aria-hidden="true" />
-            <div className="p-4 sm:p-5">
+            <div className={cn("p-4 sm:p-5", isMonthly && "lg:p-3.5")}>
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="eyebrow text-mint">Configura tu informe</p>
@@ -585,12 +627,17 @@ export function ReportsPageView() {
                 </span>
               </div>
 
-              {!isConsolidated ? <CopTrmChip className="mt-3" /> : null}
+              {!isConsolidated ? (
+                <CopTrmChip className={cn("mt-3", isMonthly && "lg:mt-2")} />
+              ) : null}
 
               <div
                 role="tablist"
                 aria-label="Temporalidad del informe"
-                className="mt-4 grid grid-cols-3 gap-1.5 rounded-[18px] border border-line bg-inset p-1.5"
+                className={cn(
+                  "mt-4 grid grid-cols-3 gap-1.5 rounded-[18px] border border-line bg-inset p-1.5",
+                  isMonthly && "lg:mt-3",
+                )}
               >
                 {PERIOD_TABS.map((tab, index) => {
                   const Icon = tab.icon;
@@ -630,7 +677,7 @@ export function ReportsPageView() {
                 id="report-period-panel"
                 role="tabpanel"
                 aria-labelledby={`report-tab-${period}`}
-                className="mt-4"
+                className={cn("mt-4", isMonthly && "lg:mt-3")}
               >
                 <label
                   htmlFor="report-date"
@@ -656,7 +703,12 @@ export function ReportsPageView() {
                   </p>
                 ) : null}
 
-                <div className="mt-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2">
+                <div
+                  className={cn(
+                    "mt-3.5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-2",
+                    isMonthly && "lg:mt-3",
+                  )}
+                >
                   <button
                     type="button"
                     onClick={() => goToAnchor(-1)}
@@ -700,7 +752,12 @@ export function ReportsPageView() {
               </div>
 
               {!isConsolidated ? (
-                <div className="mt-5 border-t border-line pt-4">
+                <div
+                  className={cn(
+                    "mt-5 border-t border-line pt-4",
+                    isMonthly && "lg:mt-4 lg:pt-3",
+                  )}
+                >
                   <div className="flex items-center justify-between gap-3">
                     <p className="font-mono text-[9px] font-medium uppercase tracking-[0.15em] text-dim">
                       Resultados principales
@@ -757,7 +814,12 @@ export function ReportsPageView() {
               )}
 
               {!isConsolidated ? (
-              <div className="mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5">
+              <div
+                className={cn(
+                  "mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5",
+                  isMonthly && "lg:mt-4 lg:px-3 lg:py-3",
+                )}
+              >
                 <div className="flex items-center gap-2">
                   <WalletCards className="size-3.5 text-mint" strokeWidth={1.8} aria-hidden="true" />
                   <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
@@ -866,7 +928,12 @@ export function ReportsPageView() {
                 ) : null}
               </div>
               ) : (
-                <div className="mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5">
+                <div
+                  className={cn(
+                    "mt-5 rounded-2xl border border-line bg-veil-soft px-3.5 py-3.5",
+                    isMonthly && "lg:mt-4 lg:px-3 lg:py-3",
+                  )}
+                >
                   <div className="flex items-center gap-2">
                     <Layers className="size-3.5 text-mint" strokeWidth={1.8} aria-hidden="true" />
                     <p className="font-mono text-[9px] font-medium uppercase tracking-[0.14em] text-dim">
@@ -895,7 +962,9 @@ export function ReportsPageView() {
             data-report-preview
             className={cn(
               "mx-auto w-full",
-              isMonthly ? "max-w-[980px] xl:max-w-none" : "max-w-[450px]",
+              isMonthly
+                ? "max-w-[980px] lg:max-w-none"
+                : "max-w-[450px]",
             )}
           >
             <ReportPreviewBoundary

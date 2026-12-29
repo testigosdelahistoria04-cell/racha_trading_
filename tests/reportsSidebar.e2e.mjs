@@ -271,22 +271,46 @@ test(
           assert.equal(monthly.asideCollapsed, "true");
           assert.equal(Math.round(monthly.main.left), 72);
           assert.ok(
+            Math.abs(monthly.main.width - (1600 - 72)) <= 1,
+            `Mensual debe ocupar todo el ancho disponible: ${monthly.main.width}`,
+          );
+          assert.ok(
+            Math.abs(monthly.main.right - 1600) <= 1,
+            "el contenedor Mensual debe pegarse al borde derecho",
+          );
+          assert.ok(
+            monthly.config.width >= 285 && monthly.config.width <= 300,
+            `CONFIGURA TU INFORME debe medir 285–300 px en Mensual: ${monthly.config.width}`,
+          );
+          assert.ok(
             monthly.config.left <= initial.config.left - 150,
             `CONFIGURA TU INFORME debe desplazarse a la izquierda: ${initial.config.left} → ${monthly.config.left}`,
           );
           assert.ok(
-            monthly.config.left >= 72,
-            "la tarjeta no debe quedar debajo del rail",
+            monthly.config.left - monthly.main.left <= 20,
+            `la tarjeta debe quedar pegada al rail con margen mínimo: ${monthly.config.left - monthly.main.left}`,
           );
           assert.ok(
-            monthly.preview.width >= initial.preview.width + 150,
+            monthly.preview.width >= initial.preview.width + 700,
             `la vista previa debe ensancharse: ${initial.preview.width} → ${monthly.preview.width}`,
+          );
+          assert.ok(
+            monthly.preview.width >= 1180,
+            `la vista previa Mensual debe superar los 1180 px: ${monthly.preview.width}`,
           );
           assert.ok(
             monthly.preview.left < initial.preview.left,
             "la vista previa debe empezar más a la izquierda",
           );
+          assert.ok(
+            initial.preview.top - monthly.preview.top >= 120,
+            `el espacio vertical superior debe compactarse: ${initial.preview.top} → ${monthly.preview.top}`,
+          );
           assert.ok(monthly.canvas, "el canvas de la infografía debe seguir visible");
+          assert.ok(
+            monthly.canvas.height >= 620,
+            `la infografía Mensual debe ganar altura: ${monthly.canvas.height}`,
+          );
           assert.equal(monthly.overflowX, 0);
           assert.equal(monthly.theme, "dark");
 
@@ -370,6 +394,7 @@ test(
           const backToDaily = await readMetrics(page);
           assert.equal(Math.round(backToDaily.asideWidth), 254);
           assert.ok(backToDaily.preview.width <= initial.preview.width + 1);
+          assert.ok(Math.abs(backToDaily.config.width - initial.config.width) <= 1);
 
           step = "mensual desde diario";
           await monthlyTab.click();
@@ -381,6 +406,7 @@ test(
           const backToWeekly = await readMetrics(page);
           assert.equal(Math.round(backToWeekly.asideWidth), 254);
           assert.ok(backToWeekly.preview.width <= initial.preview.width + 1);
+          assert.ok(Math.abs(backToWeekly.config.width - initial.config.width) <= 1);
 
           // 6) Navegar fuera de /informes restaura la barra completa.
           step = "mensual antes de salir";
@@ -439,6 +465,74 @@ test(
         }
       });
 
+      await t.test("escritorio 1920x1080: sin límite centrado y vista previa máxima", async () => {
+        const context = await browser.newContext({
+          viewport: { width: 1920, height: 1080 },
+          locale: "es-CO",
+        });
+        await context.addCookies([cookie]);
+        const page = await context.newPage();
+        const pageErrors = [];
+        page.on("pageerror", (error) => pageErrors.push(error.stack ?? String(error)));
+
+        try {
+          await openReports(page, nextDev.baseUrl);
+          const dailyTab = page.getByRole("tab", { name: "Diario", exact: true });
+          const monthlyTab = page.getByRole("tab", { name: "Mensual", exact: true });
+          await waitForSidebarState(page, false);
+          const initial = await readMetrics(page);
+
+          await monthlyTab.click();
+          await waitForSidebarState(page, true);
+          const monthly = await readMetrics(page);
+          assert.equal(Math.round(monthly.asideWidth), 72);
+          assert.ok(
+            Math.abs(monthly.main.left - 72) <= 1,
+            `el contenido debe empezar tras el rail: ${monthly.main.left}`,
+          );
+          assert.ok(
+            Math.abs(monthly.main.right - 1920) <= 1,
+            `Mensual no debe dejar margen centrado a la derecha: ${monthly.main.right}`,
+          );
+          assert.ok(
+            Math.abs(monthly.main.width - (1920 - 72)) <= 1,
+            `Mensual debe ocupar el ancho completo disponible: ${monthly.main.width}`,
+          );
+          assert.ok(
+            monthly.config.width >= 285 && monthly.config.width <= 300,
+            `la columna izquierda debe medir 285–300 px: ${monthly.config.width}`,
+          );
+          assert.ok(
+            monthly.config.left - monthly.main.left <= 20,
+            "la columna izquierda debe quedar junto al rail",
+          );
+          assert.ok(
+            monthly.preview.width >= 1400,
+            `la vista previa debe aprovechar el ancho completo: ${monthly.preview.width}`,
+          );
+          assert.ok(
+            monthly.canvas.height >= 760,
+            `la infografía debe ganar altura: ${monthly.canvas.height}`,
+          );
+          assert.ok(
+            initial.preview.top - monthly.preview.top >= 100,
+            `el espacio vertical superior debe compactarse: ${initial.preview.top} → ${monthly.preview.top}`,
+          );
+          assert.equal(monthly.overflowX, 0);
+
+          await dailyTab.click();
+          await waitForSidebarState(page, false);
+          const backToDaily = await readMetrics(page);
+          assert.ok(backToDaily.preview.width <= initial.preview.width + 1);
+          assert.ok(Math.abs(backToDaily.config.width - initial.config.width) <= 1);
+          assert.ok(Math.abs(backToDaily.main.width - initial.main.width) <= 1);
+          assert.equal(backToDaily.overflowX, 0);
+          assert.deepEqual(pageErrors, [], "La página no debe lanzar errores de JavaScript");
+        } finally {
+          await context.close();
+        }
+      });
+
       await t.test("móvil 390x844: sin rail ni cambios en la navegación inferior", async () => {
         const context = await browser.newContext({
           viewport: { width: 390, height: 844 },
@@ -472,6 +566,14 @@ test(
           assert.equal(Math.round(monthly.main.left), 0);
           assert.equal(monthly.asideCollapsed, "false");
           assert.equal(await monthlyTab.getAttribute("aria-selected"), "true");
+          assert.ok(
+            Math.abs(monthly.config.width - daily.config.width) <= 1,
+            "en móvil la tarjeta de configuración debe conservar su ancho",
+          );
+          assert.ok(
+            Math.abs(monthly.preview.width - daily.preview.width) <= 1,
+            "en móvil la vista previa debe conservar su ancho",
+          );
           assert.equal(monthly.overflowX, 0);
 
           assert.deepEqual(pageErrors, [], "La página no debe lanzar errores de JavaScript");

@@ -82,7 +82,13 @@ function AppShellLayout({ userEmail, children }: { userEmail: string; children: 
   const pathname = usePathname() || "/";
   const router = useRouter();
   const [pendingHref, setPendingHref] = useState<string | null>(null);
-  const { collapsed, setCollapsed, toggleCollapsed } = useSidebar();
+  const {
+    collapsed,
+    reportsMonthlyLayout,
+    setCollapsed,
+    setReportsMonthlyLayout,
+    toggleCollapsed,
+  } = useSidebar();
   const previousActivePathRef = useRef<string | null>(null);
 
   // El historial no está en la barra de 5 accesos y su enlace vive bajo el
@@ -115,8 +121,9 @@ function AppShellLayout({ userEmail, children }: { userEmail: string; children: 
     previousActivePathRef.current = activePath;
     if (shouldRestoreSidebarOnNavigation(previousPath, activePath)) {
       setCollapsed(false);
+      setReportsMonthlyLayout(false);
     }
-  }, [activePath, setCollapsed]);
+  }, [activePath, setCollapsed, setReportsMonthlyLayout]);
 
   function renderSidebarItem(item: NavItem) {
     const active = isActivePath(activePath, item.href);
@@ -458,10 +465,17 @@ function AppShellLayout({ userEmail, children }: { userEmail: string; children: 
           id="contenido-principal"
           tabIndex={-1}
           className={cn(
-            "relative mx-auto w-full px-5 pb-40 pt-7 focus:outline-none sm:px-8 sm:pt-9 lg:px-10 lg:pb-24 lg:pt-11 xl:px-14",
-            // El rail libera 182 px: en /informes el lienzo mensual puede crecer
-            // más allá del tope histórico de 1320 px y ocupar todo el ancho ganado.
-            collapsed && isReportsRoute ? "max-w-[1680px]" : "max-w-[1320px]",
+            "relative w-full focus:outline-none",
+            reportsMonthlyLayout
+              ? // Mensual en escritorio: sin tope centrado, pegado al rail y con
+                // menos aire vertical para que la infografía gane protagonismo.
+                "mx-auto max-w-none px-5 pb-40 pt-7 sm:px-8 sm:pt-9 lg:px-3 lg:pb-8 lg:pt-4 xl:px-4"
+              : cn(
+                  "mx-auto px-5 pb-40 pt-7 sm:px-8 sm:pt-9 lg:px-10 lg:pb-24 lg:pt-11 xl:px-14",
+                  // El rail libera 182 px: en /informes el lienzo mensual puede
+                  // crecer más allá del tope histórico de 1320 px.
+                  collapsed && isReportsRoute ? "max-w-[1680px]" : "max-w-[1320px]",
+                ),
           )}
         >
           {children}
