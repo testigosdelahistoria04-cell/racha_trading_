@@ -2,13 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildMonthCells,
+  buildOperationalMonthWeeks,
+  calculateCalendarReturnPct,
   chunkIntoWeeks,
+  dailyCalendarReturnPct,
   isMonthKey,
+  isWeekdayIsoDate,
   monthLabelEs,
   shiftMonthKey,
   shortMonthLabelEs,
   signOfDay,
   summarizeCalendarMonth,
+  summarizeCalendarWeek,
 } from "../src/lib/calendar.ts";
 import { isDemoPortfolio } from "../src/lib/demo/demoPortfolio.ts";
 import { calculateTradingAnalytics } from "../src/lib/tradingAnalytics.ts";
@@ -129,6 +134,74 @@ test("Calendario: semanas completas de 7 sin fechas duplicadas", () => {
   }
 });
 
+test("Calendario: cuadrícula operativa de lunes a viernes, sin sábado ni domingo", () => {
+  const december = buildOperationalMonthWeeks("2026-12");
+  assert.equal(december.length, 5);
+  assert.ok(december.every((week) => week.length === 5));
+  assert.deepEqual(december[0], [
+    null,
+    { date: "2026-12-01", day: 1 },
+    { date: "2026-12-02", day: 2 },
+    { date: "2026-12-03", day: 3 },
+    { date: "2026-12-04", day: 4 },
+  ]);
+  assert.deepEqual(december[4], [
+    { date: "2026-12-28", day: 28 },
+    { date: "2026-12-29", day: 29 },
+    { date: "2026-12-30", day: 30 },
+    { date: "2026-12-31", day: 31 },
+    null,
+  ]);
+  const dates = december.flat().filter(Boolean).map((cell) => cell.date);
+  assert.equal(dates.length, 23);
+  assert.equal(new Set(dates).size, dates.length);
+  assert.ok(dates.every((date) => isWeekdayIsoDate(date)));
+  assert.ok(
+    dates.every((date) => {
+      const weekday = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+      return weekday >= 1 && weekday <= 5;
+    }),
+  );
+
+  // Noviembre 2026 empieza en domingo: la primera fila arranca el lunes 2,
+  // sin una fila vacía que solo contendría sábado y domingo.
+  const november = buildOperationalMonthWeeks("2026-11");
+  assert.equal(november.length, 5);
+  assert.deepEqual(november[0][0], { date: "2026-11-02", day: 2 });
+  assert.deepEqual(november[4], [
+    { date: "2026-11-30", day: 30 },
+    null,
+    null,
+    null,
+    null,
+  ]);
+
+  // Agosto 2026 empieza en sábado: se omite la fila del fin de semana y la
+  // primera fila operativa es lunes 3 a viernes 7.
+  const august = buildOperationalMonthWeeks("2026-08");
+  assert.equal(august.length, 5);
+  assert.deepEqual(august[0], [
+    { date: "2026-08-03", day: 3 },
+    { date: "2026-08-04", day: 4 },
+    { date: "2026-08-05", day: 5 },
+    { date: "2026-08-06", day: 6 },
+    { date: "2026-08-07", day: 7 },
+  ]);
+  assert.ok(august.every((week) => week.length === 5 && week.some(Boolean)));
+
+  // Febrero 2027: 4 filas exactas de lunes a viernes, 20 días hábiles.
+  const february = buildOperationalMonthWeeks("2027-02");
+  assert.equal(february.length, 4);
+  assert.ok(february.every((week) => week.every(Boolean)));
+  assert.equal(february.flat().filter(Boolean).length, 20);
+
+  assert.equal(isWeekdayIsoDate("2026-12-04"), true); // viernes
+  assert.equal(isWeekdayIsoDate("2026-12-05"), false); // sábado
+  assert.equal(isWeekdayIsoDate("2026-12-06"), false); // domingo
+  assert.equal(isWeekdayIsoDate("2026-02-30"), false); // fecha inexistente
+  assert.equal(isWeekdayIsoDate("no-es-fecha"), false);
+});
+
 test("Calendario: navegación entre meses, años y etiquetas", () => {
   assert.equal(shiftMonthKey("2026-12", 1), "2027-01");
   assert.equal(shiftMonthKey("2026-01", -1), "2025-12");
@@ -231,6 +304,160 @@ test("Calendario: signo del día — 0R (o casi) es plano", () => {
   assert.equal(signOfDay(-1e-12), "flat");
   assert.equal(signOfDay(0.01), "positive");
   assert.equal(signOfDay(-0.01), "negative");
+});
+
+test("Calendario: rendimiento porcentual diario sobre capital de referencia y fallback por R", () => {
+  // Capital de 1000 con riesgo de 1 %: +1,50R = +1,50 % y −0,75R = −0,75 %.
+  approx(
+    calculateCalendarReturnPct({
+      totalR: 1.5,
+      totalUsd: 15,
+      referenceCapital: 1000,
+      riskPerOperation: 0.01,
+    }),
+    1.5,
+  );
+  approx(
+    calculateCalendarReturnPct({
+      totalR: -0.75,
+      totalUsd: -7.5,
+      referenceCapital: 1000,
+      riskPerOperation: 0.01,
+    }),
+    -0.75,
+  );
+  // Sin capital en dinero (capital 0): resultadoR × riesgoPorOperación%.
+  approx(
+    calculateCalendarReturnPct({
+      totalR: 1.5,
+      totalUsd: 0,
+      referenceCapital: 0,
+      riskPerOperation: 0.01,
+    }),
+    1.5,
+  );
+  approx(
+    calculateCalendarReturnPct({
+      totalR: -0.75,
+      totalUsd: 0,
+      referenceCapital: 0,
+      riskPerOperation: 0.01,
+    }),
+    -0.75,
+  );
+
+  const simple = analyticsFor([trade("2026-12-01", 1.5), trade("2026-12-02", -0.75)]);
+  const simpleContext = {
+    referenceCapital: 1000,
+    riskPerOperation: 0.01,
+    compounding: false,
+  };
+  approx(dailyCalendarReturnPct(simple.daily.series[0], simpleContext), 1.5);
+  approx(dailyCalendarReturnPct(simple.daily.series[1], simpleContext), -0.75);
+
+  // Con interés compuesto la referencia diaria es el equity al iniciar el día.
+  const compound = analyticsFor(
+    [trade("2026-12-01", 1), trade("2026-12-02", 1)],
+    { interes_compuesto: true },
+  );
+  const compoundContext = {
+    referenceCapital: 1000,
+    riskPerOperation: 0.01,
+    compounding: true,
+  };
+  approx(dailyCalendarReturnPct(compound.daily.series[0], compoundContext), 1);
+  approx(dailyCalendarReturnPct(compound.daily.series[1], compoundContext), 1);
+
+  // Dos +1R en el mismo día: el segundo arriesga sobre 1010 USD → 20,10 $ = 2,01 %.
+  const intraday = analyticsFor(
+    [trade("2026-12-01", 1), trade("2026-12-01", 1)],
+    { interes_compuesto: true },
+  );
+  approx(intraday.daily.series[0].startEquityUsd, 1000);
+  approx(intraday.daily.series[0].dailyPnlUsd, 20.1);
+  approx(dailyCalendarReturnPct(intraday.daily.series[0], compoundContext), 2.01);
+});
+
+test("Calendario: consolidado semanal suma solo días hábiles del mes y conserva el fin de semana en el total mensual", () => {
+  const trades = [
+    trade("2026-12-01", 0.5),
+    trade("2026-12-02", -0.25),
+    trade("2026-12-04", 0.75),
+    trade("2026-12-05", 5), // sábado (registro histórico aislado)
+    trade("2026-12-06", -2), // domingo
+    trade("2026-12-07", 1),
+    trade("2026-12-08", -1),
+  ];
+  const analytics = analyticsFor(trades);
+  const series = analytics.daily.series;
+  const context = {
+    referenceCapital: 1000,
+    riskPerOperation: 0.01,
+    compounding: false,
+  };
+  const weeks = buildOperationalMonthWeeks("2026-12");
+  const summaries = weeks.map((week) => summarizeCalendarWeek(week, series, context));
+  assert.equal(summaries.length, weeks.length);
+
+  const first = summaries[0]; // 1–4 dic; excluye sábado 5 y domingo 6
+  assert.equal(first.businessDays, 4);
+  assert.equal(first.tradingDays, 3);
+  assert.equal(first.trades, 3);
+  approx(first.totalR, 1);
+  approx(first.totalUsd, 10);
+  approx(first.returnPct, 1);
+  assert.equal(first.sign, "positive");
+
+  const second = summaries[1]; // 7–11 dic: +1R −1R = 0R con 2 operaciones
+  assert.equal(second.trades, 2);
+  approx(second.totalR, 0);
+  approx(second.totalUsd, 0);
+  approx(second.returnPct, 0);
+  assert.equal(second.sign, "flat");
+
+  const emptyWeek = summaries[2];
+  assert.equal(emptyWeek.trades, 0);
+  assert.equal(emptyWeek.totalR, 0);
+  assert.equal(emptyWeek.returnPct, 0);
+  assert.equal(emptyWeek.sign, "flat");
+
+  // Aunque se pase una fila de 7 días, el consolidado ignora sábado y domingo.
+  const fullWeek = chunkIntoWeeks(buildMonthCells("2026-12"))[0];
+  const robust = summarizeCalendarWeek(fullWeek, series, context);
+  approx(robust.totalR, 1);
+  assert.equal(robust.trades, 3);
+
+  // El encabezado mensual sí conserva los registros de fin de semana.
+  const december = summarizeCalendarMonth(series, "2026-12");
+  assert.equal(december.weekendTradingDays, 2);
+  assert.equal(december.weekendTrades, 2);
+  approx(december.weekendTotalR, 3);
+  approx(december.weekendTotalUsd, 30);
+  assert.equal(december.trades, 7);
+  approx(december.totalR, 4);
+  const weeklyTotalR = summaries.reduce((sum, week) => sum + week.totalR, 0);
+  approx(weeklyTotalR, 1);
+  approx(december.totalR - december.weekendTotalR, weeklyTotalR);
+});
+
+test("Calendario: rendimiento semanal con interés compuesto usa el equity de inicio de semana", () => {
+  const analytics = analyticsFor(
+    [trade("2026-12-01", 1), trade("2026-12-02", 1)],
+    { interes_compuesto: true },
+  );
+  const context = {
+    referenceCapital: 1000,
+    riskPerOperation: 0.01,
+    compounding: true,
+  };
+  const weeks = buildOperationalMonthWeeks("2026-12");
+  const first = summarizeCalendarWeek(weeks[0], analytics.daily.series, context);
+
+  // 1000 → 1010 → 1020,10: la semana rinde 20,10 / 1000 = 2,01 %.
+  approx(first.totalR, 2);
+  approx(first.totalUsd, 20.1);
+  approx(first.returnPct, 2.01);
+  assert.equal(first.sign, "positive");
 });
 
 /* -------------------------------------------------------------------------- */

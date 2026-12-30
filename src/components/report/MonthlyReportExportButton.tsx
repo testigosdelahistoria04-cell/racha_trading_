@@ -27,6 +27,10 @@ export type MonthlyReportExportButtonProps = {
  * visible solo con las reglas @media print cuando `body.racha-print-report`
  * está activo. En el diálogo se elige «Guardar como PDF» o una impresora, en
  * escritorio o en móvil. No descarga archivos ni usa backend.
+ *
+ * Mientras el diálogo está abierto, `document.title` toma el nombre descriptivo
+ * del PDF (`Racha_[Cuenta]_[Mes]_[Año].pdf`), que es lo que usan los
+ * navegadores al guardar; al cerrarse se restaura el título original.
  */
 export function MonthlyReportExportButton({
   buildReport,
@@ -41,9 +45,13 @@ export function MonthlyReportExportButton({
   const cleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    if (printNonce === 0) return;
+    if (printNonce === 0 || !report) return;
 
     const body = document.body;
+    const originalTitle = document.title;
+    const pdfTitle = report.pdfFileName;
+
+    document.title = pdfTitle;
     body.classList.add("racha-print-report");
 
     let cleaned = false;
@@ -55,6 +63,7 @@ export function MonthlyReportExportButton({
       if (cleaned) return;
       cleaned = true;
       body.classList.remove("racha-print-report");
+      if (document.title === pdfTitle) document.title = originalTitle;
       window.removeEventListener("afterprint", cleanup);
       window.removeEventListener("focus", handleFocus);
       window.clearTimeout(fallbackTimer);
@@ -94,7 +103,7 @@ export function MonthlyReportExportButton({
       window.cancelAnimationFrame(frame);
       cleanup();
     };
-  }, [printNonce]);
+  }, [printNonce, report]);
 
   const handleClick = useCallback(() => {
     if (disabled) return;

@@ -19,7 +19,7 @@ export function CalendarPageView() {
             Tu mes, <span className="text-mint">día a día.</span>
           </>
         }
-        description="Una cuadrícula mensual de lunes a domingo con el resultado neto de cada jornada, su equivalente en dinero y las operaciones exactas detrás de cada día. Cambia de cuenta para ver otro historial."
+        description="Un calendario operativo de lunes a viernes con el resultado neto de cada jornada, su rendimiento porcentual, el consolidado semanal y las operaciones exactas detrás de cada día. Cambia de cuenta para ver otro historial."
         action={portfolios.length > 0 ? <AccountSwitcher /> : undefined}
       />
 

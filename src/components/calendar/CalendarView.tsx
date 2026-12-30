@@ -5,15 +5,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspace } from "@/components/providers/WorkspaceProvider";
 import { MonthlyReportExportButton } from "@/components/report/MonthlyReportExportButton";
 import {
-  WEEKDAY_NAMES_ES,
-  WEEKDAY_SHORT_ES,
-  buildMonthCells,
-  chunkIntoWeeks,
+  OPERATIONAL_WEEKDAY_NAMES_ES,
+  OPERATIONAL_WEEKDAY_SHORT_ES,
+  buildOperationalMonthWeeks,
+  dailyCalendarReturnPct,
   monthLabelEs,
   shiftMonthKey,
   signOfDay,
   summarizeCalendarMonth,
+  summarizeCalendarWeek,
   type CalendarDaySign,
+  type CalendarWeekSummary,
 } from "@/lib/calendar";
 import {
   cn,
@@ -23,6 +25,7 @@ import {
   formatR,
   formatRR,
 } from "@/lib/format";
+import { formatReportSignedPercent } from "@/lib/performanceReport";
 import { formatTradeSessionLabel } from "@/lib/portfolio/session";
 import {
   calculateTradingAnalytics,
@@ -49,6 +52,13 @@ const SIGN_DOT: Record<CalendarDaySign, string> = {
   negative: "bg-coral",
   flat: "bg-gold",
 };
+
+/**
+ * 5 días operativos + consolidado semanal. `minmax(0, …)` deja que las columnas
+ * se encojan en pantallas de 390 px sin provocar desbordamiento horizontal.
+ */
+const CALENDAR_GRID_COLUMNS =
+  "repeat(5, minmax(0, 1fr)) minmax(0, 1.2fr)";
 
 /** `+1.25R` / `−1.00R` / `0.00R`: sin espacio para que quepa en la celda. */
 function compactSignedR(value: number): string {
@@ -86,16 +96,24 @@ function toneForValue(value: number): string {
 }
 
 function dayAriaLabel(
-  date: string,
   dateLong: string,
   point: DailyEquityPoint | undefined,
   currency: string,
   isToday: boolean,
+  returnPct: number | null,
 ): string {
   const todayNote = isToday ? ". Hoy" : "";
   if (!point || point.trades === 0) return `${dateLong}. Sin operaciones${todayNote}`;
   const count = `${point.trades} ${point.trades === 1 ? "operación" : "operaciones"}`;
-  return `${dateLong}. ${formatR(point.dailyR)}, ${signedCurrency(point.dailyPnlUsd, currency)}, ${count}${todayNote}`;
+  const returnNote =
+    returnPct === null ? "" : `, rendimiento ${formatReportSignedPercent(returnPct)}`;
+  return `${dateLong}. ${formatR(point.dailyR)}, ${signedCurrency(point.dailyPnlUsd, currency)}${returnNote}, ${count}${todayNote}`;
+}
+
+function weekAriaLabel(summary: CalendarWeekSummary, currency: string): string {
+  if (summary.trades === 0) return "Semana sin operaciones";
+  const count = `${summary.trades} ${summary.trades === 1 ? "operación" : "operaciones"}`;
+  return `Semana: ${formatR(summary.totalR)}, ${signedCurrency(summary.totalUsd, currency)}, rendimiento ${formatReportSignedPercent(summary.returnPct)}, ${count}`;
 }
 
 /**
@@ -138,8 +156,20 @@ export function CalendarView() {
     () => new Map(series.map((point) => [point.date, point])),
     [series],
   );
-  const weeks = useMemo(() => chunkIntoWeeks(buildMonthCells(monthKey)), [monthKey]);
+  const weeks = useMemo(() => buildOperationalMonthWeeks(monthKey), [monthKey]);
   const summary = useMemo(() => summarizeCalendarMonth(series, monthKey), [series, monthKey]);
+  const returnContext = useMemo(
+    () => ({
+      referenceCapital: analytics?.meta.capitalBase ?? 0,
+      riskPerOperation: analytics?.meta.riskPerOperation ?? 0,
+      compounding: Boolean(analytics?.meta.interestedCompounded),
+    }),
+    [analytics],
+  );
+  const weekSummaries = useMemo(
+    () => weeks.map((week) => summarizeCalendarWeek(week, series, returnContext)),
+    [weeks, series, returnContext],
+  );
 
   const selectedTrades = useMemo(() => {
     if (!selectedDate) return [];
@@ -218,6 +248,15 @@ export function CalendarView() {
                   ? `${summary.trades} ${summary.trades === 1 ? "operación" : "operaciones"} en ${summary.tradingDays} ${summary.tradingDays === 1 ? "día" : "días"} con actividad.`
                   : "Sin operaciones en esta cuenta durante este mes."}
               </p>
+              {summary.weekendTrades > 0 ? (
+                <p className="mt-1.5 text-[10.5px] leading-relaxed text-gold">
+                  {summary.weekendTrades}{" "}
+                  {summary.weekendTrades === 1 ? "operación" : "operaciones"} en fin de semana
+                  ({summary.weekendTradingDays}{" "}
+                  {summary.weekendTradingDays === 1 ? "día" : "días"}): suman al total mensual,
+                  no a la columna Semana.
+                </p>
+              ) : null}
               {isSimulationDirty ? (
                 <p className="mt-1.5 inline-flex max-w-full items-center rounded-full border border-gold/25 bg-gold/[0.055] px-2.5 py-1 text-[10px] leading-snug text-gold">
                   Simulación en vivo · riesgo{" "}
@@ -385,42 +424,69 @@ export function CalendarView() {
               Hoy
             </span>
           </div>
+          <p className="mt-2 text-[10px] leading-relaxed text-dim">
+            La columna{" "}
+            <span className="font-semibold text-mist">Semana</span> consolida solo los días
+            hábiles del mes; el total mensual incluye cualquier registro de fin de semana.
+          </p>
 
-          {/* Cuadrícula mensual: lunes a domingo */}
+          {/* Cuadrícula mensual: lunes a viernes + consolidado semanal */}
           <div role="grid" aria-label={`Calendario de ${monthLabelEs(monthKey)}`} className="mt-3">
-            <div role="row" className="grid grid-cols-7 gap-1 sm:gap-1.5">
-              {WEEKDAY_SHORT_ES.map((shortLabel, index) => (
+            <div
+              role="row"
+              className="grid gap-1 sm:gap-1.5"
+              style={{ gridTemplateColumns: CALENDAR_GRID_COLUMNS }}
+            >
+              {OPERATIONAL_WEEKDAY_SHORT_ES.map((shortLabel, index) => (
                 <div
                   role="columnheader"
                   key={shortLabel}
-                  aria-label={WEEKDAY_NAMES_ES[index]}
+                  aria-label={OPERATIONAL_WEEKDAY_NAMES_ES[index]}
                   className="pb-1.5 text-center font-mono text-[9px] font-medium uppercase tracking-[0.08em] text-dim sm:text-[10px]"
                 >
                   <span aria-hidden="true" className="sm:hidden">
                     {shortLabel}
                   </span>
                   <span aria-hidden="true" className="hidden sm:inline">
-                    {WEEKDAY_NAMES_ES[index]}
+                    {OPERATIONAL_WEEKDAY_NAMES_ES[index]}
                   </span>
                 </div>
               ))}
+              <div
+                role="columnheader"
+                aria-label="Consolidado semanal"
+                className="pb-1.5 text-center font-mono text-[9px] font-semibold uppercase tracking-[0.08em] text-mint sm:text-[10px]"
+              >
+                <span aria-hidden="true" className="sm:hidden">
+                  Sem.
+                </span>
+                <span aria-hidden="true" className="hidden sm:inline">
+                  Semana
+                </span>
+              </div>
             </div>
 
             <div className="space-y-1 sm:space-y-1.5">
-              {weeks.map((week, weekIndex) => (
-                <div
-                  role="row"
-                  key={`week-${monthKey}-${weekIndex}`}
-                  className="grid grid-cols-7 gap-1 sm:gap-1.5"
-                >
-                  {week.map((cell, cellIndex) => {
+              {weeks.map((week, weekIndex) => {
+                const weekSummary = weekSummaries[weekIndex];
+                if (!weekSummary) return null;
+                const weekSign = weekSummary.trades > 0 ? weekSummary.sign : null;
+
+                return (
+                  <div
+                    role="row"
+                    key={`week-${monthKey}-${weekIndex}`}
+                    className="grid gap-1 sm:gap-1.5"
+                    style={{ gridTemplateColumns: CALENDAR_GRID_COLUMNS }}
+                  >
+                    {week.map((cell, cellIndex) => {
                     if (!cell) {
                       return (
                         <div
                           role="gridcell"
                           aria-hidden="true"
                           key={`empty-${monthKey}-${weekIndex}-${cellIndex}`}
-                          className="min-h-[66px] sm:min-h-[106px]"
+                          className="min-h-[72px] sm:min-h-[112px]"
                         />
                       );
                     }
@@ -431,6 +497,10 @@ export function CalendarView() {
                     const isSelected = selectedDate === cell.date;
                     const isToday = cell.date === today;
                     const dateLong = formatDateLong(cell.date);
+                    const dailyReturnPct =
+                      hasTrades && point
+                        ? dailyCalendarReturnPct(point, returnContext)
+                        : null;
 
                     return (
                       <div role="gridcell" key={cell.date} className="min-w-0">
@@ -438,9 +508,15 @@ export function CalendarView() {
                           type="button"
                           onClick={() => setSelectedDate(cell.date)}
                           aria-pressed={isSelected}
-                          aria-label={dayAriaLabel(cell.date, dateLong, point, currency, isToday)}
+                          aria-label={dayAriaLabel(
+                            dateLong,
+                            point,
+                            currency,
+                            isToday,
+                            dailyReturnPct,
+                          )}
                           className={cn(
-                            "flex min-h-[64px] w-full cursor-pointer flex-col rounded-[11px] border px-0.5 pb-1.5 pt-1 text-left transition-[border-color,background-color,box-shadow] duration-150 sm:min-h-[106px] sm:rounded-2xl sm:px-2.5 sm:pb-2 sm:pt-2",
+                            "flex min-h-[72px] w-full cursor-pointer flex-col rounded-[11px] border px-0.5 pb-1.5 pt-1 text-left transition-[border-color,background-color,box-shadow] duration-150 sm:min-h-[112px] sm:rounded-2xl sm:px-2.5 sm:pb-2 sm:pt-2",
                             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint",
                             hasTrades && sign
                               ? SIGN_CELL[sign]
@@ -500,6 +576,18 @@ export function CalendarView() {
                                   {signedCurrency(point.dailyPnlUsd, currency)}
                                 </span>
                               </span>
+                              {dailyReturnPct !== null ? (
+                                <span
+                                  className={cn(
+                                    "block truncate text-right font-mono text-[7.5px] font-semibold leading-tight tabular-nums sm:text-[10px]",
+                                    SIGN_TEXT[sign],
+                                  )}
+                                  title={`Rendimiento del día: ${formatReportSignedPercent(dailyReturnPct)}`}
+                                  aria-hidden="true"
+                                >
+                                  {formatReportSignedPercent(dailyReturnPct)}
+                                </span>
+                              ) : null}
                               <span
                                 className="block truncate text-right text-[8px] leading-tight text-dim sm:text-[9.5px]"
                                 aria-hidden="true"
@@ -511,9 +599,87 @@ export function CalendarView() {
                         </button>
                       </div>
                     );
-                  })}
-                </div>
-              ))}
+                    })}
+
+                    {/* 6.ª columna: consolidado semanal de días hábiles del mes */}
+                    <div
+                      role="gridcell"
+                      aria-label={weekAriaLabel(weekSummary, currency)}
+                      className="min-w-0"
+                    >
+                      <div
+                        className={cn(
+                          "flex min-h-[72px] w-full flex-col rounded-[11px] border px-0.5 pb-1.5 pt-1 text-left sm:min-h-[112px] sm:rounded-2xl sm:px-2 sm:pb-2 sm:pt-2",
+                          weekSign
+                            ? SIGN_CELL[weekSign]
+                            : "border-line bg-inset/70",
+                        )}
+                      >
+                        <span className="flex w-full items-start justify-between gap-0.5">
+                          <span className="font-mono text-[7.5px] font-semibold uppercase tracking-[0.06em] text-dim sm:text-[9px]">
+                            Semana
+                          </span>
+                          {weekSign ? (
+                            <span
+                              className={cn(
+                                "mt-0.5 hidden size-1.5 shrink-0 rounded-full sm:block",
+                                SIGN_DOT[weekSign],
+                              )}
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                        </span>
+                        <span className="mt-auto block w-full min-w-0 pt-1">
+                          <span
+                            className={cn(
+                              "block truncate text-right font-mono text-[9px] font-semibold leading-tight tracking-[-0.05em] tabular-nums sm:text-[12.5px] sm:tracking-normal",
+                              weekSign ? SIGN_TEXT[weekSign] : "text-dim",
+                            )}
+                            title={formatR(weekSummary.totalR)}
+                            aria-hidden="true"
+                          >
+                            {compactSignedR(weekSummary.totalR)}
+                          </span>
+                          <span
+                            className={cn(
+                              "block truncate text-right font-mono text-[8px] leading-tight tabular-nums opacity-85 sm:text-[10px]",
+                              weekSign ? SIGN_TEXT[weekSign] : "text-dim",
+                            )}
+                            title={signedCurrency(weekSummary.totalUsd, currency)}
+                            aria-hidden="true"
+                          >
+                            <span className="sm:hidden">
+                              {compactSignedCurrency(weekSummary.totalUsd, currency)}
+                            </span>
+                            <span className="hidden sm:inline">
+                              {signedCurrency(weekSummary.totalUsd, currency)}
+                            </span>
+                          </span>
+                          <span
+                            className={cn(
+                              "block truncate text-right font-mono text-[8px] font-semibold leading-tight tabular-nums sm:text-[10px]",
+                              weekSign ? SIGN_TEXT[weekSign] : "text-dim",
+                            )}
+                            title={formatReportSignedPercent(weekSummary.returnPct)}
+                            aria-hidden="true"
+                          >
+                            {formatReportSignedPercent(weekSummary.returnPct)}
+                          </span>
+                          <span
+                            className={cn(
+                              "block truncate text-right text-[7.5px] leading-tight sm:text-[9.5px]",
+                              weekSign ? SIGN_TEXT[weekSign] : "text-dim",
+                            )}
+                            aria-hidden="true"
+                          >
+                            {weekSummary.trades} {weekSummary.trades === 1 ? "op" : "ops"}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

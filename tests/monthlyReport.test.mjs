@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateTradingAnalytics } from "../src/lib/tradingAnalytics.ts";
 import {
+  buildMonthlyReportPdfFileName,
   buildMonthlyReport,
   formatGeneratedAtBogota,
 } from "../src/lib/monthlyReport.ts";
@@ -457,6 +458,7 @@ test("Reporte mensual: ignora pares inactivos aunque se cuelen en las operacione
 test("Reporte mensual: nombre vacío cae a «Cuenta» y mes inválido lanza error", () => {
   const { report } = build(decemberFixture(), { overrides: { nombre: "   " } });
   assert.equal(report.accountName, "Cuenta");
+  assert.equal(report.pdfFileName, "Racha_Cuenta_Diciembre_2026.pdf");
 
   assert.throws(
     () => build(decemberFixture(), { monthKey: "2026-13" }),
@@ -467,4 +469,37 @@ test("Reporte mensual: nombre vacío cae a «Cuenta» y mes inválido lanza erro
     RangeError,
   );
   assert.throws(() => build(decemberFixture(), { monthKey: "diciembre" }), RangeError);
+});
+
+test("Reporte mensual: nombre de archivo PDF descriptivo, limpio y seguro", () => {
+  assert.equal(
+    buildMonthlyReportPdfFileName("Axi Select 25x", "2026-12"),
+    "Racha_Axi_Select_25x_Diciembre_2026.pdf",
+  );
+  assert.equal(
+    buildMonthlyReportPdfFileName("Cuenta Principal", "2026-11"),
+    "Racha_Cuenta_Principal_Noviembre_2026.pdf",
+  );
+
+  const { report } = build(decemberFixture());
+  assert.equal(report.pdfFileName, "Racha_Cuenta_Principal_Diciembre_2026.pdf");
+
+  // Espacios → guion bajo; caracteres inválidos para archivos → separador;
+  // acentos normalizados; extensión .pdf única.
+  const dirty = buildMonthlyReportPdfFileName(
+    'Cuenta / Demo: "A" *?<>|\\ Ñandú',
+    "2026-01",
+  );
+  assert.equal(dirty, "Racha_Cuenta_Demo_A_Nandu_Enero_2026.pdf");
+  assert.ok(!/[<>:"/\\|?*\u0000-\u001f]/.test(dirty));
+  assert.equal(dirty.endsWith(".pdf"), true);
+  assert.equal(dirty.indexOf(".pdf"), dirty.length - 4);
+
+  // Nombre vacío cae a «Cuenta»; mes inválido lanza RangeError.
+  assert.equal(
+    buildMonthlyReportPdfFileName("   ", "2026-02"),
+    "Racha_Cuenta_Febrero_2026.pdf",
+  );
+  assert.throws(() => buildMonthlyReportPdfFileName("Cuenta", "2026-13"), RangeError);
+  assert.throws(() => buildMonthlyReportPdfFileName("Cuenta", "febrero"), RangeError);
 });

@@ -14,6 +14,7 @@ import {
   chunkIntoWeeks,
   isMonthKey,
   monthLabelEs,
+  parseMonthKey,
   signOfDay,
   type CalendarDaySign,
 } from "./calendar";
@@ -178,6 +179,8 @@ export type MonthlyReportSummary = {
 
 export type MonthlyReport = {
   accountName: string;
+  /** Nombre seguro sugerido para el PDF (`document.title` al imprimir). */
+  pdfFileName: string;
   monthKey: string;
   monthLabel: string;
   currency: string;
@@ -272,6 +275,39 @@ type AssetAccumulator = {
 export function formatGeneratedAtBogota(bogota: BogotaDateTime): string {
   const monthName = MONTH_NAMES_ES[bogota.month - 1]?.toLowerCase() ?? "";
   return `${bogota.day} de ${monthName} de ${bogota.year} · ${pad2(bogota.hour)}:${pad2(bogota.minute)} (Bogotá, ${BOGOTA_UTC_OFFSET_LABEL})`;
+}
+
+const REPORT_FILENAME_INVALID_CHARS = /[<>:"/\\|?*\u0000-\u001f\u007f]/g;
+const REPORT_FILENAME_MAX_ACCOUNT_LENGTH = 60;
+
+function sanitizeReportFileSegment(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(REPORT_FILENAME_INVALID_CHARS, " ")
+    .replace(/[\s_]+/g, "_")
+    .replace(/^[._]+|[._]+$/g, "")
+    .slice(0, REPORT_FILENAME_MAX_ACCOUNT_LENGTH)
+    .replace(/[._]+$/g, "");
+}
+
+/**
+ * Nombre descriptivo y seguro para el PDF del reporte mensual:
+ * `Racha_[Cuenta]_[Mes]_[Año].pdf`. Los navegadores usan `document.title`
+ * como nombre sugerido al elegir «Guardar como PDF».
+ */
+export function buildMonthlyReportPdfFileName(
+  accountName: string,
+  monthKey: string,
+): string {
+  const parts = parseMonthKey(monthKey);
+  if (!parts) {
+    throw new RangeError(`Mes inválido para el reporte mensual: «${monthKey}». Usa YYYY-MM.`);
+  }
+
+  const account =
+    sanitizeReportFileSegment(String(accountName ?? "")) || "Cuenta";
+  return `Racha_${account}_${MONTH_NAMES_ES[parts.month - 1]}_${parts.year}.pdf`;
 }
 
 /**
@@ -565,8 +601,11 @@ export function buildMonthlyReport(input: MonthlyReportInput): MonthlyReport {
     }),
   };
 
+  const accountName = String(portfolio.nombre || "Cuenta").trim() || "Cuenta";
+
   return {
-    accountName: String(portfolio.nombre || "Cuenta").trim() || "Cuenta",
+    accountName,
+    pdfFileName: buildMonthlyReportPdfFileName(accountName, monthKey),
     monthKey,
     monthLabel: monthLabelEs(monthKey),
     currency,
